@@ -122,8 +122,11 @@ def patches(cols, cyc, v):
     wr = X["wr_busy"] == 1
     rows = X["rows_ready"] > 0
     kinds = [("writer writes a word", wr), ("rows ready, writer has no buffer", ~wr & rows)]
+    names = ("A_IDLE", "A_PREP", "A_ADDR", "A_ROW", "A_AR")          # ref_fetch's ast_t
     for a in sorted(set(int(x) for x in np.unique(X["ast"]))):
-        kinds.append((f"no row ready, address FSM in state {a}", ~wr & ~rows & (X["ast"] == a)))
+        nm = names[a] if a < len(names) else str(a)
+        for what, m in (("rows issued, their data not in", X["rows_alloc"] > 0), ("no row issued", X["rows_alloc"] == 0)):
+            kinds.append((f"no row ready ({what}), address FSM {nm}", ~wr & ~rows & (X["ast"] == a) & m))
     for title, lo, hi in (("request raised -> accepted", req[:n], acc[:n]), ("accepted -> patch complete", acc[:n], rfd[:n])):
         tot = int((hi - lo).sum())
         print(f"{title}: {n} patches, {tot / n:.1f} clocks a patch")
@@ -131,7 +134,7 @@ def patches(cols, cyc, v):
             c = np.concatenate(([0], np.cumsum(mask)))
             k = int((c[hi] - c[lo]).sum())
             if k:
-                print(f"  {name:44s} {k / n:8.1f}  {100.0 * k / max(tot, 1):5.1f} %")
+                print(f"  {name:66s} {k / n:8.1f}  {100.0 * k / max(tot, 1):5.1f} %")
     words = int(wr.sum())
     print(f"written words: {words}, {words / n:.1f} a patch; patches with a second one accepted before the first is complete: "
           f"{int((acc[1:n] < rfd[:n - 1]).sum())}")
