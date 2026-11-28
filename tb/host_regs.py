@@ -2,7 +2,7 @@
 header structs packed the way syn_pkg declares them (hdr_t, rec_hdr_t, lf_hdr_t), and HostDecoder, the sequence
 that drives a frame through the register file (headers, CDF default rows, tile bytes, stage starts, done polls,
 picture read-back). tb/test_dec_host_inter.py uses the packing from here under cocotb; tools/host/decode.py runs
-HostDecoder on the KV260 over /dev/mem. One definition of the protocol, so the board does what the test does."""
+HostDecoder on the Alveo U200 through the XDMA driver (tools/host/xdma.py). One definition of the protocol, so the board does what the test does."""
 import array
 import sys
 import os

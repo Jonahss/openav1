@@ -29,7 +29,7 @@ async def pipe_start(ax, hdr, n_tile_cols, base=None, mem=None, clear=True, visi
     """Pipelined frame under the frame sequencer; the flush target (base) and auto-flush are programmed first.
     clear=False keeps the AXI memory's contents (inter streams: earlier frames' pictures are the references)."""
     seq, layout, total = dma_regs(hdr, base, visible=visible)            # intrabc frames flush the whole decoded (MI) area
-    st = await ax.read(R_DMA_STATUS, record=False)
+    st = await ax.read(R_DMA_STATUS)
     ax.dut._log.info(f"pipe_start: DMA_STATUS 0x{st:08x} before the frame; {len(seq)} plane register writes")
     for a, v in seq:
         await ax.write(a, (v | DMA_CFG_AUTO) if a == R_DMA_CFG else v)
@@ -99,7 +99,7 @@ async def run_tile(ax, th, dec, data, tag, stats, rows=None):
     # the bytes: whole words, the FIFO's free count read before each burst
     pos = 0; idle = 0
     while pos < len(data):
-        st = await ax.read(R_STATUS, record=False)
+        st = await ax.read(R_STATUS)
         free = st >> 16
         if free == 0:
             idle += 1                                            # (a decoder that stopped taking bytes: say so instead of waiting for ever)
@@ -120,7 +120,7 @@ async def run_tile(ax, th, dec, data, tag, stats, rows=None):
             else:
                 await ax.write(R_DATA1, chunk[0])
                 pos += 1
-    ctrl = await ax.read(R_CTRL, record=False)
+    ctrl = await ax.read(R_CTRL)
     await ax.write(R_CTRL, ctrl | CTRL_EOS)
     st = await ax.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, 400_000_000, tag, stop=ST_UNSUP)   # (unsupported ends the wait)
     assert not (st & (1 << 14)), f"{tag}: the tile FIFO dropped a push (overflow or a split write)"
@@ -146,7 +146,7 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
     for i, row in enumerate([] if rows is False else (M.default_rows(th0.base_q_idx) if rows is None else rows)):   # False: the loader wrote them (stage B)
         await write_wide(ax, R_DEF, row, 8)
         await ax.write(R_DEF_ADDR, i)
-    ctrl0 = (await ax.read(R_CTRL, record=False)) & ~(HR.CTRL_ENG_MASK | CTRL_EOS)   # the previous tile row's EOS must not ride along
+    ctrl0 = (await ax.read(R_CTRL)) & ~(HR.CTRL_ENG_MASK | CTRL_EOS)   # the previous tile row's EOS must not ride along
     await ax.write(R_CTRL, ctrl0)
     await ax.write(R_START, START_TILE)
     cocotb.log.info(f"{tag}: {len(tiles)} engines started, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, bytes {[len(d) for _, _, d in tiles]}, ctrl 0x{ctrl0:x}")
@@ -161,10 +161,10 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
                 continue
             if loops <= 3:
                 cocotb.log.info(f"{tag}: loop {loops} reading engine {e}'s FIFO status")
-            fst = await ax.read(HR.R_TILE_FIFO + 4 * e, record=False)
+            fst = await ax.read(HR.R_TILE_FIFO + 4 * e)
             free = fst >> 16
             if loops <= 3 or loops % 200 == 0:
-                cocotb.log.info(f"{tag}: loop {loops} engine {e} fifo 0x{fst:08x} pos {pos} status 0x{await ax.read(R_STATUS, record=False):08x}")
+                cocotb.log.info(f"{tag}: loop {loops} engine {e} fifo 0x{fst:08x} pos {pos} status 0x{await ax.read(R_STATUS):08x}")
             if free == 0:
                 continue
             await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT))
@@ -190,11 +190,11 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             await ClockCycles(ax.clk, 64)
     for e in range(len(tiles)):                                      # (every engine's EOS went out with its last bytes; an empty tile's here)
         await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
-    cocotb.log.info(f"{tag}: all bytes pushed ({loops} loops), EOS set, status 0x{await ax.read(R_STATUS, record=False):08x}")
+    cocotb.log.info(f"{tag}: all bytes pushed ({loops} loops), EOS set, status 0x{await ax.read(R_STATUS):08x}")
     # the done poll with a running log of STATUS (debugging the two-engine rows: the plain poll never returned)
     reads = 0
     while True:
-        st = await ax.read(R_STATUS, record=False)
+        st = await ax.read(R_STATUS)
         reads += 1
         if reads <= 5 or reads % 2000 == 0:
             cocotb.log.info(f"{tag}: done poll read {reads}: status 0x{st:08x}")
@@ -220,7 +220,7 @@ async def check_cdf_readback(ax, dec, tag, stats, rows=None):
         await ax.write(R_DEF_ADDR, i | (1 << 31))
         v = 0
         for k in range(8):
-            v |= (await ax.read(R_DEF + 4 * k, record=False)) << (32 * k)
+            v |= (await ax.read(R_DEF + 4 * k)) << (32 * k)
         if v != want[i]:
             bad += 1
             if bad <= 5:
