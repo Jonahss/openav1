@@ -246,7 +246,10 @@ async def dec_inter_vs_model(dut):
               "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
-    mem = AxiMem(dut, dut.clk, seed=1, stall=0.2)
+    # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 for a
+    # what-if that asks what the design does when the memory keeps up: at 0.2 the model hands ref_fetch a row every
+    # ~5.5 clocks whatever TS_AXI_LAT says, which hid the wider lane on 2026-11-28, K60-114)
+    mem = AxiMem(dut, dut.clk, seed=1, stall=float(os.environ.get("TS_AXI_STALL", "0.2")))
     cocotb.start_soon(mem.run_read())
     cocotb.start_soon(mem.reader("m_rf_axi_").run_read())    # reference fetch's channel
     dut.rst.value = 1
