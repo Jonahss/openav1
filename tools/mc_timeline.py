@@ -5,6 +5,8 @@ engine 0's event queue clock by clock, run-length coded) and say what waited for
   mc_timeline.py <file> summary              shares of the span, the joint states, events
   mc_timeline.py <file> runs                 per run: request -> accepted -> patch complete -> start -> done, and
                                              which of run_go's conditions each start waited for last
+  mc_timeline.py <file> patches            per patch: where the clocks go before it is accepted and while it is
+                                             fetched (writer writing, rows there but no buffer, no rows yet)
   mc_timeline.py <file> waits                per clock: what keeps the next run from starting (patch, sides, runs alive)
   mc_timeline.py <file> blocks               per block: issue of its strips, idle until the next take, why
   mc_timeline.py <file> print <lo> <hi> [col ...]   the state changes between two clocks (relative to the first
@@ -108,6 +110,33 @@ def runs(cols, cyc, v):
         print(f"    {k:58s} {c:5d} {np.mean(wait[k]):8.1f}")
 
 
+def patches(cols, cyc, v):
+    """Where a patch's clocks go (K60-94, 2026-11-28: with a perfect memory a patch still took 473 clocks for 355
+    written words after waiting 190 to be accepted). Two intervals per patch, each split by what the fetch engine does
+    in every clock: the writer writes a word (wr_busy), rows are there and the writer has no buffer (rows_ready, not
+    wr_busy), no row is ready (the address side or the memory), by the address FSM's state."""
+    X = per_clock(cols, cyc, v)
+    rfd = np.flatnonzero(X["rf_done"] == 1)
+    acc, req = fall(X["rf_req_valid"] == 1), rise(X["rf_req_valid"] == 1)
+    n = min(len(acc), len(rfd), len(req))
+    wr = X["wr_busy"] == 1
+    rows = X["rows_ready"] > 0
+    kinds = [("writer writes a word", wr), ("rows ready, writer has no buffer", ~wr & rows)]
+    for a in sorted(set(int(x) for x in np.unique(X["ast"]))):
+        kinds.append((f"no row ready, address FSM in state {a}", ~wr & ~rows & (X["ast"] == a)))
+    for title, lo, hi in (("request raised -> accepted", req[:n], acc[:n]), ("accepted -> patch complete", acc[:n], rfd[:n])):
+        tot = int((hi - lo).sum())
+        print(f"{title}: {n} patches, {tot / n:.1f} clocks a patch")
+        for name, mask in kinds:
+            c = np.concatenate(([0], np.cumsum(mask)))
+            k = int((c[hi] - c[lo]).sum())
+            if k:
+                print(f"  {name:44s} {k / n:8.1f}  {100.0 * k / max(tot, 1):5.1f} %")
+    words = int(wr.sum())
+    print(f"written words: {words}, {words / n:.1f} a patch; patches with a second one accepted before the first is complete: "
+          f"{int((acc[1:n] < rfd[:n - 1]).sum())}")
+
+
 def blocks(cols, cyc, v):
     X = per_clock(cols, cyc, v)
     take = np.flatnonzero(X["blk_take"] == 1)
@@ -187,6 +216,8 @@ if __name__ == "__main__":
         runs(cols, cyc, v)
     elif cmd == "blocks":
         blocks(cols, cyc, v)
+    elif cmd == "patches":
+        patches(cols, cyc, v)
     elif cmd == "waits":
         waits(cols, cyc, v)
     elif cmd == "print":
