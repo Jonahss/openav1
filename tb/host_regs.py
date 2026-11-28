@@ -231,15 +231,26 @@ def words(v, n):
     return [(v >> (32 * i)) & 0xFFFFFFFF for i in range(n)]
 
 
+# Picture rows are STRIDE_ROT bytes past a multiple of 256 apart (K60-112). At a stride of 3840 = 15 x 256 every row
+# of a 4K picture starts in the same DDR4 bank group, and a reference fetch that walks down the rows pays the
+# controller's same-group spacing on every read: the memory twin gave 10.0 controller clocks a read at 3840 against
+# 3.7 at 3904. On the card (u200-k4rb80, 4K clip, 2026-11-28): ref_fetch_ar_waits_memory 28,270 -> 15,032 clocks a
+# frame, the frame 2,334,555 -> 2,299,863 clocks.
+STRIDE_ROT = 64
+
+
 def dma_layout(hdr, base, visible=True):
     """Where the DMA engine puts the picture: per plane (base, stride, W, H) with the dav1d sample format
-    (bytes for 8-bit, 16-bit little-endian otherwise) and the stride rounded up to 8 bytes; planes follow each
-    other. Returns (planes, total bytes)."""
+    (bytes for 8-bit, 16-bit little-endian otherwise) and the stride rounded up to 8 bytes, then up to STRIDE_ROT
+    modulo 256; planes follow each other. The bytes between the end of a row and the next row are never written
+    by the card: the host zeroes the picture region once (XdmaStage.zero), because unwritten DDR4 has no valid
+    ECC and answers a read-back with SLVERR. Returns (planes, total bytes)."""
     bps = 1 if hdr.BitDepth == 8 else 2
     planes, off = [], 0
     for p in range(hdr.NumPlanes):
         W, H = plane_size(hdr, p, visible)
         stride = (W * bps + 7) & ~7
+        stride += (STRIDE_ROT - stride) % 256
         planes.append((base + off, stride, W, H))
         off += stride * H
     return planes, off
