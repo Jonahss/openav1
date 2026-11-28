@@ -80,8 +80,8 @@
 //                       +C SIZE {height[31:16], width[15:0]} in samples. Base and stride are multiples of 8 (the
 //                       driver rounds the stride up); a row goes out as 64-bit beats, the last with the byte strobes
 //                       of the samples that exist, in INCR bursts of up to 16 beats that never cross 4 KB.
-// Reads of other words return 0; writes are ignored. (tb/test_dec_host.py drives this map and records the
-// register transcript tools/host replays on the board.)
+// Reads of other words return 0; writes are ignored. (tb/host_regs.py holds this map for the tests and for
+// the host software, tools/host/decode.py.)
 module dec_host
     import syn_pkg::*;
     import cdf_map_pkg::*;

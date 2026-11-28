@@ -1,7 +1,5 @@
-"""A minimal AXI4-Lite master for cocotb (one transaction at a time) that can also record a transcript of the
-register traffic: W <addr> <data>, R <addr> <expect> (a read whose value is checked), P <addr> <mask> <value>
-(poll until (read & mask) == value). tools/host/play.py replays a transcript against the real register file
-over /dev/mem, so a board run needs no model: the expected pixel values are in the transcript."""
+"""A minimal AXI4-Lite master for cocotb (one transaction at a time): write, read, and poll (read until
+(read & mask) == value)."""
 import os
 _REG_LOG = open(os.environ["TS_REG_LOG"], "w") if os.environ.get("TS_REG_LOG") else None
 _GAP = int(os.environ.get("TS_AXIL_GAP", "0"))   # idle clocks after every write / read: a host over PCIe is ~1000 cycles per access   # TS_REG_LOG: every write as "w addr value" (tb/host_regs.py logs the board run the same way)
@@ -9,11 +7,10 @@ from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
 
 class AxiLite:
-    def __init__(self, dut, clk, prefix="s_axi_", transcript=None, poll_gap=32):
+    def __init__(self, dut, clk, prefix="s_axi_", poll_gap=32):
         self.dut = dut
         self.clk = clk
         self.p = prefix
-        self.t = transcript                     # list or None
         self.poll_gap = poll_gap
         for n in ("awvalid", "wvalid", "bready", "arvalid", "rready"):
             self.sig(n).value = 0
@@ -51,11 +48,9 @@ class AxiLite:
                 break
         await Timer(1, "ns")
         s("bready").value = 0
-        if self.t is not None:
-            self.t.append(("W", addr, data & 0xFFFFFFFF))
         if _GAP: await ClockCycles(self.clk, _GAP)
 
-    async def read(self, addr, expect=None, record=True):
+    async def read(self, addr, expect=None):
         s = self.sig
         s("araddr").value = addr
         s("arvalid").value = 1
@@ -77,8 +72,6 @@ class AxiLite:
                 break
         await Timer(1, "ns")
         s("rready").value = 0
-        if self.t is not None and record:
-            self.t.append(("R", addr, v if expect is None else expect))
         if _GAP: await ClockCycles(self.clk, _GAP)
         return v
 
@@ -87,7 +80,7 @@ class AxiLite:
         stop: bits that end the poll at once with an assertion (an error flag the wait can never outlive)."""
         cycles = 0; reads = 0
         while True:
-            v = await self.read(addr, record=False)
+            v = await self.read(addr)
             if (v & mask) == value:
                 break
             reads += 1
@@ -97,12 +90,4 @@ class AxiLite:
             await ClockCycles(self.clk, self.poll_gap)
             cycles += self.poll_gap
             assert cycles < limit, f"{tag}: poll 0x{addr:03x} & 0x{mask:x} != 0x{value:x} (last 0x{v:08x}) after {cycles} cycles"
-        if self.t is not None:
-            self.t.append(("P", addr, mask, value))
         return v
-
-
-def write_transcript(path, ops):
-    with open(path, "w") as fh:
-        for op in ops:
-            fh.write(" ".join([op[0]] + [f"{x:x}" for x in op[1:]]) + "\n")

@@ -103,7 +103,7 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
                 bad += [(plane, y, x, got[plane][y][x], planes[plane][y][x]) for x in range(W) if got[plane][y][x] != planes[plane][y][x]]
         stats["pixels"] += W * H
     if bad:
-        st2 = await ax.read(R_DMA_STATUS, record=False)
+        st2 = await ax.read(R_DMA_STATUS)
         ax.dut._log.info(f"{tag}: DMA_STATUS 0x{st2:08x} (rows flushed {st2 >> 16 & 0xFF}), {len(bad)} samples differ")
         # the pictures themselves, for a look offline (tools/mismatch.py): the flush, the model's final picture and, when
         # the caller has them, its pre-filter and deblocked pictures, cropped to the flush
