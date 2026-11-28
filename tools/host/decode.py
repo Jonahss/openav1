@@ -136,6 +136,7 @@ def main():
     host.raw_planes = True                       # pictures as bytes / array rows: compare() and write_planes() take them as they are
     host.overlap_read = bool(args.overlap)
     stage = XdmaStage(args.card)
+    stage.zero()
     print(f"DMA target: card DDR4, {stage.stage_len} bytes at 0x{stage.base:x} (/dev/xdma{args.card}_c2h_0)")
     screen = None                                # the host's own screen (--show): tools/host/fbshow.py
     if args.show:

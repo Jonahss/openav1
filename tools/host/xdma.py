@@ -51,6 +51,14 @@ class XdmaStage:
             pos += len(chunk)
         return bytes(out)
 
+    def zero(self, piece=16 << 20):
+        """Write zeros over the whole region once before decoding: the picture layout leaves bytes between rows that
+        the card never writes (host_regs.STRIDE_ROT), and a read-back over unwritten DDR4 fails with SLVERR (EIO
+        from the driver, 2026-11-27). 2 GB take 1.2 s."""
+        z = bytes(piece)
+        for off in range(0, self.stage_len, piece):
+            self.write(off, z[:min(piece, self.stage_len - off)])
+
     def write(self, off, data, chunk=1 << 20):
         """Host to card; in 1 MB pieces (a 3 MB model-decoded picture in one pwrite returned EIO on 2026-10-27)."""
         pos, view = self.base + off, memoryview(data)
