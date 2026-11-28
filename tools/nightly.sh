@@ -25,8 +25,8 @@ slot() { [[ $PAR -gt 1 ]] || return 0; while (( $(jobs -rp | wc -l) >= PAR )); d
 # than NIGHTLY_PAR and than the width ramq gave it. Each process (a run suite, a runsh build, a runsh shard) takes a token
 # from a pool of NIGHTLY_PAR before it starts and puts it back when it ends. A process never holds more than one token,
 # so the pool cannot deadlock. (A build still runs make -j4.) Since 2026-11-27 the waiter expecting the longest run takes
-# the next token (tools/nightly_pool.sh), from the process times of earlier nights, which every night records in
-# logs/nightly-<tag>-times.txt.
+# the next token (tools/nightly_pool.sh), from the process times of earlier runs, which every run records in
+# logs/nightly-<tag>-times.txt (passed processes only, keyed by what they run: 2026-11-28, WF-31).
 source tools/nightly_pool.sh
 pool_init "$PAR" "logs/nightly-$tag-times.txt"
 run() {
@@ -50,7 +50,8 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   local step_rc=0 t1
   tok_get "$(expect "$name" -)"; t1=$(date +%s)
   timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "$@" > "$log" 2>&1 || step_rc=$?
-  tok_put; record "$name" - $(( $(date +%s) - t1 ))
+  local rec_rc=$step_rc; grep -q "OK:" "$log" || rec_rc=1
+  tok_put; record "$name" - $(( $(date +%s) - t1 )) $rec_rc
   if [[ $step_rc -eq 0 ]] && grep -q "OK:" "$log"; then
     printf "PASS %-22s %5ss  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$(grep -o 'OK: {.*}' "$log" | tail -1 | cut -c1-140)" >> "$out"
   else
@@ -80,38 +81,31 @@ runsh_one() {
   local t0=$(date +%s) n=${NIGHTLY_SHARDS:-4} envs=() ivf="" cmd=()
   while [[ $# -gt 0 ]]; do case "$1" in SHARDS=*) n="${1#SHARDS=}";; TS_IVF=*) ivf="${1#TS_IVF=}";; python) cmd=("$@"); break;; *) envs+=("$1");; esac; shift; done
   IFS=, read -r -a all <<< "$ivf"
-  local list=() cuts=() e p r a b bad="" k
+  local e p r a b bad="" k
   declare -A nextf=()
   for e in "${all[@]}"; do
     if [[ "$e" == *@* ]]; then
       p=${e%@*}; r=${e##*@}; a=${r%-*}; b=${r#*-}
       [[ "$r" =~ ^[0-9]+-[0-9]*$ && "${nextf[$p]:-0}" == "$a" && ( -z "$b" || "$b" -gt "$a" || "$a" -eq 0 ) ]] || bad="$bad $e"
       [[ -n "$b" ]] && nextf[$p]=$b || nextf[$p]=open
-      cuts+=("$e")
-    else list+=("$e"); fi
+    fi
   done
   for k in "${!nextf[@]}"; do [[ "${nextf[$k]}" == open ]] || bad="$bad $k(not open-ended)"; done
   if [[ -n "$bad" ]]; then printf "FAIL %-22s %5ss  frame ranges: %s\n" "$name" 0 "$bad" >> "$out"; rc=1; return; fi
-  [[ ${#list[@]} -lt $n ]] && n=${#list[@]}
+  pool_plan "$n" "${all[@]}"                                       # plan_ivf / plan_frames / plan_key, one per process
   local log="logs/nightly-$tag-$name.log" step_rc=0 first="${all[0]%@*}" t1
-  tok_get "$(expect_build "$name")"; t1=$(date +%s)
+  tok_get "$(expect_build "$name" "${plan_key[@]}")"; t1=$(date +%s)
   env "${envs[@]}" TS_IVF="$first" TS_BUILD_ONLY=1 "${cmd[@]}" > "$log" 2>&1 || step_rc=$?
-  tok_put; record "$name" b $(( $(date +%s) - t1 ))
+  tok_put; record "$name" b $(( $(date +%s) - t1 )) $step_rc
   if [[ $step_rc -ne 0 ]]; then printf "FAIL %-22s %5ss  build: %s\n" "$name" "$(( $(date +%s) - t0 ))" "$(grep -m1 '%Error' "$log" | cut -c1-140)" >> "$out"; rc=1; return; fi
-  local i pids=() shard_ivf shard_frames=() shards=()
-  for ((i = 0; i < n; i++)); do
-    shards+=("$(for ((j = i; j < ${#list[@]}; j += n)); do echo -n "${list[j]},"; done | sed 's/,$//')"); shard_frames+=("")
-  done
-  for e in "${cuts[@]}"; do
-    r=${e##*@}; a=${r%-*}; b=${r#*-}; [[ -n "$b" ]] || b=$((a + 999))
-    shards+=("${e%@*}"); shard_frames+=("$(seq -s, "$a" "$b")")
-  done
-  n=${#shards[@]}
+  local i pids=()
+  n=${#plan_ivf[@]}
   for ((i = 0; i < n; i++)); do
     mkdir -p "logs/shards/$tag-$name-$i"
-    ( tok_get "$(expect "$name" "$i")"; t1=$(date +%s)
-      timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "${envs[@]}" TS_IVF="${shards[i]}" ${shard_frames[i]:+TS_FRAMES=${shard_frames[i]}} TS_TEST_DIR="$PWD/logs/shards/$tag-$name-$i" "${cmd[@]}" > "$log.$i" 2>&1; r=$?
-      tok_put; record "$name" "$i" $(( $(date +%s) - t1 )); exit $r ) &
+    ( tok_get "$(expect "$name" "${plan_key[i]}")"; t1=$(date +%s)
+      timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "${envs[@]}" TS_IVF="${plan_ivf[i]}" ${plan_frames[i]:+TS_FRAMES=${plan_frames[i]}} TS_TEST_DIR="$PWD/logs/shards/$tag-$name-$i" "${cmd[@]}" > "$log.$i" 2>&1; r=$?
+      rec_rc=$r; grep -q "OK:" "$log.$i" || rec_rc=1
+      tok_put; record "$name" "${plan_key[i]}" $(( $(date +%s) - t1 )) $rec_rc; exit $r ) &
     pids+=($!); sleep 2
   done
   local fails=0 oks="" nf total=0 bad failed=""
@@ -120,9 +114,9 @@ runsh_one() {
     wait "${pids[i]}" || bad=1
     grep -q "OK:" "$log.$i" || bad=1
     nf=$(grep -o 'OK: {.*}' "$log.$i" | tail -1 | grep -oE "'frames': [0-9]+" | grep -oE '[0-9]+')
-    [[ -n "${shard_frames[i]}" && "${nf:-0}" -eq 0 ]] && bad=1     # a frame range that ran no frame on the RTL is not a pass
+    [[ -n "${plan_frames[i]}" && "${nf:-0}" -eq 0 ]] && bad=1     # a frame range that ran no frame on the RTL is not a pass
     fails=$((fails + bad))                                         # a shard counts once ("29 of 17 shards failed", 2026-11-26)
-    [[ $bad -eq 1 ]] && failed="$failed,$i${shard_frames[i]:+@${shard_frames[i]%%,*}-${shard_frames[i]##*,}}"
+    [[ $bad -eq 1 ]] && failed="$failed,$i${plan_frames[i]:+@${plan_frames[i]%%,*}-${plan_frames[i]##*,}}"
     oks="$oks $i:${nf:-FAIL}"; total=$((total + ${nf:-0}))
   done
   if [[ $fails -eq 0 ]]; then printf "PASS %-22s %5ss  OK: %d shards, frames per shard:%s (%d frames)\n" "$name" "$(( $(date +%s) - t0 ))" "$n" "$oks" "$total" >> "$out"
