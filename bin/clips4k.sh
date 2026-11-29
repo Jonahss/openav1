@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# clips4k.sh [clip id ...]: the 4K clips through the image that is on the card (no programming): for each clip two
+# unchecked passes (the fps that counts), one pass with the per-frame counters and their table by frame size class
+# (tools/host/perf_classes.py), and one checked pass against dav1d's pictures (film grain off; the reference is made
+# on first use, 3 or 6 GB a clip). Clips are ~/measure4k/<id>.ivf; without arguments the five YouTube 2160p samples
+# with 4 tile columns and 64-pixel superblocks from the census of 2026-11-13, lightest to heaviest. Summary:
+# ~/measure4k/clips4k_<image>.txt (CLIPS4K_DONE), raw logs ~/measure4k/c4k_<image>_<clip>_*.log.
+#
+# Why five (2026-11-29): G6aI1-vYHxM alone was the 4K scoreboard for nine days and its median frame is 181 bytes, so
+# its fps is the cost of an empty 8-bit frame. 4thTTlsnjFo (10-bit, 55 kB a frame) is the one at a streaming bitrate
+# and is the headline; the others show the empty 10-bit frame and the mix.
+# The host software is this checkout's: run it from a checkout of the image's commit.
+set -u
+W=$(cd "$(dirname "$0")/.." && pwd); M=~/measure4k
+cd $W && source env.sh >/dev/null 2>&1
+[ $# -gt 0 ] || set -- G6aI1-vYHxM SwSsKM61Bi4 UEQSkaqrMZA a-KVphGrfgQ 4thTTlsnjFo
+img=$(cat ~/measure1080/card_image.txt); L=$M/clips4k_$img.txt
+echo "image $img; host software $(git log --oneline -1 | cut -c1-60); load $(cut -d' ' -f1-3 /proc/loadavg); $(date -Is)" > $L
+[ -f tools/host/libhostregs.so ] || bash tools/host/build_hostlib.sh >/dev/null 2>&1
+for c in "$@"; do
+    ivf=$M/$c.ivf; ref=$M/ref/$c.yuv; raw=$M/c4k_${img}_$c
+    [ -f $ivf ] || { echo "== $c: no $ivf" >> $L; continue; }
+    pgrep -f "tools/host/decode.p[y]|fpga/u200/program.s[h]" > /dev/null && { echo "card busy" >> $L; echo CLIPS4K_ABORT >> $L; exit 1; }
+    echo "== $c ($(stat -c %s $ivf) bytes)" >> $L
+    for i in 1 2; do
+        timeout 600 python tools/host/decode.py $ivf > ${raw}_u.log 2>&1
+        echo "unchecked $i rc=$? $(grep -oE 'in [0-9.]+s \([0-9.]+ fps\); [0-9]+ of [0-9]+ pictures output' ${raw}_u.log)" >> $L
+    done
+    grep -m1 -oE "^frame 0: [^,]*" ${raw}_u.log >> $L
+    timeout 900 python tools/host/decode.py $ivf --perf-tiles $M/perf_${c}_$img.csv --perf-recon $M/recon_${c}_$img.csv > ${raw}_perf.log 2>&1
+    echo "counters rc=$?" >> $L
+    python tools/host/perf_classes.py $M/perf_${c}_$img.csv $M/recon_${c}_$img.csv >> $L 2>&1
+    [ -f $ref ] || prefix-trace/bin/dav1d -q -i $ivf -o $ref --threads 1 --filmgrain 0 > ${raw}_dav1d.log 2>&1
+    timeout 1800 python tools/host/decode.py $ivf --max-bad 3 --ref $ref > ${raw}_ref.log 2>&1
+    echo "checked rc=$? identical $(grep -c 'identical to the reference' ${raw}_ref.log) other $(grep -E 'shown #' ${raw}_ref.log | grep -vc 'identical to the reference') $(grep -oE '\([0-9.]+ fps\); [0-9]+ of [0-9]+ pictures output' ${raw}_ref.log)" >> $L
+done
+echo CLIPS4K_DONE >> $L
+cat $L

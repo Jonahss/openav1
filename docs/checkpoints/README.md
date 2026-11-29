@@ -24,6 +24,17 @@ second line in the chart on the same axis. A row is added when a kept image beat
 picture too (`K<nn>-layout.png`; K01 to K04 were drawn on 2026-11-24 from the routed checkpoints of their images, K03
 from the checkpoint after its post-route repair).
 
+**Five 4K clips** (`clips_4k.csv`, since 2026-11-29). `G6aI1-vYHxM` turned out to be the lightest of the nine YouTube
+2160p samples taken on 2026-11-13: its median frame is 181 bytes, so its fps is the cost of a 4K frame with nothing in
+it. The K rows above stay as measured, but they are that clip's line and not "the 4K speed". From K11 on every kept
+image is measured on the five samples the card can take (four tile columns, 64-pixel superblocks) with
+`bin/clips4k.sh`, one row a clip: unchecked fps (the lower of two passes), a checked pass against dav1d with film
+grain off, and the stream's mean and median frame size. **`4thTTlsnjFo` (10-bit, 55 kB a frame) is the headline**: it
+is the only one at a streaming bitrate. `tools/host/perf_classes.py` prints the card's per-frame counters by frame
+size class; read that table for a clip before using it to rank a design change. On K11: frames under 5 kB cost
+2.1 M clocks (8-bit) or 3.6 M (10-bit) whatever they hold; frames over 20 kB are 84 % of `4thTTlsnjFo`'s time and
+there the one reconstruction stage is at work on transforms in 58 to 80 % of the clocks.
+
 `fps.png` plots the unchecked speed from C10 on and the checked speed before it (the dagger on C10 marks the change of
 measurement). It is drawn from the table: `python3 tools/checkpoints/chart.py docs/checkpoints` (SVG, and a PNG when a
 headless Chromium is found). The `label` column places the few annotations: `dx;dy;anchor;text` with `|` between lines.
