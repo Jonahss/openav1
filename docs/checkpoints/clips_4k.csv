@@ -1,0 +1,6 @@
+id,date_pt,image,clip,bit_depth,coded_frames,stream_bytes,mean_frame_bytes,median_frame_bytes,fps_unchecked,fps_checked,identical
+K11,2026-11-29 07:42,u200-k4rb80-3bc7c9a,G6aI1-vYHxM,8,248,827359,3294,181,32.3,24.3,240/240
+K11,2026-11-29 07:42,u200-k4rb80-3bc7c9a,SwSsKM61Bi4,8,251,3445582,13684,843,22.5,18.2,240/240
+K11,2026-11-29 07:42,u200-k4rb80-3bc7c9a,UEQSkaqrMZA,10,257,1936224,7492,1941,19.6,4.3,240/240
+K11,2026-11-29 07:42,u200-k4rb80-3bc7c9a,a-KVphGrfgQ,10,255,2047018,7986,1832,19.6,4.2,240/240
+K11,2026-11-29 07:42,u200-k4rb80-3bc7c9a,4thTTlsnjFo,10,256,14085165,54976,36360,11.5,2.9,240/240

@@ -16,6 +16,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `image.sh <worktree> <tag> [--size 1080p\|4k] [--te N] [--mhz N] [--ring N] [--strategy NAME]` | one U200 image, through `ramq`, with its ticket and its line in `~/logs/u200-builds.log` |
 | `after_build.sh <name> <sha> <tag>...` | waits for images, then measures each on the card |
 | `card_measure.sh <bitstream> <tag>` | programs an image, decodes the two 1080p clips checked and unchecked with the host software of the image's own commit; a bit-exact, timing-clean image stays on the card, otherwise the previous one is put back |
+| `clips4k.sh [clip id ...]` | the five 4K clips through the image on the card: unchecked fps twice, per-frame counters by frame size class (`tools/host/perf_classes.py`), checked against dav1d; the 4K scoreboard, headline `4thTTlsnjFo` |
 | `idle_measure.sh <bitfile> <tag>` | the same on an idle host (other jobs paused meanwhile); refuses while the card is in use; `--list` shows what it would pause |
 | `dec.sh <stream>` | a stream through the card with every picture on the panel |
 | `wt_setup.sh <dir> <ref>` | a worktree with everything the suites need that is not in git |
