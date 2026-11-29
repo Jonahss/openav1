@@ -279,6 +279,40 @@ def check_perf(p, tag):
             f"{tag}: an inter frame with idle motion-compensation counters: { {n: v for n, v in p.items() if n.startswith('M_')} }"
 
 
+# TS_PERF_CSV=<prefix>: the card's per-frame counter files from the simulation, in decode.py's formats, so
+# tools/perf_compare.py can set a simulated frame beside the card's same frame: <prefix>perf.csv (one line a tile row:
+# bytes, clocks from the row's start to tile done, PERF_SYN, PERF_REC) and <prefix>recon.csv (one line a frame: the
+# reconstruction counters read after its last tile row, as HostDecoder.perf_note reads them on the card)
+PERF_CSV = os.environ.get("TS_PERF_CSV", "")
+PERF_COLS = list(HR.RECON_RS) + list(HR.RECON_BST) + list(HR.RECON_WHY.values()) + list(HR.RECON_MC)   # decode.py's column order
+
+
+async def perf_note(ax, tag, nbytes, clocks):
+    """What the card reads after a tile row (HostDecoder.perf_note): PERF_SYN, PERF_REC, then the counters."""
+    rec = dict(tag=tag, bytes=nbytes, clocks=clocks, syn=await ax.read(HR.R_PERF_SYN), rec=await ax.read(HR.R_PERF_REC))
+    rec["recon"] = await read_perf(ax)
+    check_perf(rec["recon"], tag)
+    return rec
+
+
+def perf_write(frame_tag, rows_):
+    """Append a frame's tile rows and its last reading to the two files (headers on first use)."""
+    pt, pr = PERF_CSV + "perf.csv", PERF_CSV + "recon.csv"
+    new = not os.path.exists(pt)
+    with open(pt, "a") as fh:
+        if new:
+            fh.write("tag,bytes,tile_clocks,syn_stall_cycles,rec_idle_cycles\n")
+        for r_ in rows_:
+            fh.write(f"{r_['tag']},{r_['bytes']},{r_['clocks']},{r_['syn']},{r_['rec']}\n")
+    new = not os.path.exists(pr)
+    with open(pr, "a") as fh:
+        if new:
+            fh.write("frame," + ",".join(PERF_COLS) + "\n")
+        fh.write(frame_tag + "," + ",".join(str(rows_[-1]["recon"][n_]) for n_ in PERF_COLS) + "\n")
+    cocotb.log.info(f"{frame_tag}: perf {rows_[-1]['clocks']} clocks to the last tile done, "
+                    f"{sum(v for n_, v in rows_[-1]['recon'].items() if n_.startswith('B_'))} block-FSM clocks -> {pr}")
+
+
 @cocotb.test()
 async def dec_host_inter_vs_model(dut):
     debug = bool(os.environ.get("TD_DEBUG"))
@@ -306,7 +340,9 @@ async def dec_host_inter_vs_model(dut):
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
     ax = AxiLite(dut, dut.clk)
-    mem = AxiMem(dut, dut.clk, seed=1, stall=0.2)
+    # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 is
+    # the nearest to the card since rf_ddr_bridge, with TS_AXI_LAT / TS_AXI_OUT for its latency: tools/perf_compare.py)
+    mem = AxiMem(dut, dut.clk, seed=1, stall=float(os.environ.get("TS_AXI_STALL", "0.2")))
     seg_ranges = []                                          # the segment-id areas the loads read, as [first, past the last) addresses
     if MF_SLOW or SEG_SLOW:
         def slow(adr):
@@ -467,6 +503,13 @@ async def dec_host_inter_vs_model(dut):
             cdf_area = flush_base + 0x1C00_0000 if not model_only else None      # this frame's saved CDF rows
             pending_k = []
             pending = []                                      # the tiles of a tile row go to the engines together
+            perf_rows = []                                    # TS_PERF_CSV: the card's reading after each tile row
+
+            async def tile_row(rows_, tag_):
+                t_row = get_sim_time("ns")
+                await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
+                if PERF_CSV:
+                    perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS)))
             for k, ti in enumerate(tile_idx):
                 th, data = d.tiles[ti]
                 dec = TD.RecFrame(th, data, frame, ctx=ctx)
@@ -475,13 +518,13 @@ async def dec_host_inter_vs_model(dut):
                 summaries.append(sm.TileSummary(dec, keep_cdf=(k == ph.context_update_tile_id)))
                 if not model_only:
                     if pending and th.MiRowStart != pending[0][0].MiRowStart:
-                        await TH.run_tile_row(ax, pending, f"{tag} tile row {pending[0][0].MiRowStart}", stats, rows=rows)
+                        await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
                             await cdf_save(ax, dut, cdf_area, pending_k.index(ph.context_update_tile_id), tag, stats)
                         pending, pending_k = [], []
                     pending.append((th, dec, data)); pending_k.append(k)
                     if k == len(tile_idx) - 1:
-                        await TH.run_tile_row(ax, pending, f"{tag} tile row {pending[0][0].MiRowStart}", stats, rows=rows)
+                        await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if os.environ.get("TS_RB") == "1" and len(pending) == 1 and stats.get("rb_checks", 0) < 2 and not th.disable_cdf_update:
                             await TH.check_cdf_readback(ax, dec, f"{tag} tile {k}", stats)      # the working store through DEF_ADDR bit 31
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
@@ -499,6 +542,8 @@ async def dec_host_inter_vs_model(dut):
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
                 fi_global += 1
                 stats["frames"] += 1
+                if PERF_CSV:
+                    perf_write(tag, perf_rows)
                 dut._log.info(f"{tag}: identical ({len(tile_idx)} tiles, {th0.UpscaledWidth}x{th0.FrameHeight} bd{th0.BitDepth}, "
                               f"{'inter' if not ph.FrameIsIntra else 'intra'}, {sum(1 for dd in decs for b in dd.blocks if b.get('inter'))} inter blocks)")
             else:
