@@ -139,7 +139,8 @@ module ref_fetch #(
     // one packed row a slot, each written by a process of its own and read through the slot select first, then the
     // lanes: as a three-dimensional array Vivado took it for a RAM with one write port a lane (Synth 8-11357) and its
     // elaboration alone ran 42 minutes and 40 GB (2026-11-22)
-    logic [LINE*PW-1:0] line_q [0:RING-1];
+    logic [4*512-1:0] row_raw;                            // the writer's row as it arrived: beats 0 .. 3 (g_beat)
+    logic w_fmt16;                                        // ... and its sample format
     logic [LINE*PW-1:0] row_w;                            // the writer's row
     logic [5:0]  row_lead  [0:RING-1];                    // per slot: bytes before the first wanted byte in the row's first beat
     logic [15:0] row_beats [0:RING-1];                    // per slot: beats of the row
@@ -248,7 +249,13 @@ module ref_fetch #(
             word_d16[l*PW +: PW] = row_w[32'(cc)*PW +: PW];
         end
     end
-    assign row_w = line_q[slot_wr];
+    // sample i of the row: byte i, or the 16-bit word i (a 16-bit row is four beats = 128 samples at most)
+    always_comb begin
+        for (int i = 0; i < LINE; i++) begin
+            if (w_fmt16) row_w[i*PW +: PW] = (i < 128) ? PW'(row_raw[(i & 127)*16 +: 16]) : PW'(0);
+            else row_w[i*PW +: PW] = PW'(row_raw[i*8 +: 8]);
+        end
+    end
     assign patch_dq = word_d16;
     assign patch_n = (w_left >= 6'd4) ? 2'd3 : 2'(w_left - 6'd1);
     assign patch_buf = w_buf;
@@ -257,14 +264,6 @@ module ref_fetch #(
     assign patch_row = w_row;
     assign patch_w4 = w4;
     assign patch_we = wr_busy;
-
-    // the samples of a beat (64 bytes): 64 one-byte samples or 32 16-bit samples
-    function automatic logic [PW-1:0] beat_sample(input logic [511:0] d, input logic fmt16, input int k);
-        // 16-bit samples occupy lanes 0..31 only (the beat loop stops at nk); the masked index keeps the
-        // select in range for the unrolled k = 32..63 copies, which Vivado elaborates even though they never run
-        if (fmt16) return PW'(d[(k & 31)*16 +: 16]);
-        return PW'(d[k*8 +: 8]);
-    endfunction
 
     // done: an empty request (no rows to produce) or the last word of the last row; err: sticky on a bad response
     logic empty_req;
@@ -341,35 +340,29 @@ module ref_fetch #(
         end
     end
 
-    // lane k of the row's beat b lands at sample 64 b + k (32 b + k with 16-bit samples): an entry's only select is its beat.
-    // The beat is registered first (rd_q) and so are its enables, one a slot, beat and format (we8_q, we16_q): taken
-    // straight from beats_rx and slot_rx the select was one LUT with 11 ns of wire to the 16 x 2304 ring bits
-    // (u200-k4fl90-4045218 missed 90 MHz there, K60-102). The row counts as received a clock later (rx_last_q).
+    // The ring keeps a row as it arrived: beat b of the row in slot s is word s of memory b (512 bits, distributed RAM:
+    // 16 words deep, read without a clock by the writer's slot), and the samples are cut from the beats on the way out
+    // (row_w). Until 2026-11-30 every slot was 2,304 flip-flops with the format applied on the way in: 36,864
+    // flip-flops and a 16:1 select of 2,304 bits a fetcher, two fetchers a reconstruction stage (K60-134), and write
+    // enables with 11 ns of wire to them (u200-k4fl90-4045218 missed 90 MHz there, K60-102; congestion census of
+    // 2026-11-29, item 4). The beat is registered first (rd_q) and so are each memory's enable and address (we_q,
+    // wa_q); the row counts as received a clock later (rx_last_q).
     logic [511:0] rd_q;
     logic         rx_last_q;
     always_ff @(posedge clk) begin
         rd_q <= m_axi_rdata;
         rx_last_q <= !rst && rx_last;
     end
-    for (genvar gs = 0; gs < RING; gs++) begin : g_line
-        logic [3:0] we16_q;
-        logic [2:0] we8_q;                                // an 8-bit row is three beats at most
+    for (genvar gb = 0; gb < 4; gb++) begin : g_beat
+        (* ram_style = "distributed" *) logic [511:0] mem [RING];
+        logic          we_q;
+        logic [SW-1:0] wa_q;
         always_ff @(posedge clk) begin
-            for (int b = 0; b < 4; b++) we16_q[b] <= !rst && rx_beat && slot_rx == SW'(gs) && beats_rx[1:0] == 2'(b) && s_fmt16[gs];
-            for (int b = 0; b < 3; b++) we8_q[b]  <= !rst && rx_beat && slot_rx == SW'(gs) && beats_rx[1:0] == 2'(b) && !s_fmt16[gs];
+            we_q <= !rst && rx_beat && beats_rx[1:0] == 2'(gb);
+            wa_q <= slot_rx;
         end
-        always_ff @(posedge clk) begin
-            for (int b = 0; b < 4; b++) begin
-                if (we16_q[b]) begin
-                    for (int k = 0; k < 32; k++) line_q[gs][(32*b + k)*PW +: PW] <= beat_sample(rd_q, 1'b1, k);
-                end
-            end
-            for (int b = 0; b < 3; b++) begin
-                if (we8_q[b]) begin
-                    for (int k = 0; k < 64; k++) line_q[gs][(64*b + k)*PW +: PW] <= beat_sample(rd_q, 1'b0, k);
-                end
-            end
-        end
+        always_ff @(posedge clk) if (we_q) mem[wa_q] <= rd_q;
+        assign row_raw[gb*512 +: 512] = mem[slot_wr];
     end
 
     // ---- writer: the patch words of each completed row, in row order ----
@@ -382,6 +375,7 @@ module ref_fetch #(
                 w_lst <= s_lst[slot_tk]; w_buf <= s_buf[slot_tk]; w_seq <= s_seq[slot_tk]; w_last <= s_last[slot_tk]; w_row <= s_row[slot_tk];
                 w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; w_nw <= s_nw[slot_tk];
                 w_lead <= s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
+                w_fmt16 <= s_fmt16[slot_tk];
             end else if (wr_busy) begin
                 if (wr_last) begin
                     wr_busy <= 1'b0; slot_wr <= slot_next(slot_wr);
