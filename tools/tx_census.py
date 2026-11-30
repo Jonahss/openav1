@@ -188,7 +188,8 @@ SMALL16 = SMALL8 | {2, 7, 8, 13, 14}        # + 16x16 8x16 16x8 4x16 16x4: both 
 FAST = [("(a) 4x4..8x8", lambda f: int(f[2]) in SMALL8),
         ("(b) both sides <= 16", lambda f: int(f[2]) in SMALL16),
         ("(c) DC only (eob 1), any size", lambda f: f[6] == "1"),
-        ("(b) or (c)", lambda f: int(f[2]) in SMALL16 or f[6] == "1")]
+        ("(b) or (c)", lambda f: int(f[2]) in SMALL16 or f[6] == "1"),
+        ("(d) eob <= 16, any size", lambda f: f[6] in ("1", "4", "16"))]
 MODES = ["dc", "directional", "smooth", "paeth", "filter", "cfl", "palette"]
 
 
@@ -234,13 +235,13 @@ def cmd_report(a):
     out.append("Per clip and frame group: transform blocks (model), how they check against the card, the card's clocks, "
                "and what each fast path would cover (% of blocks with a residual / % of the estimated ITX_W clocks; "
                "prediction: % of the estimated IP_W clocks in blocks of that size).\n")
-    out.append("| clip | frames | tx blocks | = R_SETUP | w/ resid | = R_ITX_START | card ITX_W | est. / card | ITX_W per resid blk | "
-               "(a) blk / clk | (b) blk / clk | (c) blk / clk | (b)or(c) blk / clk | card IP_W | IP (a) / (b) clk |")
-    out.append("|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    out.append("| clip | frames | tx blocks | = R_SETUP | w/ resid | = R_ITX_START | card ITX_W | est. / card % (card - est. a blk) | card ITX_W per resid blk | "
+               "(a) blk / clk | (b) blk / clk | (c) blk / clk | (b)or(c) blk / clk | (d) blk / clk | card IP_W | IP (a) / (b) / DC clk |")
+    out.append("|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for clip, gname, h in heads:
         fp = " | ".join(f"{h['fast'][n][0]} / {h['fast'][n][1]}" for n, _ in FAST)
         out.append(f"| {clip} | {gname} {h['frames']} | {h['ntx']:,} | {h['chk_setup']} | {h['nres']:,} | {h['chk_res']} | "
-                   f"{h['card_itx']:,} | {h['est_pct']} | {h['card_per_res']} | {fp} | {h['card_ip']:,} | {h['ip_a']} / {h['ip_b']} |")
+                   f"{h['card_itx']:,} | {h['est_pct']} | {h['card_per_res']} | {fp} | {h['card_ip']:,} | {h['ip_a']} / {h['ip_b']} / {h['ip_dc']} |")
     print("\n".join(out + body))
 
 
@@ -257,7 +258,7 @@ def report_group(p, grp, itx, card):
     stot = sum(samp(f) * v for f, v in T)
     sres = sum(samp(f) * v for f, v in T if f[4] == "1")
     hd = dict(frames=len(grp), ntx=ntx, nres=nres, chk_setup="-", chk_res="-", card_itx=0, est_pct="-", card_per_res="-",
-              fast={n: ("-", "-") for n, _ in FAST}, card_ip=0, ip_a="-", ip_b="-")
+              fast={n: ("-", "-") for n, _ in FAST}, card_ip=0, ip_a="-", ip_b="-", ip_dc="-")
     p(f"Transform blocks {ntx:,} (with a residual {nres:,} = {pct(nres, ntx)} %), samples {stot:,} "
       f"(in blocks with a residual {pct(sres, stot)} %); inter-intra prediction events {ii:,}.")
     cg = [r for r in grp if (r["clip"], r["frame"]) in card]
@@ -354,9 +355,9 @@ def report_group(p, grp, itx, card):
                 f"column class), {est / max(nres, 1):.1f} a block with a residual")
         if cg:
             cw, cst = cs("R_ITX_W"), cs("R_ITX_START")
-            hd.update(card_itx=cw, est_pct=pct(est, cw), card_per_res=f"{cw / max(cst, 1):.1f}")
+            hd.update(card_itx=cw, est_pct=f"{pct(est, cw)} ({(cw - est) / max(cst, 1):+.1f})", card_per_res=f"{cw / max(cst, 1):.1f}")
             line += (f"; the card's R_ITX_W {cw:,} = {cw / max(cst, 1):.1f} a block (R_ITX_START {cst:,}): the estimate "
-                     f"is {pct(est, cw)} % of the measured clocks")
+                     f"is {pct(est, cw)} % of the measured clocks, {(cw - est) / max(cst, 1):.2f} clocks a block short")
         p(line + (f"; blocks without a measured cost: {dict(miss)}" if miss else "") + ".")
         p("\n| class | w/ resid | % of them | est. ITX_W clocks | % of est. | clocks a block |")
         p("|---|---:|---:|---:|---:|---:|")
@@ -399,7 +400,16 @@ def report_group(p, grp, itx, card):
             p(f"| {TX_NAME[sz]} | {bysz[sz][0]:,} | {bysz[sz][1]:,.0f} | {pct(bysz[sz][1], tot)} |")
         hd["ip_a"] = pct(sum(x[1] for s, x in bysz.items() if s in SMALL8), tot)
         hd["ip_b"] = pct(sum(x[1] for s, x in bysz.items() if s in SMALL16), tot)
-        p(f"\nPrediction clocks in blocks (a) up to 8x8: {hd['ip_a']} %, (b) both sides <= 16: {hd['ip_b']} % (estimate).")
+        bym = defaultdict(float); bymb = defaultdict(float)
+        for f, v in pe:
+            sz = int(f[2]); ck = v * (TX_W[sz] * TX_H[sz] / 4 + ovh)
+            bym[f[3]] += ck
+            if TX_W[sz] >= 32 and TX_H[sz] >= 32:
+                bymb[f[3]] += ck
+        hd["ip_dc"] = pct(bym["dc"], tot)
+        p(f"\nPrediction clocks in blocks (a) up to 8x8: {hd['ip_a']} %, (b) both sides <= 16: {hd['ip_b']} % (estimate). "
+          f"By mode class (% of est. IP_W clocks; in brackets: in blocks of 32x32 and larger): "
+          + ", ".join(f"{m} {pct(bym[m], tot)} ({pct(bymb[m], tot)})" for m in MODES if m != "palette") + ".")
     return hd
 
 def main():
