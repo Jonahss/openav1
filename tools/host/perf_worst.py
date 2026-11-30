@@ -21,12 +21,18 @@ R_IDLE's causes are separate counters (they overlap each other and R_IDLE, read 
 Beside them, not part of the partition:
   fb2       = H_fb2_ring (dec_top hold_fc: the filter chain, not reconstruction, held because fb2's ring has not been
               flushed; it reaches reconstruction only through the row store, i.e. through "hold");
-  tail      = the frame's clocks outside T_tile_busy (after the tile row: the chain and the flush finishing);
+  tail      = the frame's clocks outside T_tile_busy, in %, and outms the same in ms: the counters run from the host's
+              reset of the decoder before the frame to their reading right after tile done, so this is what the host
+              does between the reset and the tile row's start (registers; on a frame with default CDFs the 13,509
+              register writes of the default rows, tb/host_regs.py run_tile_row) plus the reading itself;
   stall     = PERF_SYN (the syntax decoders held a finished transform block because reconstruction had not taken the
               last one: syntax waiting for reconstruction);
   push      = the host's push time as a share of the tile time (push_ms / tile_ms; the push ends when the last byte
               enters the tile FIFOs, so with the FIFOs full it measures the decoder's consumption, not the host);
-  maxtile   = the largest tile's share of the frame's bytes (--ivf): the four tile engines split a frame by columns.
+  maxtile   = the largest tile's share of the frame's bytes (--ivf): the four tile engines split a frame by columns;
+  half      = the larger of (first half of the tile columns, second half)'s share of the bytes: what each of two
+              reconstruction stages would be fed by bytes (docs/recon-split.md on branch recon-split: stage s serves
+              engines [s*TE/RS, (s+1)*TE/RS)). Bytes, not clocks: a flat frame's work follows area, not bytes.
 """
 import argparse
 import csv
@@ -118,24 +124,26 @@ def main():
         k = max(parts, key=parts.get)
         return f"{k} {parts[k]:.0f} %"
 
-    hdr = (f"{'frame':>5} {'type':>6} {'bytes':>8} {'maxtile':>7} {'ms':>6} {'push':>5} | {'work':>5} {'ITX_W':>5} {'IP_W':>5} "
+    hdr = (f"{'frame':>5} {'type':>6} {'bytes':>8} {'maxtile':>7} {'half':>5} {'ms':>6} {'push':>5} | {'work':>5} {'ITX_W':>5} {'IP_W':>5} "
            f"{'EDGE':>5} {'ADD':>5} {'DQ':>5} {'CFL':>5} {'rest':>5} {'MIW':>5} {'IDLE':>5} | {'syn':>5} {'pred':>5} {'hold':>5} "
-           f"{'fb2':>5} {'tail':>5} {'stall':>5} {'mcf':>5} | bound")
+           f"{'fb2':>5} {'tail':>5} {'outms':>5} {'stall':>5} {'mcf':>5} | bound")
     print(hdr)
 
-    def line(label, typ, nbytes, maxt, t, d):
-        print(f"{label:>5} {typ:>6} {nbytes:>8} {maxt:>7} {t:>6.1f} {d['push']:>5.0f} | {d['work']:>5.1f} {d['ITX_W']:>5.1f} {d['IP_W']:>5.1f} "
+    def line(label, typ, nbytes, maxt, half, t, d):
+        print(f"{label:>5} {typ:>6} {nbytes:>8} {maxt:>7} {half:>5} {t:>6.1f} {d['push']:>5.0f} | {d['work']:>5.1f} {d['ITX_W']:>5.1f} {d['IP_W']:>5.1f} "
               f"{d['EDGE']:>5.1f} {d['ADD']:>5.1f} {d['DQ']:>5.1f} {d['CFL']:>5.1f} {d['rest']:>5.1f} {d['MIW']:>5.1f} {d['IDLE']:>5.1f} | "
-              f"{d['syn']:>5.1f} {d['pred']:>5.1f} {d['hold']:>5.1f} {d['fb2']:>5.1f} {d['tail']:>5.1f} {d['stall']:>5.1f} {d['mcf']:>5.1f} | {bound(d)}")
+              f"{d['syn']:>5.1f} {d['pred']:>5.1f} {d['hold']:>5.1f} {d['fb2']:>5.1f} {d['tail']:>5.1f} {d['tail'] * t / 100:>5.1f} {d['stall']:>5.1f} {d['mcf']:>5.1f} | {bound(d)}")
 
     for i in rows:
         typ, tb = info.get(i, ("?", []))
         maxt = f"{100 * max(tb) / max(1, sum(tb)):.0f} %" if tb else "?"
-        line(str(i), typ[:6], f"{size[i]:,}", maxt, ms(clk[i]), shares([i]))
+        h = len(tb) // 2
+        half = f"{100 * max(sum(tb[:h]), sum(tb[h:])) / max(1, sum(tb)):.0f}" if len(tb) > 1 else "?"
+        line(str(i), typ[:6], f"{size[i]:,}", maxt, half, ms(clk[i]), shares([i]))
     for label, idx in (("worst", show), ("intra", intra), ("all", list(range(n)))):
         if not idx:
             continue
-        line(label, f"n={len(idx)}", f"{sum(size[i] for i in idx) // len(idx):,}", "", ms(sum(clk[i] for i in idx)) / len(idx), shares(idx))
+        line(label, f"n={len(idx)}", f"{sum(size[i] for i in idx) // len(idx):,}", "", "", ms(sum(clk[i] for i in idx)) / len(idx), shares(idx))
     # per transform block: how long each step takes on the frames shown (R_SETUP counts one clock a transform block,
     # R_ITX_START one a block with residual)
     print("clocks per transform block (R_SETUP = blocks, R_ITX_START = blocks with a residual):")

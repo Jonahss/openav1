@@ -288,6 +288,58 @@ PERF_CSV = os.environ.get("TS_PERF_CSV", "")
 PERF_COLS = list(HR.RECON_RS) + list(HR.RECON_BST) + list(HR.RECON_WHY.values()) + list(HR.RECON_MC)   # decode.py's column order
 
 
+# TS_PERF_SYN=1 (with TS_PERF_CSV): each tile engine's syntax FSMs (tile_syntax, blk_syntax, coef_rd perf_st, the
+# simulation-only state histograms, read through the hierarchy) over each tile row, as deltas from the row's start, into
+# <prefix>syntax.csv (tag, engine, fsm, state, clocks; nonzero only), and one line per engine in the log: what the card
+# cannot read (PERF_SYN is one counter for all engines). Written 2026-11-30 for K60-130: on the card a key frame's
+# reconstruction is busy 79-92 % of the frame; whether the syntax engines would be the next bound needs each
+# engine's own busy time.
+PERF_SYN = os.environ.get("TS_PERF_SYN") == "1"
+SYN_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"))
+_syn_names = {}
+
+
+def syn_enum(fname, tname):
+    if (fname, tname) not in _syn_names:
+        import re as _re
+        src = (Path(__file__).resolve().parent.parent / "rtl" / fname).read_text()
+        m = _re.search(r"typedef enum[^{]*\{([^}]*)\}\s*" + tname + r"\s*;", src, _re.S)
+        _syn_names[(fname, tname)] = [x.strip() for x in _re.sub(r"//[^\n]*", "", m.group(1)).replace("\n", " ").split(",") if x.strip()]
+    return _syn_names[(fname, tname)]
+
+
+def syn_read(dut):
+    """{(engine, fsm, state): clocks since the decoder's reset} for every tile engine."""
+    out = {}
+    for e in range(int(os.environ.get("TE", "1"))):
+        ts = dut.u_dec.u_ts.g_e[e].u_ts
+        for fsm, fname, tname in SYN_FSMS:
+            inst = ts if fsm == "tile" else (ts.u_blk if fsm == "blk" else ts.u_coef)
+            for i, n_ in enumerate(syn_enum(fname, tname)):
+                out[(e, fsm, n_)] = int(inst.perf_st[i].value)
+    return out
+
+
+def syn_write(tag, base, cur):
+    d = {k: cur[k] - base.get(k, 0) for k in cur}
+    pth = PERF_CSV + "syntax.csv"
+    new = not os.path.exists(pth)
+    with open(pth, "a") as fh:
+        if new:
+            fh.write("tag,engine,fsm,state,clocks\n")
+        for (e, fsm, n_), v in sorted(d.items()):
+            if v:
+                fh.write(f"{tag},{e},{fsm},{n_},{v}\n")
+    for e in sorted({k[0] for k in d}):
+        t = {n_: v for (ee, f_, n_), v in d.items() if ee == e and f_ == "tile"}
+        b = {n_: v for (ee, f_, n_), v in d.items() if ee == e and f_ == "blk"}
+        tot = sum(t.values()) or 1
+        top = sorted(b.items(), key=lambda kv: -kv[1])[:6]
+        cocotb.log.info(f"{tag}: engine {e} tile-FSM {tot} clocks: T_IDLE+T_DONE {t.get('T_IDLE', 0) + t.get('T_DONE', 0)}, "
+                        f"T_BLK_W {t.get('T_BLK_W', 0)}, T_SB {t.get('T_SB', 0)}; blk S_TX_EMIT {b.get('S_TX_EMIT', 0)}, S_HOLD {b.get('S_HOLD', 0)}; "
+                        f"blk top " + ", ".join(f"{n_} {v}" for n_, v in top))
+
+
 async def perf_note(ax, tag, nbytes, clocks):
     """What the card reads after a tile row (HostDecoder.perf_note): PERF_SYN, PERF_REC, then the counters."""
     rec = dict(tag=tag, bytes=nbytes, clocks=clocks, syn=await ax.read(HR.R_PERF_SYN), rec=await ax.read(HR.R_PERF_REC))
@@ -516,9 +568,12 @@ async def dec_host_inter_vs_model(dut):
 
             async def tile_row(rows_, tag_):
                 t_row = get_sim_time("ns")
+                syn0 = syn_read(dut) if (PERF_CSV and PERF_SYN) else None
                 await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
                 if PERF_CSV:
                     perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS)))
+                    if syn0 is not None:
+                        syn_write(tag_, syn0, syn_read(dut))
             for k, ti in enumerate(tile_idx):
                 th, data = d.tiles[ti]
                 dec = TD.RecFrame(th, data, frame, ctx=ctx)
