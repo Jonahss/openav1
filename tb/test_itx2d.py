@@ -70,8 +70,12 @@ async def fuzz_vs_model(dut):
             nz_w, nz_h = min(w, 32), min(h, 32)
             deq = [[0] * w for _ in range(h)]
             density = rng.choice([0.05, 0.3, 1.0])
-            for i in range(nz_h):
-                for j in range(nz_w):
+            # the non-zero extent: the whole block, or only its first rows and columns as a low eob leaves them (the
+            # row pass runs the written rows only and the memory keeps the previous block's rows below them), or nothing
+            ext_h = rng.choice([nz_h, nz_h, 1, 2, 3, 4, 8, 0])
+            ext_w = rng.choice([nz_w, nz_w, 1, 2, 4, 8])
+            for i in range(min(nz_h, ext_h)):
+                for j in range(min(nz_w, ext_w)):
                     if rng.random() < density:
                         deq[i][j] = max(-lim - 1, min(lim, rng.randint(-amp, amp)))
             if lossless:

@@ -11,7 +11,11 @@
 //                     Residual[i][j] = Round2(T[j], rowShift)   then clamp to colClampRange bits
 //   cols j = 0..w-1 : T[i] = Residual[i][j]; 1D column transform (WHT shift 0), r = colClampRange
 //                     Residual[i][j] = Round2(T[i], colShift)   (colShift = 4, or 0 if lossless)
-// Rows i >= 32 are all-zero and every 1D transform maps zero to zero, so they are skipped.
+// Rows i >= 32 are all-zero and every 1D transform maps zero to zero, so they are skipped. So is every row below
+// the last one that was written a coefficient (nzr, counted at the write port): the row pass runs rows 0 .. nzr-1
+// only, nothing is stored for the others, and the column pass reads them as zero (its load masks rows >= nzr).
+// (2026-11-30: until then every row below 32 got a transform, whatever it held; over the five 4K clips 73-78 % of
+// the blocks with a residual have 16 coefficients or fewer, docs/tx-census.md, docs/recon-whatif.md candidate C.)
 //
 // Dequant and Residual share one transpose memory (below): 64 x 64 x TW in 64 banks of distributed RAM, skewed
 // so that any whole row or whole column is one access. Flips (FLIPADST) are applied by the reconstruction
@@ -19,7 +23,7 @@
 //
 // v2 (throughput): NLANES 1D engines run NLANES rows (then NLANES columns) at once. A group of rows is
 // loaded into the lanes one row per cycle, transformed (DCT4 5 cycles .. DCT64 65), and stored one row per
-// cycle; the next group follows. Row groups at i >= 32 are all-zero and written without a transform.
+// cycle; the next group follows.
 // Cost per block ~ ceil(h/NLANES) x (rowprog + 2 NLANES + 1) + ceil(w/NLANES) x (colprog + 2 NLANES + 1) + 2.
 //
 // v4 (level engine, 2026-10-13): the NLANES microcoded itx1d engines are replaced by one itx_lvl engine that
@@ -198,9 +202,13 @@ module itx2d #(
 
     // coefficient valid bitmap (the array is never cleared; a row read masks with its valid bits)
     logic [31:0] cv [0:31];
+    logic [5:0]  nzr;                  // rows 0 .. nzr-1 are the ones written since the last clear (0 .. 32)
     always_ff @(posedge clk) begin
-        if (coef_clr && !busy) for (int i = 0; i < 32; i++) cv[i] <= '0;
-        else if (coef_we && !busy) cv[coef_addr[9:5]][coef_addr[4:0]] <= 1'b1;
+        if (coef_clr && !busy) begin for (int i = 0; i < 32; i++) cv[i] <= '0; nzr <= '0; end
+        else if (coef_we && !busy) begin
+            cv[coef_addr[9:5]][coef_addr[4:0]] <= 1'b1;
+            if ({1'b0, coef_addr[9:5]} >= nzr) nzr <= {1'b0, coef_addr[9:5]} + 6'd1;
+        end
     end
 
     // ---------------------------------------------------------------- latched parameters
@@ -208,6 +216,7 @@ module itx2d #(
     logic       l_lossless;
     logic [2:0] l_log2w, l_log2h;
     logic [6:0] w, h;
+    logic [6:0] rrows;                 // rows the row pass runs: min(h, nzr at start, at least 1)
     logic       rect;                  // |log2W - log2H| == 1
     logic [1:0] l_rowshift;
     logic [1:0] row_cls_l, col_cls_l;   // latched 1D classes
@@ -225,23 +234,22 @@ module itx2d #(
     logic       stream;                 // rows go through itx_row (ADST4 / identity / WHT), not the engine
     logic [6:0] gmax;                   // 64 >> n_l
     logic [6:0] count;                  // vectors in this pass: h (rows) or w (columns)
-    logic [6:0] real_cnt;               // rows that get a transform: rows >= 32 are all-zero (columns: all)
+    logic [6:0] real_cnt;               // vectors that get a transform: the rows that hold a coefficient (columns: all)
     assign n_l      = col ? l_log2h : l_log2w;
     assign cls_l    = col ? col_cls_l : row_cls_l;
     assign stream   = l_lossless || cls_l == 2'd2 || (cls_l == 2'd1 && n_l == 3'd2);
     assign gmax     = stream ? 7'd1 : (7'd64 >> n_l);
     assign count    = col ? w : h;
-    assign real_cnt = col ? w : ((h > 7'd32) ? 7'd32 : h);
+    assign real_cnt = col ? w : rrows;
 
     typedef enum logic [2:0] { S_IDLE, S_GSZ, S_LD, S_GO, S_RUN, S_ST, S_STRM, S_DONE } state_t;
     state_t     state;
     logic [6:0] idx;                    // first row / column of the current group
     logic [4:0] g;                      // rows loaded / stored so far in this group
-    logic [4:0] gsz;                    // rows in this group: min(gmax, real_cnt - idx), or the zero rows
-    logic       zero_grp;               // row group at idx >= 32: stored as zeros, no transform
+    logic [4:0] gsz;                    // rows in this group: min(gmax, real_cnt - idx)
     logic [6:0] cur;                    // row / column handled this cycle
     always_comb begin
-        if (state == S_ST && !stream && !zero_grp) cur = idx + 7'(gsz) - 7'd1 - 7'(g);   // top slot first
+        if (state == S_ST && !stream) cur = idx + 7'(gsz) - 7'd1 - 7'(g);   // top slot first
         else cur = idx + 7'(g);
     end
 
@@ -263,7 +271,7 @@ module itx2d #(
     logic [1:0]       rk;               // row unit kind: 0 ADST4, 1 identity, 2 WHT
     logic [32*TW-1:0] rw_out;
     logic [32*TW-1:0] ld_row, st_row;
-    logic             rd_v, ld_v, st_v, ld_zero;
+    logic             rd_v, ld_v, st_v;
     logic [6:0]       ri, ld_i, st_i;
     assign rk = l_lossless ? 2'd2 : (cls_l == 2'd2) ? 2'd1 : 2'd0;
     itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row), .out_vec(rw_out));
@@ -307,7 +315,7 @@ module itx2d #(
                 p = c * 13'sd2896;
                 ld_vec[k] = rect ? TW'((p + (TW+13)'(2048)) >>> 12) : TW'(c);
             end else begin
-                ld_vec[k] = (k < 32'(h) && rd_idx_r < w) ? rd_r[k] : '0;
+                ld_vec[k] = (k < 32'(rrows) && rd_idx_r < w) ? rd_r[k] : '0;   // rows >= rrows were not stored: zero
             end
             ld_vec_f[k*TW +: TW] = ld_vec[k];
         end
@@ -337,14 +345,12 @@ module itx2d #(
         end
     end
 
-    // the row being stored: the top slot of pk_out (lanes 64-N .. 63), the streamed row, or zeros
+    // the row being stored: the top slot of pk_out (lanes 64-N .. 63) or the streamed row
     logic [TW-1:0] st_vec [64];
     always_comb begin
         for (int j = 0; j < 64; j++) st_vec[j] = '0;
         if (state == S_STRM) begin
             for (int j = 0; j < 32; j++) st_vec[j] = st_row[j*TW +: TW];
-        end else if (zero_grp) begin
-            ;                                               // rows >= 32: zeros
         end else begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];
@@ -370,7 +376,7 @@ module itx2d #(
             wr_vec[k] = (state == S_ST || state == S_STRM) ? v : '0;
         end
         case (state)
-            S_ST:   wr_en = (cur < count) ? '1 : '0;
+            S_ST:   wr_en = (cur < real_cnt) ? '1 : '0;
             S_STRM: wr_en = st_v ? '1 : '0;
             S_IDLE: if (coef_we && !busy) begin
                 wr_col = 1'b0;
@@ -385,14 +391,9 @@ module itx2d #(
     // ---------------------------------------------------------------- sequencer
     logic       first;                  // next group is the first of its pass
     logic [6:0] idx_next;
-    logic       zero_grp_next;
     logic [4:0] gsz_next;
     assign idx_next      = first ? 7'd0 : idx + 7'(gsz);
-    assign zero_grp_next = !col && (idx_next >= 7'd32);
-    always_comb begin
-        if (zero_grp_next) gsz_next = 5'(((count - idx_next) < gmax) ? (count - idx_next) : gmax);
-        else               gsz_next = 5'(((real_cnt - idx_next) < gmax) ? (real_cnt - idx_next) : gmax);
-    end
+    assign gsz_next = 5'(((real_cnt - idx_next) < gmax) ? (real_cnt - idx_next) : gmax);
 
     always_ff @(posedge clk) begin
         done    <= 1'b0;
@@ -412,6 +413,7 @@ module itx2d #(
                     l_lossless <= lossless;
                     l_log2w    <= log2w;
                     l_log2h    <= log2h;
+                    rrows      <= (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
                     rect       <= (log2w > log2h) ? (log2w - log2h == 3'd1) : (log2h - log2w == 3'd1);
                     l_rowshift <= lossless ? 2'd0 : row_shift_tab;
                     row_cls_l  <= row_cls;
@@ -419,33 +421,30 @@ module itx2d #(
                     col        <= 1'b0;
                     idx        <= '0;
                     g          <= '0;
-                    zero_grp   <= 1'b0;
                     first      <= 1'b1;
                     busy       <= 1'b1;
                     state      <= S_GSZ;
                 end
                 S_GSZ: begin                       // group size from the latched parameters (one cycle)
                     gsz      <= gsz_next;
-                    zero_grp <= zero_grp_next;
                     idx      <= idx_next;
                     first    <= 1'b0;
                     g        <= '0;
-                    state    <= stream ? S_STRM : zero_grp_next ? S_ST : S_LD;
+                    state    <= stream ? S_STRM : S_LD;
                     ri <= '0; rd_v <= 1'b0; ld_v <= 1'b0; st_v <= 1'b0;
                 end
                 // ---- load the rows of the group: shift into pk_in from the top (engine) or through itx_row (stream)
                 // ---- streamed rows: the whole pass, one row per clock through the 3-stage pipeline
                 S_STRM: begin
-                    rd_v    <= (ri < count);
+                    rd_v    <= (ri < real_cnt);
                     ri      <= ri + 7'd1;
                     ld_row  <= ld_vec_f[32*TW-1:0];
                     ld_v    <= rd_v;
                     ld_i    <= rd_idx_r;
-                    ld_zero <= !col && (rd_idx_r >= 7'd32);
-                    st_row  <= ld_zero ? '0 : rw_out;
+                    st_row  <= rw_out;
                     st_v    <= ld_v;
                     st_i    <= ld_i;
-                    if (ri >= count && !rd_v && !ld_v && !st_v) begin   // all rows read, pipeline drained
+                    if (ri >= real_cnt && !rd_v && !ld_v && !st_v) begin   // all rows read, pipeline drained
                         if (col) state <= S_DONE;
                         else begin col <= 1'b1; first <= 1'b1; state <= S_GSZ; end
                     end
@@ -458,7 +457,7 @@ module itx2d #(
                 end
                 S_GO: begin e_start <= 1'b1; state <= S_RUN; end
                 S_RUN: if (e_done) begin pk_out <= e_out; state <= S_ST; end
-                // ---- store the rows of the group (top slot first; the streamed row; or zeros)
+                // ---- store the rows of the group (top slot first)
                 S_ST: begin
                     case (n_l)
                         3'd2:    pk_out <= {pk_out[60*TW-1:0], {(4*TW){1'b0}}};
@@ -469,7 +468,7 @@ module itx2d #(
                     endcase
                     if (g + 5'd1 == gsz) begin
                         g <= '0;
-                        if (idx_next >= count) begin
+                        if (idx_next >= real_cnt) begin
                             if (col) state <= S_DONE;
                             else begin col <= 1'b1; first <= 1'b1; state <= S_GSZ; end
                         end else state <= S_GSZ;
