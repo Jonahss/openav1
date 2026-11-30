@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# card_measure.sh <bitstream> <tag>: program an image, decode the 1080p clips against their dav1d references
+# card_measure.sh <bitstream> <tag> [4K clip id ...]: program an image, decode the 1080p clips against their dav1d references
 # (tools/host/decode.py): the libaom single-tile clip (in_to_tree-aom.ivf, 548 frames) and the
 # two-tile-column clip (in_to_tree_1080p50_20.ivf, aomenc --tile-columns=1), each checked and then unchecked.
 # Log ~/measure1080/pf_card_<tag>.txt (PF_CARD_DONE / PF_CARD_ABORT), raw logs pf_card_<tag>_<clip>_raw.log.
+# An image built for 4K (the size in its line of ~/logs/u200-builds.log) then runs the 4K scoreboard too: bin/clips4k.sh
+# with the same host software, the five clips or the ones named after the tag (summary ~/measure4k/clips4k_<image>.txt).
+# (Until 2026-11-30 that was a script in /tmp on atium handed to idle_measure.sh as an extra command, WF-30.)
 #
 # The host software is the image's own: tools/ and tb/ of the commit in the image's name (u200-<tag>-<sha>) are
 # extracted into a temporary directory and run from there, wherever this script is started (2026-11-19: a new image
 # driven by the previous day's decode.py read as "broken on the card").
 #
 # Afterwards (Jonah 2026-11-19, WF-21) the new image STAYS as the standing image when it is bit-exact (both clips ran,
-# pictures compared, none differs) and its build met timing (the routed report's own sentence, which covers setup, hold
+# pictures compared, none differs; for a 4K image every 4K clip as well) and its build met timing (the routed report's own sentence, which covers setup, hold
 # and pulse width; until 2026-11-23 this read WNS >= 0 only and kept images with a failing pulse-width check); otherwise the image
 # that was on the card before is programmed back. ~/measure1080/card_image.txt names what is on the card.
 set -u
-[ $# -eq 2 ] || { echo "usage: card_measure.sh <bitstream> <tag>" >&2; exit 2; }
-bit=$1; tag=$2; img=$(basename $(dirname $(dirname $(dirname $(dirname $bit))))); sha=${img##*-}
+[ $# -ge 2 ] || { echo "usage: card_measure.sh <bitstream> <tag> [4K clip id ...]" >&2; exit 2; }
+bit=$1; tag=$2; shift 2; img=$(basename $(dirname $(dirname $(dirname $(dirname $bit))))); sha=${img##*-}
 W=$(cd "$(dirname "$0")/.." && pwd); M=~/measure1080; L=$M/pf_card_$tag.txt; : > $L
 H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
 abort() { echo "$1" >> $L; echo PF_CARD_ABORT >> $L; echo "card_measure: $1" >&2; exit 1; }
@@ -49,13 +52,21 @@ for clip in in_to_tree-aom in_to_tree_1080p50_20; do
     timeout 1800 python $H/tools/host/decode.py $ivf > ${raw%.log}_unchecked.log 2>&1
     echo "UNCHECKED $clip: $(grep -oE "in [0-9.]+s \([0-9.]+ fps\)" ${raw%.log}_unchecked.log | tail -1)" >> $L
 done
+if grep " $img rc=" ~/logs/u200-builds.log | tail -1 | grep -qE "\[[^ ]+ 4k "; then
+    C=~/measure4k/clips4k_$img.txt; n4=$#; [ $n4 -gt 0 ] || n4=5
+    echo "== 4K clips (bin/clips4k.sh, $C)" >> $L
+    $W/bin/clips4k.sh --host $H "$@" > /dev/null 2>&1
+    grep -E "^== |^unchecked|^checked|^card busy|^CLIPS4K" $C | cut -c1-200 >> $L
+    # every clip ran checked, pictures were compared and none differs
+    grep -q CLIPS4K_DONE $C && [ "$(grep -cE "^checked rc=0 identical [1-9][0-9]* other 0 " $C)" = $n4 ] || good=0
+fi
 wns=$(grep " $img rc=0 WNS " ~/logs/u200-builds.log | tail -1 | sed -E "s/.* WNS ([-0-9.]+) .*/\1/")
 case "$wns" in "") why="no rc=0 build line for it in u200-builds.log";; -*) why="timing not met (WNS $wns)";; *) why="";; esac
 rpt=~/openav1-synth/$img/impl_timing.rpt
 [ -n "$why" ] || grep -q "All user specified timing constraints are met" $rpt 2>/dev/null || why="timing not met: $(grep -A6 "Design Timing Summary" $rpt 2>/dev/null | tail -1 | awk '{print "WNS", $1, "WHS", $5, "WPWS", $9}') (pulse width / skew: read $rpt)"
 [ $good -eq 1 ] || why="not bit-exact${why:+, $why}"
 if [ -z "$why" ]; then
-    echo "kept $img: bit-exact on both clips, timing met (WNS $wns)" >> $L
+    echo "kept $img: bit-exact on every clip, timing met (WNS $wns)" >> $L
 elif [ "$prev" = "$img" ]; then
     echo "NOT GOOD ($why) and it was already the standing image: $img left on the card" >> $L
 else

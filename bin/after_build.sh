@@ -17,7 +17,7 @@ for t in "$@"; do
   B=~/openav1-synth/u200-$t-$sha/proj/u200.runs/impl_1/sys_wrapper.bit
   grep -q "u200-$t-$sha rc=0" ~/logs/u200-builds.log && [ -f $B ] || { echo "$t: no image to test" >> $S; continue; }
   $(dirname "$0")/card_measure.sh $B $t
-  echo "---- $t" >> $S; grep -E "identical|UNCHECKED|PF_CARD|restored|kept|NOT GOOD|mismatch" ~/measure1080/pf_card_$t.txt | cut -c1-200 >> $S
+  echo "---- $t" >> $S; grep -E "identical|UNCHECKED|unchecked|^== |CLIPS4K|PF_CARD|restored|kept|NOT GOOD|mismatch" ~/measure1080/pf_card_$t.txt | cut -c1-200 >> $S
   BLD=$(cat ~/openav1-synth/u200-$t-$sha/.bld 2>/dev/null)
   if [ -n "$BLD" ]; then
     $(dirname "$0")/vk comment "$BLD" "card: $(grep -E "^frames:|UNCHECKED|PF_CARD" ~/measure1080/pf_card_$t.txt | tr "\n" ";" | cut -c1-400)"
