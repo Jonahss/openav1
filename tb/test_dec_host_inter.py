@@ -320,7 +320,7 @@ def syn_read(dut):
     return out
 
 
-def syn_write(tag, base, cur):
+def syn_write(tag, base, cur, log=True):
     d = {k: cur[k] - base.get(k, 0) for k in cur}
     pth = PERF_CSV + "syntax.csv"
     new = not os.path.exists(pth)
@@ -330,7 +330,7 @@ def syn_write(tag, base, cur):
         for (e, fsm, n_), v in sorted(d.items()):
             if v:
                 fh.write(f"{tag},{e},{fsm},{n_},{v}\n")
-    for e in sorted({k[0] for k in d}):
+    for e in sorted({k[0] for k in d}) if log else ():
         t = {n_: v for (ee, f_, n_), v in d.items() if ee == e and f_ == "tile"}
         b = {n_: v for (ee, f_, n_), v in d.items() if ee == e and f_ == "blk"}
         tot = sum(t.values()) or 1
@@ -338,6 +338,22 @@ def syn_write(tag, base, cur):
         cocotb.log.info(f"{tag}: engine {e} tile-FSM {tot} clocks: T_IDLE+T_DONE {t.get('T_IDLE', 0) + t.get('T_DONE', 0)}, "
                         f"T_BLK_W {t.get('T_BLK_W', 0)}, T_SB {t.get('T_SB', 0)}; blk S_TX_EMIT {b.get('S_TX_EMIT', 0)}, S_HOLD {b.get('S_HOLD', 0)}; "
                         f"blk top " + ", ".join(f"{n_} {v}" for n_, v in top))
+
+
+# TS_PERF_SYN_EVERY (default 400000 clocks, 5 ms at the card's 80 MHz): while a tile row runs, a snapshot that often
+# into syntax.csv, tagged "<row tag> @<clocks>" (deltas from the row's start, like the row's own line). A 4K key frame
+# is one tile row of 16-22 M clocks on the card and 7-11 h of simulation: without snapshots a run that fails or is
+# stopped before the row ends leaves nothing (2026-11-30, two 3.2 h runs). tools/syn_engines.py --windows takes the
+# differences between successive snapshots. 0 turns them off.
+PERF_SYN_EVERY = int(os.environ.get("TS_PERF_SYN_EVERY", "400000"))
+
+
+async def syn_snapshots(dut, clk, tag, base):
+    n = 0
+    while True:
+        n += 1
+        await ClockCycles(clk, PERF_SYN_EVERY)
+        syn_write(f"{tag} @{n * PERF_SYN_EVERY}", base, syn_read(dut), log=False)
 
 
 async def perf_note(ax, tag, nbytes, clocks):
@@ -569,7 +585,12 @@ async def dec_host_inter_vs_model(dut):
             async def tile_row(rows_, tag_):
                 t_row = get_sim_time("ns")
                 syn0 = syn_read(dut) if (PERF_CSV and PERF_SYN) else None
-                await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
+                snap = cocotb.start_soon(syn_snapshots(dut, ax.clk, tag_, syn0)) if (syn0 is not None and PERF_SYN_EVERY > 0) else None
+                try:
+                    await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
+                finally:
+                    if snap is not None:
+                        snap.cancel()
                 if PERF_CSV:
                     perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS)))
                     if syn0 is not None:

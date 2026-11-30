@@ -151,6 +151,12 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
     await ax.write(R_START, START_TILE)
     cocotb.log.info(f"{tag}: {len(tiles)} engines started, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, bytes {[len(d) for _, _, d in tiles]}, ctrl 0x{ctrl0:x}")
     pos = [0] * len(tiles)
+    # idle counts loops in a row where no engine took a word: a hang watchdog, reset by any progress. Until 2026-11-30
+    # it was never reset, so it summed every full-FIFO wait of the tile row: the 4K key frames G6aI1-vYHxM frame 0 and
+    # 4thTTlsnjFo frame 0 (FIFOs full for most of the frame) failed at 82-84 ms of simulated time while bytes were
+    # still going in (logs/whatif-kf13-g60.log, whatif-kf13-4tt0.log; 3.2 h of simulation each). 100,000 loops of
+    # 64 clocks = 6.4 M clocks (80 ms at 80 MHz) with no FIFO space anywhere. TS_IDLE_MAX lowers it (to prove it fires).
+    idle_max = int(os.environ.get("TS_IDLE_MAX", "100000"))
     idle = 0
     loops = 0
     while any(pos[e] < len(d) for e, (_, _, d) in enumerate(tiles)):
@@ -184,9 +190,11 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             progressed = True
             if q >= len(data):                                       # this engine's stream ends now (EOS per engine, CFG bit 2)
                 await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
-        if not progressed:
+        if progressed:
+            idle = 0
+        else:
             idle += 1
-            assert idle < 100_000, f"{tag}: no engine FIFO freed a word"
+            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row"
             await ClockCycles(ax.clk, 64)
     for e in range(len(tiles)):                                      # (every engine's EOS went out with its last bytes; an empty tile's here)
         await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
