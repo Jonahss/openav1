@@ -1,0 +1,1 @@
+{"name": "D fast32", "desc": "itx2d passes of 32- and 64-point vectors at half today's clocks; smaller passes unchanged", "rules": {"itx_pass_scale": {"32": 0.5, "64": 0.5}}}

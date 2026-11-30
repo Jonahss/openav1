@@ -22,6 +22,16 @@ Counter keys (strings, '|' separated):
   P|<plane>|<txSz>|<mode class>     every transform block of an intra block (prediction happens per transform block)
   II|<plane>|<blocks>               inter-intra blocks (one extra prediction event per plane)
 eob bins: 0 (none), 1 (DC only), 4 (2..4), 16 (5..16), 64 (17..64), 1024 (more).
+
+  blocks: tx_census.py blocks <stream.ivf> <out-prefix> [--first N] [--last M]
+          (K60-136, for tools/recon_whatif.py) one record per transform block, in the order the card's reconstruction
+          FSM takes them: <out-prefix>.bin = int16 records of BLK_FIELDS, <out-prefix>.jsonl = one line per frame
+          (frame meta, 'off' / 'n' = the frame's first record and record count, 'ii' = inter-intra events, 'efe' =
+          enable_intra_edge_filter). Fields: see BLK_FIELDS below; rext/cext = rows/columns of the coefficient matrix
+          (tw = min(32, w) wide) that scan positions 0..eob-1 touch, nzr/nzc = the same over non-zero coefficients
+          only; mode = the ipred mode the RTL runs (0..12, CfL runs DC, -1: no intra prediction), cfl / pal / fi flags,
+          pang = prediction angle (mode angle + 3 x angle delta, directional modes), ha / hl = have above / left
+          (recon_top have_a / have_l), ft = intra filter type (directional modes), apx / lpx = above_px / left_px.
 """
 import argparse, json, sys, time
 from collections import Counter, defaultdict
@@ -131,6 +141,122 @@ def cmd_count(a):
             nres = sum(v for k, v in cnt.items() if k[0] == "T" and k.split("|")[4] == "1")
             print(f"frame {fi} {'intra' if h.FrameIsIntra else 'inter'}: tx blocks {ntx} with residual {nres} "
                   f"({rec['secs']} s)", flush=True)
+    print(f"done: {time.monotonic() - t_all:.0f} s", flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------- blocks
+BLK_FIELDS = ["plane", "txsz", "kind", "resid", "txtype", "eob", "rext", "cext", "nzr", "nzc",
+              "mode", "cfl", "pal", "fi", "pang", "ha", "hl", "ft", "apx", "lpx"]
+MODE_ANGLE = {1: 90, 2: 180, 3: 45, 4: 135, 5: 113, 6: 157, 7: 203, 8: 67}
+
+
+def cmd_blocks(a):
+    """Per-transform-block records (K60-136): everything the reconstruction FSM's clock count depends on."""
+    import array
+    import tile_model as tm, seq_model as sm, obu_parser as op, recon_model as rm
+
+    class Blocks(tm.TileDecoder):
+        rec = None
+        ii = 0
+        get_filter_type = rm.FrameRecon.get_filter_type      # spec 7.11.2.8 (reads YModes / UVModes of the neighbours)
+        is_smooth = rm.FrameRecon.is_smooth
+
+        def compute_prediction(self):
+            if self.is_inter and getattr(self, "interintra", 0):
+                Blocks.ii += 1 + 2 * self.HasChroma
+
+        def predict_block(self, plane, startX, startY, txSz, x, y, subX, subY, sbMiRow, sbMiCol, stepX, stepY):
+            self._tx = txSz
+            self._eob = 0
+            self._ext = (0, 0, 0, 0)
+            self._p = (-1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            if self.use_intrabc or self.is_inter:
+                return
+            h = self.h
+            w, hh = TX_W[txSz], TX_H[txSz]
+            pal = (self.PaletteSizeY if plane == 0 else self.PaletteSizeUV) and 1 or 0
+            cfl = int(plane > 0 and self.UVMode == UV_CFL_PRED)
+            fi = int(plane == 0 and bool(self.use_filter_intra))
+            mode = -1 if pal else (self.YMode if plane == 0 else (0 if cfl else self.UVMode))
+            ha = int(bool((self.AvailU if plane == 0 else self.AvailUChroma) or y > 0))
+            hl = int(bool((self.AvailL if plane == 0 else self.AvailLChroma) or x > 0))
+            pang = ft = 0
+            if mode in MODE_ANGLE and not fi:
+                pang = MODE_ANGLE[mode] + 3 * (self.AngleDeltaY if plane == 0 else self.AngleDeltaUV)
+                ft = self.get_filter_type(plane)
+            maxX = ((h.MiCols * 4) >> subX) - 1
+            maxY = ((h.MiRows * 4) >> subY) - 1
+            self._p = (mode, cfl, pal, fi, pang, ha, hl, ft, min(w, maxX - startX + 1), min(hh, maxY - startY + 1))
+
+        def coeffs(self, plane, startX, startY, txSz):
+            e = super().coeffs(plane, startX, startY, txSz)
+            self._eob = e
+            if e > 0:
+                tw = min(32, TX_W[txSz])
+                scan = self.get_scan(txSz, self.PlaneTxType)
+                rx = cx = nr = nc = 0
+                Q = self.Quant
+                for c in range(e):
+                    pos = scan[c]
+                    i, j = divmod(pos, tw)
+                    if i >= rx: rx = i + 1
+                    if j >= cx: cx = j + 1
+                    if Q[pos]:
+                        if i >= nr: nr = i + 1
+                        if j >= nc: nc = j + 1
+                self._ext = (rx, cx, nr, nc)
+            return e
+
+        def reconstruct_dequant(self, plane, x, y, txSz, eob):
+            return None
+
+        def after_transform_block(self, plane, row, col, subX, subY, stepX, stepY, sbMiRow, sbMiCol):
+            kind = 2 if self.use_intrabc else 1 if self.is_inter else 0
+            res = int((not self.skip) and self._eob > 0)
+            tt = (16 if self.Lossless else self.PlaneTxType) if res else -1
+            ext = self._ext if res else (0, 0, 0, 0)
+            Blocks.rec.extend((plane, self._tx, kind, res, tt, self._eob if res else 0) + ext + self._p)
+
+    d = op.parse_file(a.stream)
+    seq = sm.SequenceState()
+    hdr_iter = iter(d.frame_headers)
+    fb = open(a.out + ".bin", "wb")
+    fj = open(a.out + ".jsonl", "w")
+    off = 0
+    t_all = time.monotonic()
+    for fi, tl in enumerate(d.frames):
+        h = None
+        for h in hdr_iter:
+            if h.show_existing_frame:
+                seq.show_existing(h)
+                continue
+            break
+        if h is None or (a.last is not None and fi > a.last):
+            break
+        ctx = seq.start_frame(h)
+        t0 = time.monotonic()
+        Blocks.rec = array.array("h")
+        Blocks.ii = 0
+        summaries = []
+        for k, ti in enumerate(tl):
+            th, data = d.tiles[ti]
+            dec = Blocks(th, data, None, frame=ctx)
+            dec.decode_tile()
+            summaries.append(sm.TileSummary(dec, keep_cdf=(k == h.context_update_tile_id)))
+        seq.end_frame(h, summaries, frame_cdfs=ctx.cdfs)
+        if fi >= a.first:
+            n = len(Blocks.rec) // len(BLK_FIELDS)
+            Blocks.rec.tofile(fb)
+            fb.flush()
+            rec = dict(frame=fi, intra=bool(h.FrameIsIntra), frame_type=int(h.frame_type), show=int(h.show_frame),
+                       width=int(h.UpscaledWidth), height=int(h.FrameHeight), bitdepth=int(h.BitDepth),
+                       ssx=int(getattr(h, "subsampling_x", 1)), ssy=int(getattr(h, "subsampling_y", 1)), efe=int(h.enable_intra_edge_filter),
+                       tiles=len(tl), off=off, n=n, ii=Blocks.ii, secs=round(time.monotonic() - t0, 1),
+                       fields=BLK_FIELDS)
+            off += n
+            fj.write(json.dumps(rec) + "\n")
+            fj.flush()
+            print(f"frame {fi} {'intra' if h.FrameIsIntra else 'inter'}: {n} tx blocks ({rec['secs']} s)", flush=True)
     print(f"done: {time.monotonic() - t_all:.0f} s", flush=True)
 
 
@@ -418,11 +544,14 @@ def main():
     c = sp.add_parser("count")
     c.add_argument("stream"); c.add_argument("out")
     c.add_argument("--first", type=int, default=0); c.add_argument("--last", type=int, default=None)
+    b = sp.add_parser("blocks")
+    b.add_argument("stream"); b.add_argument("out")
+    b.add_argument("--first", type=int, default=0); b.add_argument("--last", type=int, default=None)
     r = sp.add_parser("report")
     r.add_argument("census", nargs="+")
     r.add_argument("--itx-cycles", action="append", help="test_itx2d log (repeatable)"); r.add_argument("--recon-csv-dir"); r.add_argument("--image", default="u200-k4rb80-3bc7c9a")
     a = ap.parse_args()
-    cmd_count(a) if a.cmd == "count" else cmd_report(a)
+    {"count": cmd_count, "blocks": cmd_blocks, "report": cmd_report}[a.cmd](a)
 
 
 if __name__ == "__main__":

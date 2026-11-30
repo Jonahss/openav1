@@ -1,0 +1,1 @@
+{"name": "B ip8", "desc": "every intra mode 8 pixels a clock (filter-intra patch clocks halved with it)", "rules": {"ip_px": 8}}

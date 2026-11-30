@@ -1,0 +1,1 @@
+{"name": "A1 dc16", "desc": "DC (incl. CfL DC) and H_PRED fill 16 pixels a clock; other modes 4", "rules": {"ip_const_px": 16}}

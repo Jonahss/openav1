@@ -1,0 +1,1 @@
+{"name": "G2 miw free", "desc": "extra, a bound: the mode-info writer never holds the FSM (R_MIW 1 a block)", "rules": {"miw": "free"}}

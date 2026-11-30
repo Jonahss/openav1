@@ -1,0 +1,1 @@
+{"name": "X1 A2+B+C+D+E", "desc": "all of A (row a clock), B, C, D, E together", "include": ["A2_dcrow.json", "B_ip8.json", "C_extent.json", "D_fast32.json", "E_dconly.json"]}

@@ -1,0 +1,1 @@
+{"name": "A2 dcrow", "desc": "DC (incl. CfL DC) and H_PRED fill a whole row a clock; other modes 4", "rules": {"ip_const_px": "row"}}

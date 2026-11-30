@@ -1,0 +1,1 @@
+{"name": "C extent", "desc": "itx2d row pass only over rows 0..rext-1 (rows a scan position < eob touches), rows below masked; column pass unchanged", "rules": {"itx_rows": "extent"}}

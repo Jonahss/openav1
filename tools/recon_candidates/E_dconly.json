@@ -1,0 +1,1 @@
+{"name": "E dconly", "desc": "eob = 1 blocks: R_ITX_W a fixed 4 clocks (the add unchanged)", "rules": {"itx_dc_only": 4}}

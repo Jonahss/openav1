@@ -1,0 +1,1 @@
+{"name": "G1 miw row", "desc": "extra: the mode-info writer takes one row of 4x4 units a clock (h/4 clocks a block)", "rules": {"miw": "row"}}

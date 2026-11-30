@@ -1,0 +1,1 @@
+{"name": "X3 X1+G1+H", "desc": "X1 with the row-a-clock mode-info writer and the 16-pixel add", "include": ["X1_ABCDE.json", "G1_miw_row.json", "H_add16.json"]}

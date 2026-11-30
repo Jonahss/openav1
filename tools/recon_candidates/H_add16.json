@@ -1,0 +1,1 @@
+{"name": "H add16", "desc": "extra: residual add 16 pixels a clock", "rules": {"add_px": 16}}
