@@ -81,6 +81,7 @@ def main():
     ap.add_argument("--pool", type=int, default=12, help="frame buffers carved from the card's DDR4 region (at least 9: 8 reference slots + the frame being decoded; 8 stalled the 1080p clip at frame 8, 2026-10-30)")
     ap.add_argument("--overlap", action="store_true", help="read each picture back while the card decodes the next frame (output lags one frame; --show shows the newest)")
     ap.add_argument("--show", action="store_true", help="every output picture on the host's /dev/fb0 (32 bpp, 1:1 from the top-left corner)")
+    ap.add_argument("--show-at", metavar="centre|X,Y", help="with --show: which 1:1 window of a picture larger than the screen (default the top-left corner)")
     ap.add_argument("--max-bad", type=int, default=8)
     ap.add_argument("--poll-timeout", type=float, default=30.0)
     ap.add_argument("--perf-tiles", metavar="FILE", help="per tile (row): bytes, host seconds to the last byte pushed and to tile done, and the card's "
@@ -143,7 +144,9 @@ def main():
         try:
             from fbshow import Screen
             screen = Screen()
-            print(f"screen /dev/fb0 {screen.xres}x{screen.yres} ({screen.bpp} bpp): output pictures 1:1 from the top-left corner")
+            if args.show_at:
+                screen.at = "centre" if args.show_at in ("centre", "center") else tuple(int(v) for v in args.show_at.split(","))
+            print(f"screen /dev/fb0 {screen.xres}x{screen.yres} ({screen.bpp} bpp): output pictures 1:1 from {'the top-left corner' if not screen.at else screen.at}")
         except (OSError, ImportError) as e:
             print(f"--show: no screen ({e})")
     cfg = host.identify()

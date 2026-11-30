@@ -35,6 +35,12 @@ def main():
     n = len(p); total = sum(tile)
     print(f"{args.perf}: {n} frames, {sum(size):,} bytes, mean {sum(size) // n:,}, median {sorted(size)[n // 2]:,}; "
           f"tile time {total:.0f} ms, {total / n:.1f} ms a frame, shortest {min(tile):.1f}")
+    # frame times from the card's own clocks (K60-130, Jonah 2026-11-29: a mean fps hides the frames that miss the
+    # budget; every frame has to fit 1/60 s). Block-FSM clocks run from the frame's reset to its last tile's end.
+    ms = [c / args.clock / 1000 for c in bclk]; srt = sorted(ms); worst = max(range(n), key=lambda i: ms[i])
+    print(f"frame time on the card at {args.clock:g} MHz: mean {sum(ms) / n:.1f} ms, median {srt[n // 2]:.1f}, 95th percentile {srt[min(n - 1, int(n * 0.95))]:.1f}, "
+          f"worst {ms[worst]:.1f} ({p[worst]['tag']}, {size[worst]:,} bytes); over 16.7 ms: {sum(x > 16.7 for x in ms)} of {n}, over 33.3 ms: {sum(x > 33.3 for x in ms)}, "
+          f"over 100 ms: {sum(x > 100 for x in ms)}")
     edges = [0] + [int(e) for e in args.bins.split(",")] + [10 ** 12]
     print(f"{'class':>14} {'frames':>6} {'time %':>6} {'tile ms':>8} {'push ms':>8} {'clocks':>10} {'fps':>5} | {'tx work':>7} {'R_MIW':>6} {'MC fetch':>8} "
           f"{'fs hold':>7} {'fb2 hold':>8} {'no blk':>6} {'tx waits':>8}")
