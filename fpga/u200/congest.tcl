@@ -17,6 +17,7 @@
 #     MEM      per memory owner (decoder depth 3): RAMB36/RAMB18/URAM by clock region
 #     PATH     per path (all + decoder): slack, data path, net share, levels, source / sink block, regions, SLRs, the
 #              straight-line and the travelled distance in RPM units (site grid), and the largest fanout on the path
+#     SLL      the 40 largest groups of SLR-crossing nets: driver block -> load blocks (SLRs crossed), net count
 #     PBLOCK   the pblocks and their ranges
 set dcp $::env(DCP); set out $::env(OUT)
 set np 50; if {[info exists ::env(NPATHS)]} { set np $::env(NPATHS) }
@@ -203,6 +204,26 @@ foreach p $pdec { puts $fh [path_line dec $p] }
 report_design_analysis -timing -of_timing_paths $pdec -file $out/paths_dec.rpt
 } e]} { puts "CENSUS_ERR paths: $e"; puts $::errorInfo }
 stamp paths
+
+# --- SLR crossings: nets that cross an SLR boundary, by driver block -> load blocks -------------------------------
+if {[catch {
+array set sll {}
+set xn [get_nets -quiet -hier -top_net_of_hierarchical_group -filter {CROSSING_SLRS != ""}]
+puts $fh "SLL_NETS [llength $xn]"
+foreach n $xn {
+    set drv [get_pins -quiet -leaf -of_objects $n -filter {DIRECTION == OUT}]
+    if {$drv eq ""} continue
+    set db [blk [get_cells -of_objects [lindex $drv 0]]]
+    set lb {}
+    foreach c [get_cells -quiet -of_objects [get_pins -quiet -leaf -of_objects $n -filter {DIRECTION == IN}]] { lappend lb [blk $c] }
+    set lb [lsort -unique $lb]
+    set k "$db -> [join $lb ,] ([get_property CROSSING_SLRS $n])"
+    if {[info exists sll($k)]} { incr sll($k) } else { set sll($k) 1 }
+}
+set rows {}; foreach k [array names sll] { lappend rows [list $sll($k) $k] }
+foreach r [lrange [lsort -integer -decreasing -index 0 $rows] 0 39] { puts $fh "SLL [lindex $r 0] [lindex $r 1]" }
+} e]} { puts "CENSUS_ERR sll: $e"; puts $::errorInfo }
+stamp sll
 
 foreach pb [get_pblocks] { puts $fh "PBLOCK $pb [get_property GRID_RANGES $pb] cells [llength [get_cells -quiet -of_objects $pb]]" }
 close $fh
