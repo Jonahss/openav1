@@ -156,10 +156,17 @@ module mc_lane #(
     assign sh_ = sq[sq_h];
     assign req_acc = req_valid && (sq_n != ($clog2(SQ)+1)'(SQ));
     assign s_acc = (sq_n != '0) && rf_req_ready && !pq_full;
+    // (the distance of entry i from the head, modulo SQ, through a variable of that width: written as a cast of the
+    // difference, `(W+1)'(W'(i) - sq_h)`, Verilator took the difference at W+1 bits, so an entry below the head, i.e.
+    // any entry once the FIFO had wrapped, never counted as pending, and a block's transforms were taken while its
+    // chroma strips still waited here: te4_tall frame 5 on two stages, 2026-11-29, BUG-35)
     always_comb begin
         sq_pend = 2'b00;
-        for (int i = 0; i < SQ; i++)
-            if (($clog2(SQ)+1)'(($clog2(SQ))'(i) - sq_h) < sq_n) sq_pend[sq[i].par] = 1'b1;
+        for (int i = 0; i < SQ; i++) begin
+            logic [$clog2(SQ)-1:0] d;
+            d = ($clog2(SQ))'(i) - sq_h;
+            if ({1'b0, d} < sq_n) sq_pend[sq[i].par] = 1'b1;
+        end
     end
     assign pend[0] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b0) || sq_pend[0];
     assign pend[1] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b1) || sq_pend[1];
