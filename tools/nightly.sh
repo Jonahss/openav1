@@ -212,6 +212,10 @@ if [ -d "$ARGON" ]; then
   # memory with 16 reads in flight). Until 2026-11-19 they ran only as the gate's recordings: test7588_6663 (the picture
   # changes height between frames) hung on the band's engine hold there and in no suite (BUG-11).
   runsh dec_host_gatecfg  REF_RING=8 TE=1 SB128=0 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_AXI_LAT=48 TS_AXI_OUT=16 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test47.obu,$ARGON/test7588_6663.obu" python tb/runner.py dec_host test_dec_host_inter
+else
+  # a worktree without the Argon set skipped these nine suites without a word and the nightly read 55 PASS, 0 FAIL
+  # (2026-11-30, two worktrees made by hand instead of bin/wt_setup.sh)
+  run argon_streams_missing bash -c 'echo "%Error: streams/argon is missing (bin/wt_setup.sh links it): the Argon suites did not run"; exit 1'
 fi
 # The motion field as a band (docs/motion-field-band.md): clips taller than the four bands the store keeps (crowd_run,
 # 704 and 768 lines), so bands are overwritten and an engine waits past the third. dec_host_band: two tile columns on
