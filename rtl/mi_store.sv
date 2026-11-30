@@ -1,7 +1,7 @@
 // Per-4x4 frame state for the in-loop filters (spec arrays MiSizes, Skips, SegmentIds, DeltaLFs and
 // LoopfilterTxSizes[plane]). Two independent memories:
 //   lf_info[mi_row][mi_col]         : mi_lf_t, written per block (blk_we iterates the block's bh4 x bw4 area)
-//   lf_tx[plane][row_p][col_p]      : transform size, written per transform block (tx_we iterates h4 x w4)
+//   lf_tx[plane][row_p][col_p]      : transform size, written per transform block (tx_we: a row of units a clock)
 // Both writers run as small FSMs with busy flags; reads are registered (1-cycle latency).
 // Storage is written so that synthesis maps it to block RAM: see the notes at each array.
 // Capacity: (1 << ML2R) x (1 << ML2C) 4x4 units per plane array.
@@ -72,24 +72,25 @@ module mi_store
     assign rd_info = mi_lf_t'(i_rdata_a);
     assign rd2_info = mi_lf_t'(i_rdata_b);
     // declared ahead of their first use: Vivado makes an implicit 1-bit net of an identifier used before its declaration
-    (* ram_style = "block" *) logic [4:0] lf_tx0 [0:N-1];
-    (* ram_style = "block" *) logic [4:0] lf_tx1 [0:N-1];
-    (* ram_style = "block" *) logic [4:0] lf_tx2 [0:N-1];
-    logic t_we0, t_we1, t_we2; logic [ML2R+ML2C-1:0] t_waddr, t_raddr; logic [4:0] t_wdata, t_rdata0, t_rdata1, t_rdata2; logic [1:0] txr_plane_q;
-    always_ff @(posedge clk) begin
-        if (t_we0) lf_tx0[t_waddr] <= t_wdata;
-        t_rdata0 <= lf_tx0[t_raddr];
+    // lf_tx: per plane 16 memories, one per column phase (col % 16), each (1 << ML2R) x (1 << (ML2C - 4)) entries: the
+    // same bits as one memory of N, and a transform block's row of units (at most 16, 64 pixels) is written in one
+    // clock, every phase it covers with its own write enable. (Until 2026-11-30 one unit a clock: a 64x64 block held
+    // the next transform block 256 clocks in recon_top's R_MIW, 31 % of the reconstruction stage's clocks on the inter
+    // frames of the five 4K clips, docs/recon-whatif.md, K60-137.)
+    localparam int GW = ML2R + ML2C - 4;
+    logic [2:0] t_wep; logic [15:0] t_ph; logic [GW-1:0] t_gwaddr, t_graddr; logic [4:0] t_wdata;
+    logic [4:0] t_rd [3][16]; logic [1:0] txr_plane_q; logic [3:0] txr_ph_q;
+    for (genvar gp = 0; gp < 3; gp++) begin : g_txp
+        for (genvar gk = 0; gk < 16; gk++) begin : g_ph
+            (* ram_style = "block" *) logic [4:0] mem [0:(1 << GW) - 1];
+            always_ff @(posedge clk) begin
+                if (t_wep[gp] && t_ph[gk]) mem[t_gwaddr] <= t_wdata;
+                t_rd[gp][gk] <= mem[t_graddr];
+            end
+        end
     end
-    always_ff @(posedge clk) begin
-        if (t_we1) lf_tx1[t_waddr] <= t_wdata;
-        t_rdata1 <= lf_tx1[t_raddr];
-    end
-    always_ff @(posedge clk) begin
-        if (t_we2) lf_tx2[t_waddr] <= t_wdata;
-        t_rdata2 <= lf_tx2[t_raddr];
-    end
-    always_ff @(posedge clk) txr_plane_q <= txr_plane;
-    assign txr_sz = (txr_plane_q == 2'd0) ? t_rdata0 : (txr_plane_q == 2'd1) ? t_rdata1 : t_rdata2;
+    always_ff @(posedge clk) begin txr_plane_q <= txr_plane; txr_ph_q <= txr_col[3:0]; end
+    assign txr_sz = t_rd[txr_plane_q == 2'd0 ? 0 : txr_plane_q == 2'd1 ? 1 : 2][txr_ph_q];
 
     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
         idx = {ML2R'(row), ML2C'(col)};
@@ -116,8 +117,12 @@ module mi_store
         end
     end
 
-    // ---- transform-block writer
+    // ---- transform-block writer: each clock the units of the row from tj to the end of the row or of the 16-column
+    // group, whichever is first (a transform block is aligned to its width, so its row is one clock; any other
+    // rectangle a test bench writes is split at the group boundaries)
     logic [4:0]  ti, tj;
+    logic [MIW-1:0] t_cc;                                        // the first unit of this clock's write
+    logic [4:0]  t_n;                                            // how many units it writes
     logic [1:0]  t_p;
     logic [MIW-1:0] t_r, t_c;
     logic [4:0]  t_w, t_h, t_sz;
@@ -128,7 +133,7 @@ module mi_store
                 tx_busy <= 1'b1; t_p <= tx_plane; t_r <= tx_row; t_c <= tx_col; t_w <= tx_w4; t_h <= tx_h4; t_sz <= tx_sz; ti <= 5'd0; tj <= 5'd0;
             end
         end else begin
-            if (tj + 5'd1 < t_w) tj <= tj + 5'd1;
+            if (tj + t_n < t_w) tj <= tj + t_n;
             else begin
                 tj <= 5'd0;
                 if (ti + 5'd1 < t_h) ti <= ti + 5'd1;
@@ -184,10 +189,20 @@ module mi_store
     assign i_wdata = b_d;
     assign i_raddr_a = idx(rd_row, rd_col);
     assign i_raddr_b = idx(rd2_row, rd2_col);
-    assign t_we0 = tx_busy && !rst && (t_p == 2'd0);
-    assign t_we1 = tx_busy && !rst && (t_p == 2'd1);
-    assign t_we2 = tx_busy && !rst && (t_p == 2'd2 || t_p == 2'd3);
-    assign t_waddr = idx(t_r + MIW'(ti), t_c + MIW'(tj));
+    assign t_wep[0] = tx_busy && !rst && (t_p == 2'd0);
+    assign t_wep[1] = tx_busy && !rst && (t_p == 2'd1);
+    assign t_wep[2] = tx_busy && !rst && (t_p == 2'd2 || t_p == 2'd3);
+    assign t_cc = t_c + MIW'(tj);
+    always_comb begin
+        logic [4:0] rem, room;
+        rem = t_w - tj; room = 5'd16 - {1'b0, t_cc[3:0]};
+        t_n = (rem < room) ? rem : room;
+        for (int k = 0; k < 16; k++) t_ph[k] = (5'(k) >= {1'b0, t_cc[3:0]}) && (5'(k) < {1'b0, t_cc[3:0]} + t_n);
+    end
+    function automatic logic [GW-1:0] gidx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+        gidx = {ML2R'(row), col[ML2C-1:4]};
+    endfunction
+    assign t_gwaddr = gidx(t_r + MIW'(ti), t_cc);
     assign t_wdata = t_sz;
-    assign t_raddr = idx(txr_row, txr_col);
+    assign t_graddr = gidx(txr_row, txr_col);
 endmodule
