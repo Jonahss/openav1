@@ -11,3 +11,6 @@
 create_pblock pb_pcie
 add_cells_to_pblock [get_pblocks pb_pcie] [get_cells -quiet sys_i/xdma]
 resize_pblock [get_pblocks pb_pcie] -add {CLOCKREGION_X5Y4:CLOCKREGION_X5Y9 CLOCKREGION_X4Y4:CLOCKREGION_X4Y5 CLOCKREGION_X4Y9:CLOCKREGION_X4Y9}
+# 2026-11-29 (WF-34, Ossipago): the box excludes every other cell. Without it the decoder put RAMB36s and logic in
+# X5Y6 / X5Y7 (u_ts engines 0 and 1), the regions where XDMA's 512-bit interface registers miss at 90 MHz.
+set_property EXCLUDE_PLACEMENT 1 [get_pblocks pb_pcie]
