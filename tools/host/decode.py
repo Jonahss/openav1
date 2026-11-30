@@ -156,7 +156,7 @@ def main():
     t_all = time.monotonic()
 
     def frames():
-        for fi, hdr, planes, t in host.decode_frames_inter(d, (stage.base, stage.stage_len, stage.read), name=Path(args.stream).name,
+        for fi, hdr, planes, t in host.decode_frames_inter(d, (stage.base, stage.stage_len, stage.read, stage.write), name=Path(args.stream).name,
                                                            pool=args.pool, want_planes=bool(out or ref or y4m or screen)):
             t["lf"] = t.get("filters", 0.0)
             t["tiles"] = t.get("tiles", 0.0) + t.get("setup", 0.0)

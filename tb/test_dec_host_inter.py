@@ -36,6 +36,7 @@ from axi_mem import AxiMem                                   # noqa: E402
 
 FLUSH_BASE = 0x80_0000_0000                                  # frame fi's picture at FLUSH_BASE + fi * FLUSH_STRIDE (40-bit space), or buffer k of TS_POOL
 FLUSH_STRIDE = TI.SLOT_STRIDE
+DEF_BASE = 0x7F_F000_0000                                    # the default CDF rows, one area per M.default_class (below the flush region, above the slots)
 MF_SLOW = int(os.environ.get("TS_MF_SLOW", "0"))             # extra cycles on every read burst of a state area (MV words, segment
                                                              # map, CDF rows): the band projection then falls behind the tile engines
 SEG_SLOW = int(os.environ.get("TS_SEG_SLOW", "0"))           # extra cycles on every read burst of a segment-id area alone: the map's
@@ -393,6 +394,7 @@ async def dec_host_inter_vs_model(dut):
         store = {}                                           # slot -> store_entry
         ts_pool = int(os.environ.get("TS_POOL", "0"))         # N: pictures in a pool of N frame buffers with the host's recycling rule
         slot_areas = {}                                      # slot -> dict(seg=(base, rowb) | None, cdf=base | None)
+        def_loaded = set()                                   # the default-rows areas placed in the AXI memory so far
         slot_mem = {}                                        # slot -> (gen, [(base, stride) per plane]) of the model picture loaded at the slot's own address
         hdr_iter = iter(d.frame_headers)
         for fi, tile_idx in enumerate(d.frames):
@@ -437,8 +439,15 @@ async def dec_host_inter_vs_model(dut):
                     mf_tab = HR.mf_table(ph, seq.slots, lambda sl: slot_areas.get(getattr(sl, "slot_index", -1), {}).get("mv"),
                                          lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
                 cdf_ld = prim["cdf"] if (ctx.cdfs is not None and prim and prim.get("cdf") is not None) else None
-                if isinstance(cdf_ld, tuple):            # ("defaults", base_q_idx): the slot holds a frame's starting defaults, no area
-                    cdf_ld = None
+                if ctx.cdfs is None or isinstance(cdf_ld, tuple):
+                    # the defaults (no primary slot, or ("defaults", base_q_idx): a slot that kept its frame's starting
+                    # defaults): from the default-rows area of their class, as the host does (HostDecoder.decode_frames_inter)
+                    q_def = cdf_ld[1] if isinstance(cdf_ld, tuple) else th0.base_q_idx
+                    cdf_ld = DEF_BASE + M.default_class(q_def) * HR.DEF_AREA_BYTES
+                    if cdf_ld not in def_loaded:
+                        mem.load(cdf_ld, HR.fs_pack_cdf(M.default_rows(q_def)))
+                        def_loaded.add(cdf_ld)
+                    stats["def_ld_frames"] = stats.get("def_ld_frames", 0) + 1
                 assert (ctx.prev_segment_ids is None) == (seg_ld is None), f"{tag}: the model has a previous segment map but no slot area holds one"
                 assert ctx.cdfs is None or cdf_ld is not None or (prim and isinstance(prim.get("cdf"), tuple)), f"{tag}: the model inherits CDFs but no slot area holds them"
                 # the frame's header, the loader's registers and START_LOAD, as the host writes them (HR.load_seq)

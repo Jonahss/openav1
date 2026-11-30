@@ -218,6 +218,7 @@ R_MF_NSRC, R_MF_DST0, R_MF_DST1, R_MF_SRC = 0x724, 0x728, 0x72C, 0x740     # the
 START_LOAD, START_SAVE = 1 << 6, 1 << 7
 FS_LD_BUSY, FS_LD_DONE, FS_LD_ERR, FS_SV_BUSY, FS_SV_DONE, FS_SV_ERR = 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 7
 CDF_AREA_BYTES = M.ROWS * 32
+DEF_AREA_BYTES = (CDF_AREA_BYTES + 4095) & ~4095              # a default-rows area: one per M.default_class, in CDF area form
 ID_VALUE = 0xA71D0001
 ST_TILE_BUSY, ST_TILE_DONE, ST_UNSUP, ST_FIFO_BAD, ST_FIFO_EMPTY = 1 << 0, 1 << 1, 1 << 2, 1 << 14, 1 << 15
 START_TILE, START_FRAME = 1, 2
@@ -852,19 +853,24 @@ class HostDecoder:
     def decode_frames_inter(self, dec, dma, name="stream", pool=8, want_planes=True):
         """Inter streams on a RING build (docs/picture-memory.md step A; tb/test_dec_host_inter.py is the simulation
         twin): every frame pipelined under the sequencer with CDEF / super-res / LR, flushed into one of `pool`
-        frame buffers carved from dma = (base, size, read(offset, n)); the references of later frames are those
+        frame buffers carved from dma = (base, size, read(offset, n), write(offset, bytes)); the references of later frames are those
         flushed pictures (the slot table points at them). No model on the host: the frame-to-frame state stays on the
         card (docs/frame-state.md). The card writes each frame's MV words and segment ids next to its picture, saves the
         context tile's CDF rows beside them, loads the next frame's segment map and CDF rows from the primary slot's
         areas and projects the motion field (rtl/fs_load.sv, rtl/mf_project.sv); the host keeps the slot table and
         where each slot's areas are. Every frame must fit the image. Yields (fi, hdr, planes, timings); planes is the
         flushed picture (None with want_planes=False).
+        A frame that starts from the default CDFs gets them from the loader too: the top of the region holds one CDF
+        area per default class, written through `write` the first time a clip needs it. (Until 2026-11-30 the host
+        wrote the defaults through the register file: 13,509 writes, 12 ms of every key frame on the card, K60-131.)
         (Until 2026-11-19 two older ways existed: the host's model decoding alongside and writing the segment map and
         the motion field through registers, and the state read back from the card and written again. Both wrote the
         whole motion field, which the band store cannot take: docs/motion-field-band.md.)"""
         import seq_model as sm
-        base, size, read = dma[:3]
-        stride = (size // pool) & ~0xFFF
+        base, size, read, write = dma
+        def_off = (size - M.DEFAULT_CLASSES * DEF_AREA_BYTES) & ~0xFFF   # the default-rows areas, above the frame buffers
+        def_at = {}                                      # default class -> its area's address, once written
+        stride = (def_off // pool) & ~0xFFF
         seq = sm.CardSequenceState()
         store = {}                                       # slot -> dict(upscaled_width, frame_height, mem=[(base, stride)...])
         hdr_iter = iter(dec.frame_headers)
@@ -882,13 +888,17 @@ class HostDecoder:
             if ph is None or ph.show_existing_frame:
                 raise HostError(f"{tag}: no parsed frame header")
             ld = seq.start_frame_load(ph)                # the slot areas the card loads from
-            rows_start = None
-            if isinstance(ld["cdf"], tuple):             # the slot holds a frame's starting defaults, no area: the host writes them
-                rows_start = M.default_rows(ld["cdf"][1])
-            elif ld["cdf"] is not None:
-                rows_start = False                       # the loader writes them
-            mf_tab = mf_table(ph, seq.slots, lambda sl: getattr(sl, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             hdr0 = dec.tiles[tile_idx[0]][0]
+            cdf_ld = ld["cdf"]
+            from_defaults = cdf_ld is None or isinstance(cdf_ld, tuple)
+            if from_defaults:                            # no primary slot, or a slot that kept its frame's starting defaults
+                q = hdr0.base_q_idx if cdf_ld is None else cdf_ld[1]
+                k = M.default_class(q)
+                if k not in def_at:
+                    write(def_off + k * DEF_AREA_BYTES, fs_pack_cdf(M.default_rows(q)))
+                    def_at[k] = base + def_off + k * DEF_AREA_BYTES
+                cdf_ld = def_at[k]
+            mf_tab = mf_table(ph, seq.slots, lambda sl: getattr(sl, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             n_tile_cols = len({dec.tiles[ti][0].MiColStart for ti in tile_idx})
             # the twin (tb/test_dec_host_inter.py) lets the model stand in for a frame the build cannot take; here there is no model
             if not self.window_ok(hdr0, n_tile_cols, **{k: v for k, v in getattr(self, "geom", {}).items() if k in ("fbx", "fby", "sb128", "te")}):
@@ -918,7 +928,7 @@ class HostDecoder:
                 raise HostError(f"{tag}: picture + frame state ({total} + {fsL['total']} bytes) do not fit a {stride}-byte frame buffer")
             dseq = dseq + fs_seq
             # the card loads the segment map (or zeroes it) and the CDF rows; the motion field is projected band by band behind
-            self.frame_state_load(hdr0, tag, seg=ld["seg"], cdf_base=None if isinstance(ld["cdf"], tuple) else ld["cdf"],
+            self.frame_state_load(hdr0, tag, seg=ld["seg"], cdf_base=cdf_ld,
                                   zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf_tab)
             self.write_seq([(a, (v | DMA_CFG_AUTO) if a == R_DMA_CFG else v) for a, v in dseq])
             self.frame_pipe_start(hdr0, n_tile_cols)
@@ -930,7 +940,7 @@ class HostDecoder:
                 """The tiles of a tile row go to the engines together (run_tile_row; one tile = run_tile). After the
                 context tile's row the card saves that engine's CDF rows (unless the frame-end update is disabled,
                 when the slot keeps the rows the frame started with)."""
-                self.run_tile_row(row, f"{tag} tile row {row[0][0].MiRowStart}", dec=None, rows=rows_start)
+                self.run_tile_row(row, f"{tag} tile row {row[0][0].MiRowStart}", dec=None, rows=False)   # the loader wrote the rows
                 if ph.context_update_tile_id in row_k and not dis:
                     self.frame_state_save(fsL["cdf_base"], row_k.index(ph.context_update_tile_id), tag)
             pending, pending_k = [], []
@@ -974,7 +984,7 @@ class HostDecoder:
             seq.end_frame_load(ph, dict(seg=seg_a, cdf=cdf_a, mv=(fsL["mv_base"], fsL["mv_rowb"])))
             t["state"] = time.monotonic() - t_fs
             t["fsb"] = dict(fsL, seg=("loaded" if ld["seg"] else "zeroed" if not ph.FrameIsIntra else "none"),
-                            cdf=("defaults" if rows_start is not False else "loaded"), mf_srcs=(len(mf_tab["src"]) if mf_tab else None), saved=not dis)
+                            cdf=("defaults (loaded from the card's default area)" if from_defaults else "loaded"), mf_srcs=(len(mf_tab["src"]) if mf_tab else None), saved=not dis)
             if mf_tab:
                 self.stats["mf_srcs"] = self.stats.get("mf_srcs", 0) + len(mf_tab["src"])
             entry = dict(upscaled_width=ph.UpscaledWidth, frame_height=ph.FrameHeight, mem=[(b, st) for b, st, _, _ in layout])

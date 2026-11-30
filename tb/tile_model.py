@@ -331,8 +331,16 @@ class FrameHeader:
 # =================================================================================================
 # CDF set (tile copies of the defaults)
 # =================================================================================================
+COEF_CLASSES = 4
+
+
+def coef_class(base_q_idx):
+    """Which of the four default coefficient CDF sets a base_q_idx selects (the only way the defaults depend on it)."""
+    return 0 if base_q_idx <= 20 else 1 if base_q_idx <= 60 else 2 if base_q_idx <= 120 else 3
+
+
 def make_cdfs(base_q_idx):
-    idx = 0 if base_q_idx <= 20 else 1 if base_q_idx <= 60 else 2 if base_q_idx <= 120 else 3
+    idx = coef_class(base_q_idx)
     d = {}
     for name in dir(T):
         if name.startswith("Default_") and name.endswith("_Cdf"):

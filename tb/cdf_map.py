@@ -90,6 +90,14 @@ def unpack_row(v, N):
     return cdf
 
 
+DEFAULT_CLASSES = tm.COEF_CLASSES
+
+
+def default_class(base_q_idx):
+    """The default rows depend on base_q_idx only through this class (0 .. DEFAULT_CLASSES - 1)."""
+    return tm.coef_class(base_q_idx)
+
+
 def default_rows(base_q_idx):
     """The whole store's default contents for a tile of a frame with this base_q_idx: list of ROWS ints."""
     return rows_of(tm.make_cdfs(base_q_idx))
