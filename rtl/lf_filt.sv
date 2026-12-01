@@ -41,33 +41,50 @@ module lf_filt #(
     function automatic logic [12:0] adiff(input logic [12:0] a, input logic [12:0] b);
         adiff = (a > b) ? a - b : b - a;
     endfunction
+    // |a - b| > t without forming |a - b| (no comparator and second subtractor for the absolute value): the signed
+    // difference against -t and t. Every mask test but blimit's uses it (K60-146 run 18; adiff stays for blimit's sum)
+    function automatic logic far(input logic [12:0] a, input logic [12:0] b, input logic [15:0] t);
+        logic signed [17:0] d, ts;
+        d = 18'(signed'({1'b0, a})) - 18'(signed'({1'b0, b}));
+        ts = 18'(signed'({1'b0, t}));
+        far = (d > ts) || (d < -ts);
+    endfunction
+    // |a - b| > t for t a power of two (the flatness tests, t = 1 << (bit_depth - 8), never 0): |a - b| <= t when the
+    // signed difference has all its bits from log2(t) up equal to its sign (-t .. t - 1) or is t
+    function automatic logic far2(input logic [12:0] a, input logic [12:0] b, input logic [15:0] t);
+        logic signed [17:0] d; logic [17:0] x, hm;
+        d = 18'(signed'({1'b0, a})) - 18'(signed'({1'b0, b}));
+        x = d ^ {18{d[17]}};
+        hm = ~(18'(t) - 18'd1);
+        far2 = !(((x & hm) == 18'd0) || (d == 18'(signed'({1'b0, t}))));
+    endfunction
     logic [4:0]  filter_len;
     logic        hev, filter_mask, flat, flat2;
     logic [15:0] thresh_bd, limit_bd, blimit_bd, one_bd;
     always_comb begin
         filter_len = (fsize_c == 5'd4) ? 5'd4 : chroma_c ? 5'd6 : (fsize_c == 5'd8) ? 5'd8 : 5'd16;
         thresh_bd = 16'(thresh) << bd8; limit_bd = 16'(limit) << bd8; blimit_bd = 16'(blimit) << bd8; one_bd = 16'd1 << bd8;
-        hev = (16'(adiff(p[1], p[0])) > thresh_bd) || (16'(adiff(q[1], q[0])) > thresh_bd);
+        hev = far(p[1], p[0], thresh_bd) || far(q[1], q[0], thresh_bd);
         begin
             logic m;
-            m = (16'(adiff(p[1], p[0])) > limit_bd) || (16'(adiff(q[1], q[0])) > limit_bd) ||
+            m = far(p[1], p[0], limit_bd) || far(q[1], q[0], limit_bd) ||
                 ((16'(adiff(p[0], q[0])) * 2 + (16'(adiff(p[1], q[1])) >> 1)) > blimit_bd);
-            if (filter_len >= 5'd6) m = m || (16'(adiff(p[2], p[1])) > limit_bd) || (16'(adiff(q[2], q[1])) > limit_bd);
-            if (filter_len >= 5'd8) m = m || (16'(adiff(p[3], p[2])) > limit_bd) || (16'(adiff(q[3], q[2])) > limit_bd);
+            if (filter_len >= 5'd6) m = m || far(p[2], p[1], limit_bd) || far(q[2], q[1], limit_bd);
+            if (filter_len >= 5'd8) m = m || far(p[3], p[2], limit_bd) || far(q[3], q[2], limit_bd);
             filter_mask = !m;
         end
         begin
             logic m;
-            m = (16'(adiff(p[1], p[0])) > one_bd) || (16'(adiff(q[1], q[0])) > one_bd) ||
-                (16'(adiff(p[2], p[0])) > one_bd) || (16'(adiff(q[2], q[0])) > one_bd);
-            if (filter_len >= 5'd8) m = m || (16'(adiff(p[3], p[0])) > one_bd) || (16'(adiff(q[3], q[0])) > one_bd);
+            m = far2(p[1], p[0], one_bd) || far2(q[1], q[0], one_bd) ||
+                far2(p[2], p[0], one_bd) || far2(q[2], q[0], one_bd);
+            if (filter_len >= 5'd8) m = m || far2(p[3], p[0], one_bd) || far2(q[3], q[0], one_bd);
             flat = (fsize_c >= 5'd8) && !m;
         end
         begin
             logic m;
-            m = (16'(adiff(p[6], p[0])) > one_bd) || (16'(adiff(q[6], q[0])) > one_bd) ||
-                (16'(adiff(p[5], p[0])) > one_bd) || (16'(adiff(q[5], q[0])) > one_bd) ||
-                (16'(adiff(p[4], p[0])) > one_bd) || (16'(adiff(q[4], q[0])) > one_bd);
+            m = far2(p[6], p[0], one_bd) || far2(q[6], q[0], one_bd) ||
+                far2(p[5], p[0], one_bd) || far2(q[5], q[0], one_bd) ||
+                far2(p[4], p[0], one_bd) || far2(q[4], q[0], one_bd);
             flat2 = (fsize_c >= 5'd16) && !m;
         end
     end
