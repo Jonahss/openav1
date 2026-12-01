@@ -4,7 +4,9 @@
 # that missed timing by a few hundredths of a ns outside the decoder; anything more wants a new build. Same output
 # layout as build.sh (impl_*.rpt, sys_wrapper.bit, proj/u200.runs/impl_1/sys_wrapper.bit for bin/card_measure.sh) and
 # the same line in ~/logs/u200-builds.log, its configuration marked "postroute of <source image>".
-# An image made this way is an edited-checkpoint image: loading it on the card is asked of Jonah per case.
+# An image made this way is written by Vivado from start to finish and is an ordinary image: loaded and kept when its
+# report says timing met and it decodes bit-exact. (Until 2026-12-01 this header said that loading one had to be asked of
+# Jonah per case: that was my caution, not his rule; his rule is about bitstreams from tools other than Vivado.)
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: postroute.sh <source image> <tag>" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
