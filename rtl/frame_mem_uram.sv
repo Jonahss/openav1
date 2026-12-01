@@ -158,14 +158,19 @@ module frame_mem_uram #(
         logic           ka_en, kb_en;
         logic [8:0]     ka_bwe, kb_bwe;
         logic [11:0]    ka_addr, kb_addr;
+        // DIN is the captured write data in both phases: a read (no byte enabled, RDB_WR 0) does not look at DIN, so
+        // zeroing it at E_a only cost a gate per written data bit (48 a port) at every UltraRAM (until 2026-12-01;
+        // docs/footprint.md, K60-146).
         logic [71:0]    ka_d, kb_d;
+        assign ka_d = wq_d[0];
+        assign kb_d = wq_d[1];
         always_comb begin
             if (ph2) begin                                   // E_a: the captured reads (no byte enabled)
-                ka_en = rq_en[0] && (((NU > 1) ? SW'(rq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = rq_addr[0][11:0]; ka_d = '0; ka_bwe = '0;
-                kb_en = rq_en[1] && (((NU > 1) ? SW'(rq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = rq_addr[1][11:0]; kb_d = '0; kb_bwe = '0;
+                ka_en = rq_en[0] && (((NU > 1) ? SW'(rq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = rq_addr[0][11:0]; ka_bwe = '0;
+                kb_en = rq_en[1] && (((NU > 1) ? SW'(rq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = rq_addr[1][11:0]; kb_bwe = '0;
             end else begin                                   // E_b: the writes captured a cycle ago
-                ka_en = wq_we[0] && (|wq_bwe[0]) && (((NU > 1) ? SW'(wq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = wq_addr[0][11:0]; ka_d = wq_d[0]; ka_bwe = wq_bwe[0];
-                kb_en = wq_we[1] && (|wq_bwe[1]) && (((NU > 1) ? SW'(wq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = wq_addr[1][11:0]; kb_d = wq_d[1]; kb_bwe = wq_bwe[1];
+                ka_en = wq_we[0] && (|wq_bwe[0]) && (((NU > 1) ? SW'(wq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = wq_addr[0][11:0]; ka_bwe = wq_bwe[0];
+                kb_en = wq_we[1] && (|wq_bwe[1]) && (((NU > 1) ? SW'(wq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = wq_addr[1][11:0]; kb_bwe = wq_bwe[1];
             end
         end
         URAM288 #(
