@@ -61,15 +61,16 @@ module cdef_row
     function automatic int tap_k(input int ti); tap_k = (ti / 2) % 2; endfunction
     function automatic int tap_sg(input int ti); tap_sg = ti % 2; endfunction
 
-    // ---- stage B: the 12 taps of each lane selected by direction (8-way muxes), with their presence
+    // ---- stage B: the 12 taps of each lane selected by direction (8-way muxes). A tap that is absent (not
+    // CdefAvailable) is replaced by the lane's centre sample: its difference to the centre is then 0, and
+    // constrain(0, thr, adj) = 0 for every thr (thr - (0 >> adj) clamped to |0|), so its term is 0 as if it were
+    // left out; and the centre is in the min / max already, so it moves neither. One tap value serves the terms and
+    // both trees (K60-146 run 18: no presence bits, no separate max / min tap banks).
     logic        vB;
     logic [11:0] tB  [0:N-1][0:11];
-    logic        okB [0:N-1][0:11];
-    logic [11:0] tmaxB [0:N-1][0:11], tminB [0:N-1][0:11];   // the tap for the max / min trees: an absent tap does not count
     logic [11:0] ctrB [0:N-1];
     logic [11:0] priB, secB; logic [4:0] adjpB, adjsB; logic prioddB;
     logic [11:0] tB_c  [0:N-1][0:11];
-    logic        okB_c [0:N-1][0:11];
     always_comb
         for (int l = 0; l < N; l++)
             for (int ti = 0; ti < 12; ti++) begin
@@ -85,22 +86,18 @@ module cdef_row
                     3'd6: begin t = tap_at(6, tap_kind(ti), tap_k(ti), tap_sg(ti), l); ok = tap_ok(6, tap_kind(ti), tap_k(ti), tap_sg(ti), l); end
                     default: begin t = tap_at(7, tap_kind(ti), tap_k(ti), tap_sg(ti), l); ok = tap_ok(7, tap_kind(ti), tap_k(ti), tap_sg(ti), l); end
                 endcase
-                tB_c[l][ti] = t; okB_c[l][ti] = ok;
+                tB_c[l][ti] = ok ? t : nb[(2 * NC + l + 2) * 12 +: 12];
             end
     always_ff @(posedge clk) begin
         vB <= v_in && !rst;
         for (int l = 0; l < N; l++) begin
             ctrB[l] <= nb[(2 * NC + l + 2) * 12 +: 12];
-            for (int ti = 0; ti < 12; ti++) begin
-                tB[l][ti] <= tB_c[l][ti]; okB[l][ti] <= okB_c[l][ti];
-                tmaxB[l][ti] <= okB_c[l][ti] ? tB_c[l][ti] : 12'd0;
-                tminB[l][ti] <= okB_c[l][ti] ? tB_c[l][ti] : 12'hFFF;
-            end
+            for (int ti = 0; ti < 12; ti++) tB[l][ti] <= tB_c[l][ti];
         end
         priB <= pri; secB <= sec; adjpB <= adjp; adjsB <= adjs; prioddB <= priodd;
     end
 
-    // ---- stage C: constrain() of every present tap's difference to the centre, times its weight; min / max
+    // ---- stage C: constrain() of every tap's difference to the centre, times its weight; min / max
     logic        vC;
     logic signed [15:0] termC [0:N-1][0:11];
     logic [11:0] ctrC [0:N-1], mnC [0:N-1], mxC [0:N-1];
@@ -127,7 +124,7 @@ module cdef_row
             for (int ti = 0; ti < 12; ti++) begin
                 logic signed [12:0] d, cv; logic [2:0] w;
                 d = 13'(signed'({1'b0, tB[l][ti]})) - 13'(signed'({1'b0, ctrB[l]}));
-                cv = okB[l][ti] ? ((tap_kind(ti) == 0) ? constrain_s(d, priB, adjpB) : constrain_s(d, secB, adjsB)) : 13'sd0;
+                cv = (tap_kind(ti) == 0) ? constrain_s(d, priB, adjpB) : constrain_s(d, secB, adjsB);
                 w = (tap_kind(ti) == 0) ? pri_tap(prioddB, 1'(tap_k(ti))) : sec_tap(prioddB, 1'(tap_k(ti)));
                 case (w)
                     3'd1: termC_c[l][ti] = 16'(cv);
@@ -136,7 +133,7 @@ module cdef_row
                     default: termC_c[l][ti] = 16'(cv) <<< 2;
                 endcase
             end
-            mxC_c[l] = max13(tmaxB[l], ctrB[l]); mnC_c[l] = min13(tminB[l], ctrB[l]);
+            mxC_c[l] = max13(tB[l], ctrB[l]); mnC_c[l] = min13(tB[l], ctrB[l]);
         end
     always_ff @(posedge clk) begin
         vC <= vB && !rst;
