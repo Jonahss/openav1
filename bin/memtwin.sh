@@ -61,7 +61,7 @@ import sys
 p = sys.argv[1]; s = open(p).read()
 old = "m_awid <= 1'b1; m_awaddr <= wa_dout[AW-1:0];"
 assert s.count(old) == 1
-s = s.replace(old, "m_awid <= 1'b1; mut_w <= mut_w + 1; m_awaddr <= wa_dout[AW-1:0] + ((mut_w == 10'd40) ? 34'd4096 : 34'd0);   // MUTANT")
+s = s.replace(old, "m_awid <= 1'b1; mut_w <= mut_w + 1; m_awaddr <= wa_dout[AW-1:0] + ((mut_w == 10'd40) ? 34'd4096 : 34'd0); /* MUTANT */")
 old = "    reg             wlast_fl;"
 assert s.count(old) == 1
 s = s.replace(old, "    reg [9:0] mut_w = 0;\n    reg             wlast_fl;")

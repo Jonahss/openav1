@@ -262,8 +262,20 @@ module cdef_stream
             end
             // ---- one 8x8 block column
             case (pst)
-                P_IDLE: if (p_can && !col_hold) begin k_cnt <= 2'd0; ctx_a <= CW'(p_c2 - (CW+1)'(1)); pst <= P_CTX; end
-                // the four columns' carried rows: address out, a clock for the memory, then the data
+                // The window moves on by one block column, so of its four columns' carried rows only the new ones are
+                // read: the others were read for the block column before and nothing has written them since (a block
+                // column saves the columns that leave the window). The band's first block column reads all four.
+                // (K60-31: 8 clocks a block column became 4 in luma, 2 in a horizontally subsampled plane.)
+                P_IDLE: if (p_can && !col_hold) begin
+                    if (p_c2 == '0) begin k_cnt <= 2'd0; ctx_a <= CW'(p_c2 - (CW+1)'(1)); end
+                    else begin
+                        for (int k = 0; k < 4; k++) if (k + int'(bw4) < 4) ctxw[k] <= ctxw[k + int'(bw4)];
+                        k_cnt <= 2'd0 - bw4;                       // 4 - bw4: the first new column of the window
+                        ctx_a <= CW'(p_c2 + (CW+1)'(3) - (CW+1)'(bw4));     // column 2C - 1 + (4 - bw4)
+                    end
+                    pst <= P_CTX;
+                end
+                // the carried rows of a window column: address out, a clock for the memory, then the data
                 P_CTX: pst <= P_CTXW;
                 P_CTXW: begin
                     ctxw[k_cnt] <= ctx_q;
