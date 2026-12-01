@@ -97,8 +97,9 @@ module cdef_row
         priB <= pri; secB <= sec; adjpB <= adjp; adjsB <= adjs; prioddB <= priodd;
     end
 
-    // ---- stage C: constrain() of every tap's difference to the centre, times its weight; min / max
-    logic        vC;
+    // ---- stage C: constrain() of every tap's difference to the centre, times its weight (a secondary tap; the four
+    // primary taps go on unweighted, stage D weights their sums); min / max
+    logic        vC, prioddC;
     logic signed [15:0] termC [0:N-1][0:11];
     logic [11:0] ctrC [0:N-1], mnC [0:N-1], mxC [0:N-1];
     logic signed [15:0] termC_c [0:N-1][0:11];
@@ -125,7 +126,7 @@ module cdef_row
                 logic signed [12:0] d, cv; logic [2:0] w;
                 d = 13'(signed'({1'b0, tB[l][ti]})) - 13'(signed'({1'b0, ctrB[l]}));
                 cv = (tap_kind(ti) == 0) ? constrain_s(d, priB, adjpB) : constrain_s(d, secB, adjsB);
-                w = (tap_kind(ti) == 0) ? pri_tap(prioddB, 1'(tap_k(ti))) : sec_tap(prioddB, 1'(tap_k(ti)));
+                w = (tap_kind(ti) == 0) ? 3'd1 : sec_tap(prioddB, 1'(tap_k(ti)));
                 case (w)
                     3'd1: termC_c[l][ti] = 16'(cv);
                     3'd2: termC_c[l][ti] = 16'(cv) <<< 1;
@@ -136,21 +137,34 @@ module cdef_row
             mxC_c[l] = max13(tB[l], ctrB[l]); mnC_c[l] = min13(tB[l], ctrB[l]);
         end
     always_ff @(posedge clk) begin
-        vC <= vB && !rst;
+        vC <= vB && !rst; prioddC <= prioddB;
         for (int l = 0; l < N; l++) begin
             ctrC[l] <= ctrB[l]; mnC[l] <= mnC_c[l]; mxC[l] <= mxC_c[l];
             for (int ti = 0; ti < 12; ti++) termC[l][ti] <= termC_c[l][ti];
         end
     end
 
-    // ---- stage D: three partial sums of four terms each per lane
+    // ---- stage D: three partial sums of four terms each per lane. The primary one weights the sums of its two tap
+    // pairs (Cdef_Pri_Taps: k = 0 weight 4 or 3, k = 1 weight 2 or 3 by priodd): with a0, a1 the sums of the k = 0
+    // and k = 1 pairs and s = a0 + a1, 4 a0 + 2 a1 = 2 s + 2 a0 and 3 a0 + 3 a1 = 2 s + s (K60-146 run 18: three
+    // adders and the four per-tap weight muxes of stage C fewer, the same sum)
     logic        vD;
     logic signed [17:0] partD [0:N-1][0:2];
     logic [11:0] ctrD [0:N-1], mnD [0:N-1], mxD [0:N-1];
+    logic signed [17:0] priD_c [0:N-1];
+    always_comb
+        for (int l = 0; l < N; l++) begin
+            logic signed [17:0] a0, a1, s;
+            a0 = 18'(termC[l][0]) + 18'(termC[l][1]);
+            a1 = 18'(termC[l][2]) + 18'(termC[l][3]);
+            s = a0 + a1;
+            priD_c[l] = (s <<< 1) + (prioddC ? s : (a0 <<< 1));
+        end
     always_ff @(posedge clk) begin
         vD <= vC && !rst;
         for (int l = 0; l < N; l++) begin
-            for (int g = 0; g < 3; g++)
+            partD[l][0] <= priD_c[l];
+            for (int g = 1; g < 3; g++)
                 partD[l][g] <= 18'(termC[l][4 * g]) + 18'(termC[l][4 * g + 1]) + 18'(termC[l][4 * g + 2]) + 18'(termC[l][4 * g + 3]);
             ctrD[l] <= ctrC[l]; mnD[l] <= mnC[l]; mxD[l] <= mxC[l];
         end
