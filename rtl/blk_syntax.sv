@@ -164,6 +164,11 @@ module blk_syntax
     logic [MIW-1:0] cm_row0, cm_col0;
     logic        cmv_intra;
     logic [303:0] cmv;
+    // the chroma unit of the scan position, cm_r * cm_uc + cm_c, wherever a unit is written (cm_r < cm_ur, cm_c < cm_uc,
+    // and cm_ur, cm_uc are 1 or 2: the unit is 0 .. 3, two bits). It was an int product, so the two writes into cmv were
+    // part-selects by a 32-bit index.
+    logic [1:0]  cm_u;
+    assign cm_u = (cm_uc == 3'd2) ? {cm_r[0], cm_c[0]} : {1'b0, cm_r[0]};
     // OBMC overlap neighbours (blk_rec_t.obmc): the scan of overlapped_motion_compensation's candidates
     logic [MIW-1:0] ob_x;                      // x4 (above pass) or y4 (left pass)
     logic [2:0]  ob_n, ob_lim, ob_i;
@@ -1547,9 +1552,7 @@ module blk_syntax
                 end
                 S_CMV: begin
                     logic [MIW-1:0] rr, cc;
-                    int ku;
                     rr = cm_row0 + MIW'(cm_r); cc = cm_col0 + MIW'(cm_c);
-                    ku = int'(cm_r) * int'(cm_uc) + int'(cm_c);
                     if (rr >= hdr.mi_rows || cc >= hdr.mi_cols) begin
                         // outside the frame: nothing to read (RefFrames None)
                         if (cm_c + 3'd1 < cm_nc) cm_c <= cm_c + 3'd1;
@@ -1557,7 +1560,7 @@ module blk_syntax
                     end else if (rr >= br && rr < br + MIW'(bh4) && cc >= bc && cc < bc + MIW'(bw4)) begin
                         // the block's own 4x4s (not in mv_mem yet): its own motion, never intra here
                         if (cm_r < cm_ur && cm_c < cm_uc)
-                            cmv[76 * ku +: 76] <= {interp[1], interp[0], 16'(mv1_col), 16'(mv1_row), 16'(mv_col), 16'(mv_row), rf1, rf0};
+                            cmv[76 * cm_u +: 76] <= {interp[1], interp[0], 16'(mv1_col), 16'(mv1_row), 16'(mv_col), 16'(mv_row), rf1, rf0};
                         if (cm_c + 3'd1 < cm_nc) cm_c <= cm_c + 3'd1;
                         else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) cm_r <= cm_r + 3'd1; else st <= S_RBC; end
                     end else begin
@@ -1567,12 +1570,10 @@ module blk_syntax
                 S_CMV_W: st <= S_CMV_W2;
                 S_CMV_W2: st <= S_CMV_P;
                 S_CMV_P: begin
-                    int ku;
-                    ku = int'(cm_r) * int'(cm_uc) + int'(cm_c);
                     if (mvr_written) begin
                         if (mvr_ent.ref0 == R_INTRA) cmv_intra <= 1'b1;
                         if (cm_r < cm_ur && cm_c < cm_uc)
-                            cmv[76 * ku +: 76] <= {mvr_ent.interp1, mvr_ent.interp0, mvr_ent.mv1_col, mvr_ent.mv1_row,
+                            cmv[76 * cm_u +: 76] <= {mvr_ent.interp1, mvr_ent.interp0, mvr_ent.mv1_col, mvr_ent.mv1_row,
                                                                                 mvr_ent.mv_col, mvr_ent.mv_row, mvr_ent.ref1, mvr_ent.ref0};
                     end
                     if (cm_c + 3'd1 < cm_nc) begin cm_c <= cm_c + 3'd1; st <= S_CMV; end
