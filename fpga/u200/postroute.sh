@@ -12,6 +12,9 @@ src=$1; sha=${src##*-}; img=u200-$2-$sha; out=$HOME/openav1-synth/$img
 dcp=$HOME/openav1-synth/$src/proj/u200.runs/impl_1/sys_wrapper_routed.dcp
 [ -f "$dcp" ] || { echo "postroute.sh: no routed checkpoint $dcp" >&2; exit 1; }
 [ ! -e "$out" ] || { echo "postroute.sh: $out exists" >&2; exit 1; }
+# Vivado on the PATH here, as bin/image.sh does: launched through ramq twice without it (2026-12-01 06:41 and 21:05 UTC),
+# each time the job ended in under a second with "vivado: command not found" and an rc=1 line in u200-builds.log
+command -v vivado > /dev/null || source /opt/Xilinx/2025.2.1/Vivado/settings64.sh > /dev/null
 mkdir -p "$out/work"; cd "$out/work"
 export U200_ROOT=$root U200_OUT=$out U200_SRC_DCP=$dcp
 rc=0
