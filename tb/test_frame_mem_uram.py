@@ -57,7 +57,11 @@ async def fuzz_vs_model(dut):
     pending = None          # expectations for the reads issued last cycle: [(port, plane, x, y, exp_sample, exp_group)]
     host_pending = None
     checked = 0
-    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem_uram_pc
+    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem_uram_pc, frame_mem_uram_w
+    WIDE = hasattr(dut, "w16")                              # frame_mem_uram_w: ports that take an aligned run of 16 samples
+    wide_reads = wide_writes = 0
+    if WIDE:
+        dut.r16.value = 0; dut.w16.value = 0; dut.w_be16.value = 0; dut.w_data16.value = 0
     lane_writes = 0
     prev_exp, prev_hexp = None, None                     # two-cycle read (2026-10-31): a cycle's reads land after the NEXT edge
     for it in range(iters):
@@ -96,18 +100,36 @@ async def fuzz_vs_model(dut):
                 wd |= wr[i][4][l] << ((i * 4 + l) * PW)
         dut.w_data.value = wd
         dut.h_plane.value = hp; dut.h_x.value = hx; dut.h_y.value = hy
+        r16 = [WIDE and rng.random() < 0.5 for _ in range(2)]
+        w16 = [WIDE and rng.random() < 0.5 for _ in range(NWR)]
+        wide = []                                            # per write port: (be16, 16 samples)
+        for i in range(NWR):
+            be16 = rng.choice([0xFFFF, rng.randrange(1, 1 << 16), 0xF << (4 * rng.randrange(4)), 0x00FF, 0xFF00])
+            wide.append((be16, [rng.randrange(1 << PW) for _ in range(16)]))
+        if WIDE:
+            dut.r16.value = sum(int(r16[i]) << i for i in range(2))
+            dut.w16.value = sum(int(w16[i]) << i for i in range(NWR))
+            dut.w_be16.value = sum(wide[i][0] << (16 * i) for i in range(NWR))
+            dut.w_data16.value = sum(wide[i][1][l] << ((i * 16 + l) * PW) for i in range(NWR) for l in range(16))
+            wide_reads += sum(re[i] and r16[i] for i in range(2)); wide_writes += sum(we[i] and w16[i] for i in range(NWR))
         # ---- expectations for this cycle's reads: the picture BEFORE this cycle's writes
         exp = []
         for i in range(2):
             if re[i]:
                 p, x, y = rp[i]
                 g = [pic[p][y][(x & ~3) + l] for l in range(4)]
-                exp.append((i, p, x, y, pic[p][y][x], g))
+                g16 = [pic[p][y][(x & ~15) + l] for l in range(16)] if r16[i] else None
+                exp.append((i, p, x, y, pic[p][y][x], g, g16))
         hexp = None if re[1] else (hp, hx, hy, pic[hp][hy][hx])
         # ---- apply the writes to the picture (both ports; the stages never write the same sample together)
         for i in range(NWR):
             if we[i]:
                 p, x, y, be, data = wr[i]
+                if w16[i]:
+                    for l in range(16):
+                        if wide[i][0] >> l & 1:
+                            pic[p][y][(x & ~15) + l] = wide[i][1][l]
+                    continue
                 for l in range(4):
                     if be >> l & 1:
                         pic[p][y][(x & ~3) + l] = data[l]
@@ -122,7 +144,11 @@ async def fuzz_vs_model(dut):
         prev_exp, prev_hexp = exp, hexp
         if pending:
             rd = int(dut.rdata.value); rd4 = int(dut.rdata4.value)
-            for (i, p, x, y, es, eg) in pending:
+            rd16 = int(dut.rdata16.value) if WIDE else 0
+            for (i, p, x, y, es, eg, eg16) in pending:
+                if eg16 is not None:
+                    gg16 = [(rd16 >> ((i * 16 + l) * PW)) & MASK for l in range(16)]
+                    assert gg16 == eg16, f"iter {it}: port {i} plane {p} ({x},{y}): run of 16 {gg16} vs {eg16}"
                 gs = (rd >> (i * PW)) & MASK
                 gg = [(rd4 >> ((i * 4 + l) * PW)) & MASK for l in range(4)]
                 if not (gs == es and gg == eg):
@@ -136,4 +162,4 @@ async def fuzz_vs_model(dut):
             assert gh == eh, f"iter {it}: host plane {hp_} ({hx_},{hy_}): {gh} vs {eh}"
             checked += 1
         await Timer(1, "ns")
-    dut._log.info(f"OK: {checked} reads matched the picture over {iters} cycles ({W}x{H}), {NWR} write ports, {lane_writes} chroma-lane writes")
+    dut._log.info(f"OK: {checked} reads matched the picture over {iters} cycles ({W}x{H}), {NWR} write ports, {lane_writes} chroma-lane writes" + (f", {wide_reads} reads and {wide_writes} writes 16 wide" if WIDE else ""))
