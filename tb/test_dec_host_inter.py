@@ -423,6 +423,8 @@ async def dec_host_inter_vs_model(dut):
     cocotb.start_soon(mem.run())
     cocotb.start_soon(mem.run_read())
     cocotb.start_soon(mem.reader("m_rf_axi_").run_read())    # reference fetch's channel
+    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
+    cocotb.start_soon(flush_w.run())
     dut.aresetn.value = 0
     await ClockCycles(dut.clk, 4)
     dut.aresetn.value = 1

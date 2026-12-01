@@ -1,4 +1,5 @@
-"""A minimal AXI4 slave memory for cocotb: the write channels of the picture DMA (INCR bursts, byte strobes) into
+"""A minimal AXI4 slave memory for cocotb: the write channels (INCR bursts of whole-bus beats with byte strobes: 8 bytes
+on the 64-bit master, the frame state; 64 on reference fetch's, the picture flush; writer() makes the second channel) into
 a dict of bytes keyed by address, the read channels (run_read: INCR bursts of whole-bus beats out of the same dict:
 8 bytes on the 64-bit master, 64 on reference fetch's; reader() makes the second channel), and a read side for the testbench. Independent handshakes with random ready / valid gaps so
 the masters' back-pressure handling is exercised; one write burst at a time, reads up to TS_AXI_OUT ahead with
@@ -36,11 +37,21 @@ class AxiMem:
         r.slow = lambda a: (self.slow(a) if getattr(self, "slow", None) else 0)
         return r
 
+    def writer(self, prefix, seed=3):
+        """A second write channel on the same memory (the picture flush's 64-byte one beside the 64-bit master's):
+        its own handshakes and stalls, the same bytes and errors. Start its run()."""
+        w = AxiMem(self.dut, self.clk, prefix=prefix, seed=seed, stall=self.stall)
+        w.mem = self.mem
+        w.errors = self.errors
+        return w
+
     def sig(self, name):
         return getattr(self.dut, self.p + name)
 
     async def run(self):
         s = self.sig
+        nb = len(s("wdata")) // 8            # bytes a beat = the write data bus
+        wsize = nb.bit_length() - 1
         while True:
             # address
             while self.rng.random() < self.stall:
@@ -58,12 +69,14 @@ class AxiMem:
             await RisingEdge(self.clk)
             await Timer(1, "ns")
             s("awready").value = 0
-            if size != 3 or burst != 1:
+            if size != wsize or burst != 1:
                 self.errors.append(f"burst at 0x{addr:x}: size {size} burst {burst}")
-            if (addr & 0xFFF) + 8 * length > 0x1000:
+            if addr & (nb - 1):
+                self.errors.append(f"write burst at 0x{addr:x}: not aligned to its {nb}-byte beats")
+            if (addr & 0xFFF) + nb * length > 0x1000:
                 self.errors.append(f"burst at 0x{addr:x} of {length} beats crosses 4 KB")
             # data
-            a = addr & ~7
+            a = addr & ~(nb - 1)
             for i in range(length):
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
@@ -81,10 +94,10 @@ class AxiMem:
                 s("wready").value = 0
                 if last != (1 if i == length - 1 else 0):
                     self.errors.append(f"burst at 0x{addr:x}: wlast on beat {i} of {length}")
-                for b in range(8):
+                for b in range(nb):
                     if strb >> b & 1:
                         self.mem[a + b] = (data >> (8 * b)) & 0xFF
-                a += 8
+                a += nb
                 self.beats += 1
             # response
             while self.rng.random() < self.stall:
