@@ -118,6 +118,7 @@ module cdef_stream
     logic [2:0]      p_base;                 // buffer of column 2C - 1; the window's column k is in buffer (p_base + k) mod 6
     logic [1:0]      k_cnt;                  // window column being loaded / saved
     logic [575:0]    ctxw [4];               // the window columns' carried rows
+    logic [575:0]    sv [4];                 // the rows the window columns carry to the next band, on their way to ctx_mem
     logic signed [6:0] p_r;                  // first 4x4 row of the 8x8 block (even)
     logic signed [6:0] p_first, p_last;      // first and last 8x8 row (as its first 4x4 row)
     // a block row needs two lines of the row below it: a band's own block rows end three 4x4 rows before its last
@@ -367,19 +368,20 @@ module cdef_stream
                 end
                 // the next band's carried rows (n_blk - 5 .. n_blk - 3) of the two columns leaving the window (all four
                 // after the band's last block column); nothing to keep after the picture's last band
+                // (the three rows of all four window columns are read together, three clocks, then one write a column
+                // that leaves: 3 + 2 clocks a luma block column where a column at a time took 8; K60-31)
                 P_SAVE_RD: begin
                     if (last_band) pst <= P_DONE;
                     else begin
-                        ctx_wd[192 * 3'(ld_r - (7'(n_blk) - 7'sd5)) +: 192] <= ld_blk[k_cnt];
+                        for (int k = 0; k < 4; k++) sv[k][192 * 3'(ld_r - (7'(n_blk) - 7'sd5)) +: 192] <= ld_blk[k];
                         if (ld_r == 7'(n_blk) - 7'sd3) pst <= P_SAVE_WR;
                         else ld_r <= ld_r + 7'sd1;
                     end
                 end
                 P_SAVE_WR: begin
-                    if (col_ok(k_cnt)) begin ctx_we <= 1'b1; ctx_a <= CW'(p_c2 + (CW+1)'(k_cnt) - (CW+1)'(1)); end
-                    k_cnt <= k_cnt + 2'd1; ld_r <= 7'(n_blk) - 7'sd5;
+                    if (col_ok(k_cnt)) begin ctx_we <= 1'b1; ctx_a <= CW'(p_c2 + (CW+1)'(k_cnt) - (CW+1)'(1)); ctx_wd <= sv[k_cnt]; end
+                    k_cnt <= k_cnt + 2'd1;
                     if ((k_cnt == bw4 - 2'd1 && (p_c2 + (CW+1)'(bw4) < n_col)) || k_cnt == 2'd3) pst <= P_DONE;
-                    else pst <= P_SAVE_RD;
                 end
                 P_DONE: begin
                     p_c2 <= p_c2 + (CW+1)'(bw4);
