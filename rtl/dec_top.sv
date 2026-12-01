@@ -390,15 +390,18 @@ module dec_top
     generate if (FRAME_URAM != 0) begin : g_fb0_uram
         // the on-chip memory is double-pumped (two read and two write slots a cycle) and there is one per plane class
         // (frame_mem_uram_pc, K60-103): reconstruction uses the first read port, its two write streams (the second for
-        // the second motion-compensation word of a cycle) and the chroma lane's two, which take the chroma memory's slots
-        logic [11:0] unused_rd; logic [47:0] unused_rd4;
-        frame_mem_uram_pc #(.FBX(FBX), .FBY(FBY), .PW(12), .FRAME_WIN(FRAME_WIN), .SB128(SB128)) u_fb (.clk, .clk2x, .phase, .sb128(hdr.sb128),
-            .re({1'b0, fb_re}), .r_plane({2'd0, fb_plane}), .r_x({FBX'(0), fb_x}), .r_y({FBY'(0), fb_y}),
-            .rdata({unused_rd, fb_rdata}), .rdata4({unused_rd4, fb_rdata4}),
+        // the second motion-compensation word of a cycle) and the chroma lane's two, which take the chroma memory's slots.
+        // Since K60-139 it is that memory in four column-phase banks (frame_mem_uram_w), whose ports can read and write
+        // an aligned run of 16 samples; nothing asks for one yet (r16 / w16 tied to 0: every port behaves as before).
+        logic [11:0] unused_rd; logic [47:0] unused_rd4; logic [2*16*12-1:0] unused_rd16;
+        frame_mem_uram_w #(.FBX(FBX), .FBY(FBY), .PW(12), .FRAME_WIN(FRAME_WIN), .SB128(SB128)) u_fb (.clk, .clk2x, .phase, .sb128(hdr.sb128),
+            .re({1'b0, fb_re}), .r16(2'b00), .r_plane({2'd0, fb_plane}), .r_x({FBX'(0), fb_x}), .r_y({FBY'(0), fb_y}),
+            .rdata({unused_rd, fb_rdata}), .rdata4({unused_rd4, fb_rdata4}), .rdata16(unused_rd16),
+            .w16(4'b0000), .w_be16('0), .w_data16('0),
             .we({fb4d_we, fb4c_we, fb4b_we, w_rc_we}), .w_be({4'hF, fb4c_be, 4'hF, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb4b_plane, w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb4b_x, w_rc_x}), .w_y({fb4c_y, fb4c_y, fb4b_y, w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, fb4b_wdata, w_rc_d}),
             .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
     end else begin : g_fb0_model
-        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb_rdata), .rdata4(fb_rdata4),
+        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb_rdata), .rdata16(), .rdata4(fb_rdata4),
                                                                            .we({fb4d_we, fb4c_we, fb4b_we, w_rc_we}), .w_be({4'hF, fb4c_be, 4'hF, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb4b_plane, w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb4b_x, w_rc_x}), .w_y({fb4c_y, fb4c_y, fb4b_y, w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, fb4b_wdata, w_rc_d}),
                                                                            .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
     end endgenerate
@@ -410,7 +413,7 @@ module dec_top
             .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}), .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
     end else begin : g_fb2_model
-        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
+        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
                                                                             .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}),
                                                                             .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
                                                                             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
