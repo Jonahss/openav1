@@ -764,10 +764,16 @@ module dec_host
                     10'h00E: eng_mask_r <= w_d[TE-1:0];
                     default: ;
                 endcase
-                if (TE > 1 && int'(wi) >= 24 && int'(wi) < 24 + TE) begin                   // 0x060 + 4e: engine e's columns
-                    col_start_r[(int'(wi) - 24) * MIW +: MIW] <= w_d[MIW-1:0];
-                    col_end_r[(int'(wi) - 24) * MIW +: MIW] <= w_d[16 +: MIW];
-                end
+                // 0x060 + 4e: engine e's columns. Every register written below by a field index is written by constant
+                // slices, one comparison per element: a part-select at a computed offset made a shifter per bit of
+                // the whole vector (mf_src_off 1,390 / mf_src_base 1,045 / col_start_r 291 LUT for 280 / 200 / 52
+                // flip-flops in image u200-k4bx80-3a22c6e)
+                if (TE > 1)
+                    for (int e = 0; e < TE; e++)
+                        if (int'(wi) == 24 + e) begin
+                            col_start_r[e * MIW +: MIW] <= w_d[MIW-1:0];
+                            col_end_r[e * MIW +: MIW] <= w_d[16 +: MIW];
+                        end
                 case (wi)
                     10'h060: dma_cfg <= strb(dma_cfg, w_d, w_s);                                              // 0x180
                     10'h070: fs_cfg <= strb(fs_cfg, w_d, w_s);                                                // 0x1C0
@@ -811,15 +817,17 @@ module dec_host
                             else if (wi[1:0] == 2'd1) begin rs_xs[wi[6:4]] <= w_d[15:0]; rs_ys[wi[6:4]] <= w_d[31:16]; end
                         end
                         else if (wi[9:3] >= 7'h3A && wi[9:3] <= 7'h3E) begin                                   // 0x740..0x7DC: the projection sources
-                            case (wi[2:0])
-                                3'd0: mf_src_base[40 * mfs +: 32]       <= strb(mf_src_base[40 * mfs +: 32], w_d, w_s);
-                                3'd1: mf_src_base[40 * mfs + 32 +: 8]   <= w_d[7:0];
-                                3'd2: mf_src_rowb[16 * mfs +: 16]       <= w_d[15:0];
-                                3'd3: begin mf_src_sign[mfs] <= w_d[8]; mf_src_tocur[8 * mfs +: 8] <= w_d[7:0]; end
-                                3'd4: mf_src_off[56 * mfs +: 32]        <= strb(mf_src_off[56 * mfs +: 32], w_d, w_s);
-                                3'd5: mf_src_off[56 * mfs + 32 +: 24]   <= w_d[23:0];
-                                default: ;
-                            endcase
+                            for (int s = 0; s < 5; s++)
+                                if (mfs == 3'(s))
+                                    case (wi[2:0])
+                                        3'd0: mf_src_base[40 * s +: 32]       <= strb(mf_src_base[40 * s +: 32], w_d, w_s);
+                                        3'd1: mf_src_base[40 * s + 32 +: 8]   <= w_d[7:0];
+                                        3'd2: mf_src_rowb[16 * s +: 16]       <= w_d[15:0];
+                                        3'd3: begin mf_src_sign[s] <= w_d[8]; mf_src_tocur[8 * s +: 8] <= w_d[7:0]; end
+                                        3'd4: mf_src_off[56 * s +: 32]        <= strb(mf_src_off[56 * s +: 32], w_d, w_s);
+                                        3'd5: mf_src_off[56 * s + 32 +: 24]   <= w_d[23:0];
+                                        default: ;
+                                    endcase
                         end
                         else if (wi[9:4] == 6'h06 && wi[3:2] != 2'd0) begin                                     // 0x190..0x1BC: planes 0..2
                             case (wi[1:0])
@@ -838,8 +846,11 @@ module dec_host
             if (s_axi_rvalid && s_axi_rready) s_axi_rvalid <= 1'b0;
             if (do_read) begin
                 ar_v <= 1'b0; s_axi_rvalid <= 1'b1;
-                if (TE > 1 && int'(ri) >= 24 && int'(ri) < 24 + TE)                          // 0x060 + 4e: engine e's columns
-                    s_axi_rdata <= {3'd0, col_end_r[(int'(ri) - 24) * MIW +: MIW], 3'd0, col_start_r[(int'(ri) - 24) * MIW +: MIW]};
+                if (TE > 1 && int'(ri) >= 24 && int'(ri) < 24 + TE) begin                    // 0x060 + 4e: engine e's columns
+                    for (int e = 0; e < TE; e++)                                                   // constant slices (see the writes)
+                        if (int'(ri) == 24 + e)
+                            s_axi_rdata <= {3'd0, col_end_r[e * MIW +: MIW], 3'd0, col_start_r[e * MIW +: MIW]};
+                end
                 else if (int'(ri) >= 28 && int'(ri) < 28 + TE) begin                           // 0x070 + 4e: engine e's FIFO
                     for (int e = 0; e < TE; e++)                                                   // constant indices: Vivado's netlist
                         if (int'(ri) == 28 + e)                                                    // fed engine 0's count to every
