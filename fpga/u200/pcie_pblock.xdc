@@ -14,3 +14,11 @@ resize_pblock [get_pblocks pb_pcie] -add {CLOCKREGION_X5Y4:CLOCKREGION_X5Y9 CLOC
 # 2026-11-29 (WF-34, Ossipago): the box excludes every other cell. Without it the decoder put RAMB36s and logic in
 # X5Y6 / X5Y7 (u_ts engines 0 and 1), the regions where XDMA's 512-bit interface registers miss at 90 MHz.
 set_property EXCLUDE_PLACEMENT 1 [get_pblocks pb_pcie]
+# 2026-11-30: with the box exclusive, what it pushed out (sc_mem, decoder cells) filled X4Y6 .. X4Y8 and the placer
+# spread the DDR4 controller over 22 clock regions, a fifth of it in SLR2 (u200-k4nx80-4e5da8d: its calibration logic
+# missed by 0.379 ns on paths that cross SLR1 -> SLR2 -> SLR1, the decoder's clocks met). The controller is held in
+# the three regions beside its I/O bank where every earlier image had all of it (k4rb80: box X4Y6-8, 100 % SLR1).
+# Not exclusive: the reference-fetch bridge and the memory interconnect sit there with it.
+create_pblock pb_ddr
+add_cells_to_pblock [get_pblocks pb_ddr] [get_cells -quiet sys_i/ddr]
+resize_pblock [get_pblocks pb_ddr] -add {CLOCKREGION_X4Y6:CLOCKREGION_X4Y8}
