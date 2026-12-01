@@ -85,6 +85,8 @@ module recon_top
     output logic [11:0] fb_wdata,
     input  logic [11:0] fb_rdata,
     input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
+    output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
+    input  logic [191:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
     output logic        fb_edge,
@@ -104,6 +106,14 @@ module recon_top
     output logic [FBY-1:0] fb4_y,
     output logic [47:0] fb4_wdata,
     output logic [3:0]  fb4_be,               // lane enables of the 4-wide write (inter prediction units 2 samples wide)
+    // the residual add's write: the aligned run of 16 samples at fb16_x, one enable a sample (K60-139); never in a
+    // cycle with a 4-wide write above
+    output logic        fb16_we,
+    output logic [1:0]  fb16_plane,
+    output logic [FBX-1:0] fb16_x,
+    output logic [FBY-1:0] fb16_y,
+    output logic [191:0] fb16_wdata,
+    output logic [15:0] fb16_be,
     // a second 4-wide write in the same cycle (2026-11-23, K60-92): the next group of the row, for motion-compensation
     // words that go straight to the frame memory (its second write port; all four lanes)
     output logic        fb4b_we,
@@ -1495,9 +1505,11 @@ module recon_top
     // ================================================================ sub-blocks
     // itx2d
     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [11:0] res_addr; logic [4*TW-1:0] res_data4;
+    logic signed [7:0] res_off; logic [16*TW-1:0] res_data16; logic [15:0] res_be16;   // the residual of a run of 16 picture samples (K60-139)
     itx2d #(.TW(TW), .NLANES(ITX_LANES)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
                             .start(itx_start), .tx_sz(t.txsz), .tx_type(t.lossless ? 4'd0 : t.txtype), .bit_depth(hdr.bit_depth), .lossless(t.lossless),
-                            .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4);
+                            .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
+                            .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
     logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [47:0] ip_pix4; logic [5:0] ip_ox, ip_oy;
     logic ft_sel;
@@ -1643,7 +1655,12 @@ module recon_top
     logic [6:0]  px2_i, px2_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
     logic [6:0]  pci, pcj;
-    logic        p2_valid; logic [6:0] p2ci, p2cj;         // the add pipeline's extra stage (two-cycle read)
+    logic        p2_valid; logic [6:0] p2ci;               // the add pipeline's extra stage (two-cycle read)
+    // The residual add walks a transform block's rows in aligned runs of 16 picture samples (K60-139): aro is the
+    // run's first sample minus the block's (a multiple of 4 from -12; aro0 for the row's first run), p_ro / p2_ro
+    // the same for the runs in the pipeline. Until 2026-12-01 it walked groups of 4 (cj), 4 samples a clock.
+    logic signed [7:0] aro, aro0, p_ro, p2_ro;
+    assign aro0 = 8'sd0 - $signed({4'b0000, t.x[3:0]});
     // dequant walks the coded coefficients in scan order (k = 0 .. eob-1) instead of every position of the
     // block: scan ROM (registered) -> position -> Quant read (registered) -> dequant -> itx coefficient write
     logic [10:0] sk;                                       // next scan index to issue
@@ -1752,8 +1769,9 @@ module recon_top
         dq_v3 <= dq_v2 && !rst; dq_ci3 <= dq_ci2; dq_cj3 <= dq_cj2; dq_full_r <= dq_full;
     end
     // recon add datapath: residual columns cj .. cj+3 of row ci map to the aligned picture group starting at
-    // add_xx (reversed when flip_lr); (ci, cj) is the group being read, (pci, pcj) the one being added and written
-    logic [6:0]  add_xx, add_yy;
+    // row ci and the run at offset aro are being read, (pci, p_ro) is the run being added and written; a horizontally
+    // flipped transform is mirrored inside itx2d's residual port (res_flip), so the picture is walked left to right
+    logic [6:0]  add_yy;
     // The written group's picture position, registered with (pci, pcj): the flip arithmetic and the block offset
     // then sit a cycle ahead of the frame memory's write address (31 logic levels from the transform-size register
     // to the UltraRAM address pin was the core build's worst clock-crossing path at 100 MHz).
@@ -1764,37 +1782,38 @@ module recon_top
     // banks, the add, the clamp and the frame memory's write-port mux and capture were one path (0.00 ns at 80 MHz,
     // 2026-10-18). Groups of a block are each written once and read (for the prediction) before their own add, so
     // the later landing changes nothing; R_ADD_LAST2 .. R_ADD_LAST4 drain the last write before R_FIN.
-    // Stages: R_ADD issues the reads of (ci, cj) -> p: (pci, pcj) issued, res_addr out, prediction fb_rdata4 in ->
-    // q: prediction held in fb4_q, residual res_data4 in, sum -> a: add_r written.
+    // Stages: R_ADD issues the read of row ci, run aro -> p: (pci, p_ro) issued -> p2: res_addr / res_off out,
+    // prediction fb_rdata16 in -> q: prediction held in fb16_q, residual res_data16 / res_be16 in, sum -> a: add_r
+    // written with abe_r (the samples of the run that lie inside the block).
     logic           q_valid;
-    logic [47:0]    fb4_q;
+    logic [191:0]   fb16_q;
     logic [FBX-1:0] qadd_x_r;
     logic [FBY-1:0] qadd_y_r;
     logic           a_valid;
-    logic [47:0]    add_r;
+    logic [191:0]   add_r;
+    logic [15:0]    abe_r;
     logic [FBX-1:0] aadd_x_r;
     logic [FBY-1:0] aadd_y_r;
-    assign add_xx = flip_lr ? 7'(tw_px - 7'd4 - cj) : cj;
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
-    logic [47:0] add_out4;
+    logic [191:0] add_out16;
     always_comb begin
-        for (int m = 0; m < 4; m++) begin
+        for (int m = 0; m < 16; m++) begin
             logic signed [TW:0] sum;
             logic [TW-1:0] r;
-            r = res_data4[(flip_lr ? 3 - m : m) * TW +: TW];
-            sum = $signed({1'b0, (TW - 12)'(0), fb4_q[m*12 +: 12]}) + $signed({r[TW-1], r});
-            add_out4[m*12 +: 12] = (sum < 0) ? 12'd0 : (sum > $signed({1'b0, (TW - 12)'(0), pix_max})) ? pix_max : 12'(sum);
+            r = res_data16[m * TW +: TW];
+            sum = $signed({1'b0, (TW - 12)'(0), fb16_q[m*12 +: 12]}) + $signed({r[TW-1], r});
+            add_out16[m*12 +: 12] = (sum < 0) ? 12'd0 : (sum > $signed({1'b0, (TW - 12)'(0), pix_max})) ? pix_max : 12'(sum);
         end
     end
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
         p2_valid <= p_valid && (rs == R_ADD || rs == R_ADD_LAST) && !rst;  // the prediction read lands two cycles after the
-        p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2cj <= pcj;   // issue (2026-10-31): one more stage, res_addr from p2
+        p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_addr from p2
         q_valid <= p2_valid && (rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2) && !rst;   // for the residual (itx2d answers a cycle
-        fb4_q <= fb_rdata4; qadd_x_r <= p2add_x_r; qadd_y_r <= p2add_y_r;   // after res_addr since 2026-10-26)
+        fb16_q <= fb_rdata16; qadd_x_r <= p2add_x_r; qadd_y_r <= p2add_y_r;   // after res_addr since 2026-10-26)
     end
     always_ff @(posedge clk) begin                            // add stage: the sum, written the cycle after
         a_valid <= q_valid && !rst;
-        add_r <= add_out4; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r;
+        add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r;
     end
 
     // ---------------------------------------------------------------- combinational outputs
@@ -1802,6 +1821,7 @@ module recon_top
         fb_re = 1'b0; fb_we = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_wdata = 12'd0; fb_edge = 1'b0;
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = 12'd0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = 48'd0; fb4_be = 4'hF;
+        fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
         fb4b_we = 1'b0; fb4b_plane = r_pl; fb4b_x = '0; fb4b_y = '0; fb4b_wdata = 48'd0;
         edge_we = 1'b0; edge_side = ep2_side; edge_idx = ep2_idx; edge_data = ep2_const ? ep2_val : e_rd;
         edge_we4 = 1'b0;
@@ -1821,7 +1841,7 @@ module recon_top
             if (!px2_src) begin cl_lwe = 1'b1; cl_laddr = {px2_i[4:0], px2_j[4:0]}; end
             else begin cl_dwe = 1'b1; cl_daddr = {px2_i[4:0], px2_j[4:0]}; end
         end
-        res_addr = 12'({p2ci[5:0], p2cj[5:0]});               // residual of the position whose prediction lands this cycle (two-cycle read)
+        res_addr = 12'({p2ci[5:0], 6'd0}); res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
         q_addr = (10'(sc_ci) << tw_cl2) + 10'(sc_cj);    // registered read in coef_rd: data lands the next cycle
         qm_addr = qm_lvl_base(qm_lvl) + ((t.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(t.txsz)) + (17'(sc_ci) << tw_cl2) + 17'(sc_cj);
@@ -1855,15 +1875,15 @@ module recon_top
             R_CFL_W: if (cl_ov) begin fb2_we = 1'b1; fb2_x = FBX'(t.x + PXW'(cl_ox)); fb2_y = FBY'(t.y + PXW'(cl_oy)); fb2_wdata = cl_pix; end
             // dequant: one coefficient per clock (address (ci, cj) out, the previous position's data in)
             R_DQ, R_DQ_LAST, R_DQ_LAST2, R_ITX_START: if (dq_v3) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
-            // residual add: read the group at (ci, cj) through port 1, write the previous group through port 4
+            // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
             R_ADD, R_ADD_LAST, R_ADD_LAST2, R_ADD_LAST3, R_ADD_LAST4: begin
-                if (rs == R_ADD) begin fb_re = 1'b1; fb_x = FBX'(t.x + PXW'(add_xx)); fb_y = FBY'(t.y + PXW'(add_yy)); end
-                if (a_valid) begin fb4_we = 1'b1; fb4_x = aadd_x_r; fb4_y = aadd_y_r; fb4_wdata = add_r; end
+                if (rs == R_ADD) begin fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
+                if (a_valid) begin fb16_we = 1'b1; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
             end
             default: ;
         endcase
         // intra block copy: the ring loader's reads on the MC path own the read port while the transform FSM is idle
-        if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
+        if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
@@ -1877,7 +1897,7 @@ module recon_top
             end
         end
         // OBMC: read the group to blend (stage A), write the blended group (stage B)
-        if (ob_rd_v) begin fb_edge = 1'b0; fb_re = 1'b1; fb_plane = r_pl; fb_x = FBX'(ob_a_x); fb_y = FBY'(ob_a_y); end
+        if (ob_rd_v) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = r_pl; fb_x = FBX'(ob_a_x); fb_y = FBY'(ob_a_y); end
         if (ob_wr_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(ob_b_x); fb4_y = FBY'(ob_b_y); fb4_wdata = ob_b_pix; fb4_be = ob_b_be; end
         if (mb_b_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(mb_b_x); fb4_y = FBY'(mb_b_y); fb4_wdata = mb_b_pix; fb4_be = mb_b_be; end
     end
@@ -2035,13 +2055,13 @@ module recon_top
                 R_DQ_LAST: begin p_valid <= 1'b0; ci <= 7'd0; cj <= 7'd0; rs <= R_DQ_LAST2; end
                 R_DQ_LAST2: rs <= R_ITX_START;
                 R_ITX_START: begin itx_start <= 1'b1; rs <= R_ITX_W; end   // the last coefficient lands this cycle
-                R_ITX_W: if (itx_done) begin p_valid <= 1'b0; rs <= R_ADD; end
-                R_ADD: begin                             // read group (ci, cj..cj+3); the previous group is added and written this cycle
-                    p_valid <= 1'b1; pci <= ci; pcj <= cj;
-                    padd_x_r <= FBX'(t.x + PXW'(flip_lr ? 7'(tw_px - 7'd4 - cj) : cj));
+                R_ITX_W: if (itx_done) begin p_valid <= 1'b0; aro <= aro0; rs <= R_ADD; end
+                R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
+                    p_valid <= 1'b1; pci <= ci; p_ro <= aro;
+                    padd_x_r <= FBX'(t.x + PXW'(aro));
                     padd_y_r <= FBY'(t.y + PXW'(flip_ud ? 7'(th_px - 7'd1 - ci) : ci));
-                    if (cj + 7'd4 < tw_px) cj <= cj + 7'd4;
-                    else if (ci + 7'd1 < th_px) begin cj <= 7'd0; ci <= ci + 7'd1; end
+                    if (aro + 8'sd16 < $signed({1'b0, tw_px})) aro <= aro + 8'sd16;
+                    else if (ci + 7'd1 < th_px) begin aro <= aro0; ci <= ci + 7'd1; end
                     else rs <= R_ADD_LAST;
                 end
                 R_ADD_LAST: begin p_valid <= 1'b0; rs <= R_ADD_LAST2; end
