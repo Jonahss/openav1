@@ -142,31 +142,53 @@ module mi_store
         end
     end
 
-    // ---- cdef_idx per 64x64 unit (flops: up to 4 units written per cycle)
-    localparam int NU = 1 << (ML2R - 4 + ML2C - 4);
-    logic [3:0] cdef_arr [0:NU-1];
-    function automatic logic [ML2R+ML2C-9:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
-        uidx = {(ML2R - 4)'(r64), (ML2C - 4)'(c64)};
+    // ---- cdef_idx per 64x64 unit, in four banks by the unit's (row, column) parity: the units a superblock writes in one
+    // clock (one, or a 2x2 square for 128x128) lie in different banks, so each bank has one write port and one read port,
+    // the shape of distributed RAM. (Until 2026-12-01 one flop array written from four lanes: on the card image
+    // u200-k4bx80-3a22c6e its 4,096 flops came with 18,066 LUTs of write decode and 1,092 of read mux, docs/footprint.md,
+    // K60-146.) Bank b = row parity * 2 + column parity; a unit's address in its bank is its index without those two bits.
+    // Needs ML2R, ML2C >= 6 (two or more unit-row and unit-column bits).
+    localparam int UR = ML2R - 4, UC = ML2C - 4;                 // unit row / column index bits
+    localparam int BAW = UR + UC - 2;                            // bank address bits
+    function automatic logic [UR+UC-1:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
+        uidx = {UR'(r64), UC'(c64)};
     endfunction
-    // The write is pipelined: cycle 1 registers the request (the four unit addresses, which lanes write, the value), cycle 2
-    // decodes and writes. The header's sb128 fan-out, the +1 adders and the 4-lane x 2^(ML2R+ML2C-8) enable decode in one
+    /* verilator lint_off UNUSEDSIGNAL */                       // u[UC] and u[0] pick the bank, not the address
+    function automatic logic [BAW-1:0] baddr(input logic [UR+UC-1:0] u);
+        baddr = {u[UR+UC-1:UC+1], u[UC-1:1]};
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+    // The write is pipelined: cycle 1 registers the request (each bank's address, whether it writes, the value), cycle 2
+    // writes. The header's sb128 fan-out, the +1 adders and the 4-lane x 2^(ML2R+ML2C-8) enable decode in one
     // cycle were 35 logic levels (-4.5 ns at 100 MHz, U200 inter build 2026-10-24). CDEF reads a unit a superblock row
     // after the block that set it, so the extra cycle is invisible to the reader.
-    logic              cdq_v, cdq_clr;
-    logic [3:0]        cdq_lane;                                 // lanes (i*2+j) that write
+    logic              cdq_clr;
     logic [3:0]        cdq_val;
-    logic [ML2R+ML2C-9:0] cdq_u [4];
+    logic [3:0]        cd_we_b;                                  // per bank: the request writes a unit there
+    logic [BAW-1:0]    cd_a_b [4];
+    logic [3:0]        cdq_we;
+    logic [BAW-1:0]    cdq_a [4];
+    logic [UR+UC-1:0]  cdr_u;
+    logic [3:0]        cd_q [4];                                 // each bank's entry at the read address
+    always_comb
+        for (int b = 0; b < 4; b++) begin
+            logic [1:0] bb;
+            logic       i, j;                                    // the lane (unit row / column offset) that lands in bank b
+            bb = 2'(b);
+            i = bb[1] ^ cd_row64[0]; j = bb[0] ^ cd_col64[0];
+            cd_a_b[b] = baddr(uidx(cd_row64 + SBW'(i), cd_col64 + SBW'(j)));
+            cd_we_b[b] = (cd_clr || cd_we) && ((!i && !j) || cd_sb128) && (cd_clr || !cd_sb128 || cd_mask[{i, j}]);
+        end
+    assign cdr_u = uidx(cdr_row64, cdr_col64);
     always_ff @(posedge clk) begin
-        cdq_v <= cd_clr || cd_we; cdq_clr <= cd_clr; cdq_val <= {1'b1, cd_idx};
-        for (int i = 0; i < 2; i++)
-            for (int j = 0; j < 2; j++) begin
-                cdq_u[i * 2 + j] <= uidx(cd_row64 + SBW'(i), cd_col64 + SBW'(j));
-                cdq_lane[i * 2 + j] <= ((i == 0 && j == 0) || cd_sb128) && (cd_clr || !cd_sb128 || cd_mask[i * 2 + j]);
-            end
-        if (cdq_v)
-            for (int l = 0; l < 4; l++)
-                if (cdq_lane[l]) cdef_arr[cdq_u[l]] <= cdq_clr ? 4'd0 : cdq_val;
-        cdr_val <= cdef_arr[uidx(cdr_row64, cdr_col64)];
+        cdq_clr <= cd_clr; cdq_val <= {1'b1, cd_idx};
+        cdq_we <= cd_we_b; cdq_a <= cd_a_b;
+        cdr_val <= cd_q[{cdr_u[UC], cdr_u[0]}];
+    end
+    for (genvar gb = 0; gb < 4; gb++) begin : g_cdb
+        (* ram_style = "distributed" *) logic [3:0] mem [0:(1 << BAW) - 1];
+        always_ff @(posedge clk) if (cdq_we[gb]) mem[cdq_a[gb]] <= cdq_clr ? 4'd0 : cdq_val;
+        assign cd_q[gb] = mem[baddr(cdr_u)];
     end
 
     // ---- loop-restoration units: [plane][unitRow][unitCol], 2^(ML2R-4) x 2^(ML2C-4) units per plane (64-px units over the per-4x4 capacity)
