@@ -37,6 +37,9 @@ sources = [ROOT / "rtl" / f for f in EXTRA.get(top, [])] + [ROOT / "rtl" / f"{to
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
 params = {}
+# the simulation frame memory under its unit fuzz (test_frame_mem_uram): the port counts the UltraRAM versions have
+if top == "frame_mem":
+    params["NRD"] = 2; params["NWR"] = 4
 if top in ("dec_top", "dec_host") and os.environ.get("FBX"):
     params = {"FBX": int(os.environ["FBX"]), "FBY": int(os.environ.get("FBY", os.environ["FBX"]))}
 # tile_syntax alone: FBX/FBY size its motion-info memory and the inter bands like dec_top does for a frame of that size
