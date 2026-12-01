@@ -9,8 +9,9 @@
 // back as it does for the frame memory's ring).
 // Read: block (row0 of the band + bk_row, bk_col) of plane p, 192 bits the clock after bk_re, held until the next
 // read; sample (line l, column c) at bits (4 l + c) * 12, as lf_feed takes it.
-// Words are 72 bits: a sample in the low 12 bits of an 18-bit lane (two 9-bit bytes), so that the lane enables are
-// byte-write enables of block RAM.
+// Each of those memories is four block RAMs of 12-bit words, one per sample lane, each with its lane's write enable
+// (until 2026-12-01 one memory of 72-bit words, a sample in the low 12 bits of an 18-bit lane so that the lane enables
+// were byte-write enables: a third of every word unused; 768 RAMB36 in image u200-k4bx80-3a22c6e).
 // The write port goes through a register (a write lands in the memory one clock later than frame_mem_w issues it):
 // its sources are the reconstruction stage's write logic and its sinks block RAM pins all over the store, a net that
 // was the longest of the decoder in the routed 100 MHz image (2026-11-17: 9.4 ns of route in a 10 ns path). The chain
@@ -74,36 +75,30 @@ module fc_rstore
     logic [1:0]      wplane_r, wplane_b_r;
     logic [FBX-1:0]  wx_r, wx_b_r;
     logic [FBY-1:0]  wy_r, wy_b_r;
-    logic [71:0]     wd72, wd72_b;
+    logic [47:0]     wd_a, wd_b;
     logic            we_c_r, we_d_r;
     logic [3:0]      be_c_r;
     logic [1:0]      wplane_c_r;
     logic [FBX-1:0]  wx_c_r, wx_d_r;
     logic [FBY-1:0]  wy_c_r;
-    logic [71:0]     wd72_c, wd72_d;
+    logic [47:0]     wd_c, wd_d;
     always_ff @(posedge clk) begin
         we_c_r <= we_c; be_c_r <= be_c; wplane_c_r <= wplane_c; wx_c_r <= wx_c; wy_c_r <= wy_c; we_d_r <= we_d; wx_d_r <= wx_d;
-        wd72_c <= '0; wd72_d <= '0;
-        for (int i = 0; i < 4; i++) begin wd72_c[18 * i +: 12] <= wdata_c[12 * i +: 12]; wd72_d[18 * i +: 12] <= wdata_d[12 * i +: 12]; end
+        wd_c <= wdata_c; wd_d <= wdata_d;
     end
     always_ff @(posedge clk) begin
         we_r <= we; be_r <= be; wplane_r <= wplane; wx_r <= wx; wy_r <= wy;
         we_b_r <= we_b; wplane_b_r <= wplane_b; wx_b_r <= wx_b; wy_b_r <= wy_b;
-        wd72 <= '0; wd72_b <= '0;
-        for (int i = 0; i < 4; i++) begin wd72[18 * i +: 12] <= wdata[12 * i +: 12]; wd72_b[18 * i +: 12] <= wdata_b[12 * i +: 12]; end
+        wd_a <= wdata; wd_b <= wdata_b;
     end
     logic            we16_r;
     logic [15:0]     be16_r;
     logic [1:0]      wplane16_r;
     logic [FBX-1:0]  wx16_r;
     logic [FBY-1:0]  wy16_r;
-    logic [71:0]     wd72_w [4];
+    logic [16*12-1:0] wd_w;
     always_ff @(posedge clk) begin
-        we16_r <= we16; be16_r <= be16; wplane16_r <= wplane16; wx16_r <= wx16; wy16_r <= wy16;
-        for (int g = 0; g < 4; g++) begin
-            wd72_w[g] <= '0;
-            for (int i = 0; i < 4; i++) wd72_w[g][18 * i +: 12] <= wdata16[12 * (4 * g + i) +: 12];
-        end
+        we16_r <= we16; be16_r <= be16; wplane16_r <= wplane16; wx16_r <= wx16; wy16_r <= wy16; wd_w <= wdata16;
     end
     generate for (genvar p = 0; p < 3; p++) begin : g_p
         localparam int RB = (p == 0) ? RBY : RBC;
@@ -123,14 +118,13 @@ module fc_rstore
         end
         always_ff @(posedge clk) if (bk_re[p]) rpar_q <= bk_col[p][1:0];
         for (genvar l = 0; l < 4; l++) begin : g_l
-            logic [71:0] q [0:3];
+            logic [11:0] q [0:3][0:3];                       // [column phase][lane]
             // one memory per column phase: the two 4-wide writes of a cycle are neighbouring groups of one line, so each
             // memory sees at most one of them (2026-11-23, K60-92), and a 16-wide write puts one group in each
             for (genvar c = 0; c < 4; c++) begin : g_c
-                (* ram_style = "block" *) logic [71:0] mem [1 << AW];
                 logic hit_a, hit_b, hit_c, hit_d, hit_w;
                 logic [AW-1:0] wa;
-                logic [71:0] wd;
+                logic [47:0] wd;
                 logic [3:0]  wbe;
                 always_comb begin
                     hit_a = we_r && wplane_r == 2'(p) && wy_r[1:0] == 2'(l) && wx_r[3:2] == 2'(c);
@@ -139,13 +133,15 @@ module fc_rstore
                     hit_d = (p != 0) && we_d_r && wplane_c_r == 2'(p) && wy_c_r[1:0] == 2'(l) && wx_d_r[3:2] == 2'(c);
                     hit_w = we16_r && wplane16_r == 2'(p) && wy16_r[1:0] == 2'(l);
                     wa  = hit_w ? wa_w : hit_a ? wa_a : hit_b ? wa_b : hit_c ? wa_c : wa_d;
-                    wd  = hit_w ? wd72_w[c] : hit_a ? wd72 : hit_b ? wd72_b : hit_c ? wd72_c : wd72_d;
+                    wd  = hit_w ? wd_w[48 * c +: 48] : hit_a ? wd_a : hit_b ? wd_b : hit_c ? wd_c : wd_d;
                     wbe = hit_w ? be16_r[4 * c +: 4] : hit_a ? be_r : hit_b ? 4'hF : hit_c ? be_c_r : {4{hit_d}};
                 end
-                always_ff @(posedge clk) begin
-                    for (int b = 0; b < 8; b++)
-                        if (wbe[b / 2]) mem[wa][9 * b +: 9] <= wd[9 * b +: 9];
-                    if (bk_re[p]) q[c] <= mem[ra];
+                for (genvar i = 0; i < 4; i++) begin : g_s     // one memory per sample lane
+                    (* ram_style = "block" *) logic [11:0] mem [1 << AW];
+                    always_ff @(posedge clk) begin
+                        if (wbe[i]) mem[wa] <= wd[12 * i +: 12];
+                        if (bk_re[p]) q[c][i] <= mem[ra];
+                    end
                 end
 `ifndef SYNTHESIS
                 always_ff @(posedge clk) begin
@@ -157,7 +153,7 @@ module fc_rstore
 `endif
             end
             for (genvar i = 0; i < 4; i++) begin : g_i
-                assign bk_data[p][(4 * l + i) * 12 +: 12] = q[rpar_q][18 * i +: 12];
+                assign bk_data[p][(4 * l + i) * 12 +: 12] = q[rpar_q][i];
             end
         end
     end endgenerate
