@@ -87,7 +87,13 @@ module sr_stream
     logic [CW:0] o_col;                      // output column (n_seg_o: all done)
     logic signed [31:0] s_pos;               // source position of the lane being set up
     logic [3:0]  s_l;
-    logic [4:0]  idx [8][8];                 // lane, tap: the tap's sample in the window
+    // lane, tap: the tap's sample in the window, counted from w_off. The taps are clamped positions around a source
+    // position that moves at most one sample a lane (stepX <= 1 << 14: the upscaled width is the larger one, 7.16), so
+    // tap k of lane l is at most l + k samples right of lane 0's tap 0 and never left of it: lane l's tap k picks from
+    // the l + k + 1 window samples from w_off on (only those bits of rel are read, see rmask)
+    logic [3:0]  rel [8][8];
+    logic [2:0]  w_off;                      // lane 0's tap 0 in the window's first column (set with lane 0)
+    logic [2:0]  s_off;
     logic signed [8:0] tap [8][8];           // lane, tap: the filter phase's taps (set with the lane, held through the column)
     logic [8:0]  r_j;                        // line to read next
     // the lane's taps (combinational from s_pos)
@@ -104,6 +110,7 @@ module sr_stream
         end
         lo_c = (s_l == 4'd0) ? (CW+1)'(pos[0] >> sgl) : w_lo;
         w_x0 = PXW'(lo_c) << sgl;
+        s_off = (s_l != 4'd0) ? w_off : ssx ? {1'b0, pos[0][1:0]} : pos[0][2:0];
     end
 
     // ---------------------------------------------------------------- the line pipeline (advances when the output can take a line)
@@ -112,7 +119,8 @@ module sr_stream
     logic        r1_l, r2_l, r3_l, r4_l;
     logic [8:0]  r1_t, r2_t, r3_t, r4_t;
     logic [95:0] q [6];
-    logic [11:0] win [24];
+    logic [11:0] wf [24];                    // the window: three columns of 8, or four of 4
+    logic [11:0] win [16];                   // its samples from w_off on
     logic [11:0] smp [8][8];
     logic signed [21:0] prod [8][8];
     logic [95:0] o_line;
@@ -128,7 +136,19 @@ module sr_stream
         ws[2] = (w_slot >= 3'd4) ? w_slot - 3'd4 : w_slot + 3'd2;
         ws[3] = (w_slot >= 3'd3) ? w_slot - 3'd3 : w_slot + 3'd3;
         for (int i = 0; i < 4; i++) wq[i] = q[ws[i]];
+        // every window sample is assigned exactly once (as two loops whose targets overlapped by the segment width,
+        // Vivado built the window differently from the simulation for 8-sample segments: netlist replay, 2026-11-15)
+        for (int j = 0; j < 24; j++)
+            wf[j] = ssx ? ((j < 16) ? wq[j / 4][12 * (j % 4) +: 12] : 12'd0) : wq[j / 8][12 * (j % 8) +: 12];
     end
+    // the bits of rel that lane l's tap k can use: its value is at most l + k
+    function automatic logic [3:0] rmask(input int s);
+        rmask = (s >= 8) ? 4'd15 : (s >= 4) ? 4'd7 : (s >= 2) ? 4'd3 : (s >= 1) ? 4'd1 : 4'd0;
+    endfunction
+    logic [3:0]  rx [8][8];
+    always_comb
+        for (int l = 0; l < 8; l++)
+            for (int k = 0; k < 8; k++) rx[l][k] = rel[l][k] & rmask(l + k);
     logic        rd;                         // a line is read this clock
     assign rd = (pst == P_RUN) && adv;
     function automatic logic [2:0] slot_add(input logic [2:0] b, input logic [2:0] k);
@@ -155,15 +175,14 @@ module sr_stream
         // the pipeline
         if (adv) begin
             r1_v <= rd; r1_l <= (r_j + 9'd1 == nl); r1_t <= tg[r_j[7:0]];
-            // the window: three columns of 8, or four of 4
-            // every window sample is assigned exactly once (as two loops whose targets overlapped by the segment width,
-            // Vivado built the window differently from the simulation for 8-sample segments: netlist replay, 2026-11-15)
-            for (int j = 0; j < 24; j++)
-                win[j] <= ssx ? ((j < 16) ? wq[j / 4][12 * (j % 4) +: 12] : 12'd0) : wq[j / 8][12 * (j % 8) +: 12];
+            // the window from lane 0's tap 0 on (w_off + j <= 22)
+            for (int j = 0; j < 16; j++)
+                for (int o = 0; o < 8; o++)
+                    if (w_off == 3'(o)) win[j] <= wf[j + o];
             r2_v <= r1_v; r2_l <= r1_l; r2_t <= r1_t;
             for (int l = 0; l < 8; l++)
                 for (int k = 0; k < 8; k++) begin
-                    smp[l][k] <= win[idx[l][k]];
+                    smp[l][k] <= win[rx[l][k]];
                 end
             r3_v <= r2_v; r3_l <= r2_l; r3_t <= r2_t;
             for (int l = 0; l < 8; l++)
@@ -228,7 +247,8 @@ module sr_stream
                                 s_l <= 4'd0; pst <= P_SET;
                             end else if (act && gst == G_RDY && o_col >= n_seg_o && a_col >= n_seg_in) act <= 1'b0;
                     P_SET: begin                                 // one lane a clock; s_pos runs on into the next column
-                        for (int k = 0; k < 8; k++) idx[s_l[2:0]][k] <= 5'(pos[k] - w_x0);
+                        for (int k = 0; k < 8; k++) rel[s_l[2:0]][k] <= 4'(5'(pos[k] - w_x0) - 5'(s_off));
+                        if (s_l == 4'd0) w_off <= s_off;
                         for (int k = 0; k < 8; k++) tap[s_l[2:0]][k] <= upscale_filter(6'((s_pos & 32'sd16383) >> 8), 3'(k));
                         if (s_l == 4'd0) begin w_slot <= slot_add(w_slot, 3'(lo_c - w_lo)); w_lo <= lo_c; end
                         s_pos <= s_pos + $signed(step_x);
@@ -246,6 +266,14 @@ module sr_stream
             end
         end
     end
+`ifndef SYNTHESIS
+    // the bound rel relies on
+    always_ff @(posedge clk)
+        if (!rst && !(band_start && use_sr) && pst == P_SET)
+            for (int k = 0; k < 8; k++)
+                if (5'(pos[k] - w_x0) - 5'(s_off) > 5'(s_l) + 5'(k))
+                    $fatal(1, "sr_stream: lane %0d tap %0d is %0d samples from lane 0's tap 0 (stepX %0d)", s_l, k, 5'(pos[k] - w_x0) - 5'(s_off), step_x);
+`endif
     // busy from a band's first line to its last output: a band may bring no line at all (the boundary lines of a band
     // without a boundary row), and then the stage is idle
     assign busy = use_sr && ((act && (a_col != '0 || a_ln != '0)) || o_v || r1_v || r2_v || r3_v || r4_v);
