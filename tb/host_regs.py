@@ -243,7 +243,7 @@ STRIDE_ROT = 64
 def dma_layout(hdr, base, visible=True):
     """Where the DMA engine puts the picture: per plane (base, stride, W, H) with the dav1d sample format
     (bytes for 8-bit, 16-bit little-endian otherwise) and the stride rounded up to 8 bytes, then up to STRIDE_ROT
-    modulo 256; planes follow each other. The bytes between the end of a row and the next row are never written
+    modulo 256, which makes it a multiple of 64; planes follow each other from a base that is one too. The bytes between the end of a row and the next row are never written
     by the card: the host zeroes the picture region once (XdmaStage.zero), because unwritten DDR4 has no valid
     ECC and answers a read-back with SLVERR. Returns (planes, total bytes)."""
     bps = 1 if hdr.BitDepth == 8 else 2
@@ -252,6 +252,9 @@ def dma_layout(hdr, base, visible=True):
         W, H = plane_size(hdr, p, visible)
         stride = (W * bps + 7) & ~7
         stride += (STRIDE_ROT - stride) % 256
+        # the flush writes 64-byte beats (K60-101): every row starts on one
+        if (base + off) % 64 or stride % 64:
+            raise HostError(f"dma_layout: plane {p} at 0x{base + off:x}, stride {stride}: both must be multiples of 64")
         planes.append((base + off, stride, W, H))
         off += stride * H
     return planes, off
