@@ -72,7 +72,16 @@ module itx2d #(
     // residual read port (valid after done): addr = i*64 + j; the data answer one cycle after the address
     input  logic [11:0]   res_addr,
     output logic [TW-1:0] res_data,
-    output logic [4*TW-1:0] res_data4       // the aligned group of 4 columns containing res_addr
+    output logic [4*TW-1:0] res_data4,      // the aligned group of 4 columns containing res_addr
+    // A run of 16 columns of row res_addr[11:6] (K60-139), for a residual add that walks the picture in aligned runs of
+    // 16 samples: lane m is column c = res_off + m of the block (res_off: the run's first sample minus the block's,
+    // -12 .. res_tw - 4 in steps of 4), or column res_tw - 1 - c with res_flip (the horizontally flipped transforms);
+    // res_be16[m] says that c lies inside the block (0 .. res_tw - 1). Answered the cycle after, like res_data.
+    input  logic signed [7:0] res_off = '0,
+    input  logic          res_flip = 1'b0,
+    input  logic [6:0]    res_tw = 7'd4,
+    output logic [16*TW-1:0] res_data16,
+    output logic [15:0]   res_be16
 );
     // ---------------------------------------------------------------- tables (spec)
     logic [2:0] log2w, log2h;
@@ -296,7 +305,11 @@ module itx2d #(
     logic [6:0]  rd_idx_r;
     logic [31:0] cv_row_r;
     logic [5:0]  res_lo_r;
+    logic signed [7:0] res_off_r;
+    logic        res_flip_r;
+    logic [6:0]  res_tw_r;
     always_ff @(posedge clk) begin
+        res_off_r <= res_off; res_flip_r <= res_flip; res_tw_r <= res_tw;
         rd_r     <= rd_vec;
         rd_idx_r <= ld_idx;
         cv_row_r <= cv[ld_idx[4:0]];
@@ -328,6 +341,15 @@ module itx2d #(
     end
     assign res_data = rd_r[res_lo_r];
     always_comb for (int l = 0; l < 4; l++) res_data4[l*TW +: TW] = rd_r[{res_lo_r[5:2], 2'(l)}];
+    always_comb begin
+        for (int m = 0; m < 16; m++) begin
+            logic signed [8:0] c, cf;
+            c  = 9'(res_off_r) + 9'sd0 + 9'(m);
+            cf = res_flip_r ? (9'({2'b00, res_tw_r}) - 9'sd1 - c) : c;
+            res_be16[m] = (c >= 0) && (c < $signed({2'b00, res_tw_r}));
+            res_data16[m*TW +: TW] = res_be16[m] ? rd_r[cf[5:0]] : '0;
+        end
+    end
 
     // engine load: the row read in S_LD lands in rd_r; the cycle after, its vector shifts into pk_in from the top
     // (the last row's shift is the S_GO cycle, so pk_in is whole when the engine starts in S_RUN)
