@@ -179,12 +179,13 @@ connect_bd_net [get_bd_pins xdma/axi_aclk] [get_bd_pins jtag/aclk]
 connect_bd_net [get_bd_pins xdma/axi_aresetn] [get_bd_pins jtag/aresetn]
 
 # Interconnect. Registers: XDMA's AXI-Lite master and the JTAG master (both at axi_aclk) -> dec_host (clk).
-# Memory: XDMA's 512-bit master (axi_aclk) and the decoder's 64-bit master (clk: the picture flush, the frame-state
-# loads and saves) -> smartconnect -> rf_ddr_bridge -> the DDR4 bank (ui_clk). Reference fetch's read-only 512-bit
-# master (clk) does not go through the smartconnect: its slave-side converter takes one read address every 4
+# Memory: XDMA's 512-bit master (axi_aclk) and the decoder's 64-bit master (clk: the frame-state loads and saves)
+# -> smartconnect -> rf_ddr_bridge -> the DDR4 bank (ui_clk). The decoder's 512-bit master (clk: reference fetch's
+# reads and, since K60-101, the picture flush's writes) does not go through the smartconnect: its slave-side converter takes one read address every 4
 # decoder clocks whatever the port declares (memory twin and card, 2026-11-27, K60-108), and reference fetch issues
 # a short burst per patch row. rf_ddr_bridge takes its addresses across to ui_clk in a FIFO of its own, shares the
-# controller's read channel with the smartconnect by the controller's 1-bit ID, and brings the data back.
+# controller's read channel with the smartconnect by the controller's 1-bit ID, and brings the data back; the
+# flush's write bursts cross whole in FIFOs of their own and share the write channel one burst at a time (K60-142).
 # The smartconnects do the width and clock conversions (every clock they see is listed on their aclk pins).
 # (the ECC controller's AXI-Lite control port, which the IP insists is connected, is the second register target:
 # ECC status / injection registers at 0x1_0000, PG150 "AXI4-Lite Slave Control/Status Register Interface")

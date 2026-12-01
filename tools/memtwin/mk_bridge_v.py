@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mk_bridge_v.py <out.v> (K60-108): writes fpga/u200/rf_ddr_bridge_v.v, the Verilog-2001 shell around
+"""mk_bridge_v.py <out.v> (K60-108, write channel K60-142): writes fpga/u200/rf_ddr_bridge_v.v, the Verilog-2001 shell around
 rf_ddr_bridge.sv for the block design's module-reference flow, with an X_INTERFACE_INFO attribute on every port so
 that the block design sees three AXI interfaces. Signals a master offers that the bridge does not use (reference
 fetch's size / burst / cache / protection and its address bits above 34; the smartconnect's read protection) are
@@ -19,6 +19,8 @@ def chan(bus, master, chans, idw=0, addr_w=AW):
             l.insert(0, ("i", c + "id", idw))
         if idw and c == "r":
             l.insert(0, ("o", "rid", idw))
+        if idw and c == "b":
+            l.insert(0, ("o", "bid", idw))
         for dr, n, w in l:
             if n.endswith("addr"):
                 w = addr_w
@@ -26,15 +28,16 @@ def chan(bus, master, chans, idw=0, addr_w=AW):
                 dr = "o" if dr == "i" else "i"
             out.append((dr, bus + "_" + n, w, bus, n))
     return out
-ports = chan("s_rf_axi", False, ["ar", "r"], addr_w=40) + chan("s_sc_axi", False, ["aw", "w", "b", "ar", "r"]) + chan("m_axi", True, ["aw", "w", "b", "ar", "r"], idw=1)
+ports = chan("s_rf_axi", False, ["aw", "w", "b", "ar", "r"], addr_w=40) + chan("s_sc_axi", False, ["aw", "w", "b", "ar", "r"]) + chan("m_axi", True, ["aw", "w", "b", "ar", "r"], idw=1)
 ports = [p for p in ports if p[1] != "m_axi_arprot"]            # the controller ties its own default
-SHELL_ONLY = {"s_rf_axi_arsize", "s_rf_axi_arburst", "s_rf_axi_arcache", "s_rf_axi_arprot", "s_sc_axi_arprot"}
-PAR = {"s_rf_axi": "READ_WRITE_MODE READ_ONLY, NUM_READ_OUTSTANDING 32, MAX_BURST_LENGTH 16, SUPPORTS_NARROW_BURST 0",
+SHELL_ONLY = {"s_rf_axi_arsize", "s_rf_axi_arburst", "s_rf_axi_arcache", "s_rf_axi_arprot", "s_sc_axi_arprot",
+              "s_rf_axi_awsize", "s_rf_axi_awburst", "s_rf_axi_awcache", "s_rf_axi_awprot"}
+PAR = {"s_rf_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 8, MAX_BURST_LENGTH 64, SUPPORTS_NARROW_BURST 0",
        "s_sc_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 16, SUPPORTS_NARROW_BURST 0",
        "m_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 16, SUPPORTS_NARROW_BURST 0"}
 L = ["""// Verilog-2001 shell around rf_ddr_bridge.sv for the block design's module-reference flow (which refuses a
 // SystemVerilog top file), with the interface attributes that let the block design see three AXI interfaces:
-// s_rf_axi (reference fetch's read-only master, decoder clock), s_sc_axi (the smartconnect's master port) and m_axi
+// s_rf_axi (reference fetch's reads and the picture flush's writes, decoder clock), s_sc_axi (the smartconnect's master port) and m_axi
 // (the DDR4 controller's slave port), the last two in the controller's clock. Written by tools/memtwin/mk_bridge_v.py:
 // change that, not this file.
 module rf_ddr_bridge_v (
@@ -63,7 +66,7 @@ conns = []
 for dr, n, w, bus, sig in ports:
     if n in SHELL_ONLY:
         continue
-    conns.append("        .%s(%s)" % (inner(n), n + ("[%d:0]" % (AW - 1) if n == "s_rf_axi_araddr" else "")))
+    conns.append("        .%s(%s)" % (inner(n), n + ("[%d:0]" % (AW - 1) if n in ("s_rf_axi_araddr", "s_rf_axi_awaddr") else "")))
 L.append(",\n".join(conns) + ");")
 L.append("endmodule")
 open(sys.argv[1], "w").write("\n".join(L) + "\n")

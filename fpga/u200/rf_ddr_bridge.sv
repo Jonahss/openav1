@@ -7,7 +7,7 @@
 // The controller itself takes such reads 4 to 13 times faster (7 to 33 ns each, depending on the stride).
 //
 // What: sits between the smartconnect's master port and the controller's AXI slave port, in the controller's clock
-// (uclk). Writes pass through untouched. Read addresses come from two sources: the smartconnect (XDMA and the
+// (uclk). Read addresses come from two sources: the smartconnect (XDMA and the
 // decoder's 64-bit master, ID 0) and reference fetch (ID 1), whose addresses cross from the decoder clock (dclk) in
 // an asynchronous FIFO. The controller answers in the order it took the addresses and returns the ID with every
 // beat: beats with ID 1 go into an asynchronous data FIFO back to dclk, the others to the smartconnect.
@@ -19,11 +19,21 @@
 //
 // Reference fetch must accept every beat it is offered within a bounded time (it does: rready = 1). Bursts are
 // INCR, 64 bytes a beat, at most 16 beats (ref_fetch's rule); MAXB is the bound the credit uses.
+//
+// Writes (K60-142, 2026-12-01) come from two sources as well: the smartconnect (XDMA and the decoder's 64-bit master:
+// frame state, ID 0) and the decoder's picture flush (ID 1), 64-byte beats in INCR bursts of at most 64. A flush
+// burst crosses whole: its beats go into an asynchronous data FIFO as they come, and its address enters the address
+// FIFO only with its last beat, so a burst that has started towards the controller is never waiting for the
+// decoder. One burst at a time goes to the controller (address, then all its beats, through one register stage);
+// the source that did not go last wins a tie. The controller returns the ID with the response: ID 1 goes back to
+// the decoder clock in a small FIFO that cannot fill (the flush has at most 8 bursts unanswered, the FIFO holds 16).
+// A smartconnect burst that stalls in the middle holds the flush for that long, as it did inside the smartconnect.
 `timescale 1ps/1ps
 module rf_ddr_bridge #(
     parameter int AW    = 34,
     parameter int LGD   = 7,                     // log2 of the data FIFO's depth in beats (128)
-    parameter int LGA   = 4                      // log2 of the address FIFO's depth (16)
+    parameter int LGA   = 4,                     // log2 of the address FIFOs' depth (16)
+    parameter int LGW   = 7                      // log2 of the flush's data FIFO depth in beats (128: two bursts of 64)
 ) (
     // ---- decoder clock: reference fetch's read master
     input  wire             dclk,
@@ -36,6 +46,19 @@ module rf_ddr_bridge #(
     output wire             s_rf_rlast,
     output wire             s_rf_rvalid,
     input  wire             s_rf_rready,
+    // ---- decoder clock: the picture flush's write master (INCR, 64 bytes a beat, at most 64 beats)
+    input  wire [AW-1:0]    s_rf_awaddr,
+    input  wire [7:0]       s_rf_awlen,
+    input  wire             s_rf_awvalid,
+    output wire             s_rf_awready,
+    input  wire [511:0]     s_rf_wdata,
+    input  wire [63:0]      s_rf_wstrb,
+    input  wire             s_rf_wlast,
+    input  wire             s_rf_wvalid,
+    output wire             s_rf_wready,
+    output wire [1:0]       s_rf_bresp,
+    output wire             s_rf_bvalid,
+    input  wire             s_rf_bready,
     // ---- controller clock
     input  wire             uclk,
     input  wire             urst,                // synchronous to uclk, active high (the controller's ui_clk_sync_rst)
@@ -69,20 +92,21 @@ module rf_ddr_bridge #(
     output wire             s_sc_rvalid,
     input  wire             s_sc_rready,
     // the controller's AXI slave port
-    output wire [0:0]       m_awid,
-    output wire [AW-1:0]    m_awaddr,
-    output wire [7:0]       m_awlen,
-    output wire [2:0]       m_awsize,
-    output wire [1:0]       m_awburst,
-    output wire [3:0]       m_awcache,
-    output wire [2:0]       m_awprot,
-    output wire             m_awvalid,
+    output reg  [0:0]       m_awid,
+    output reg  [AW-1:0]    m_awaddr,
+    output reg  [7:0]       m_awlen,
+    output reg  [2:0]       m_awsize,
+    output reg  [1:0]       m_awburst,
+    output reg  [3:0]       m_awcache,
+    output reg  [2:0]       m_awprot,
+    output reg              m_awvalid,
     input  wire             m_awready,
-    output wire [511:0]     m_wdata,
-    output wire [63:0]      m_wstrb,
-    output wire             m_wlast,
-    output wire             m_wvalid,
+    output reg  [511:0]     m_wdata,
+    output reg  [63:0]      m_wstrb,
+    output reg              m_wlast,
+    output reg              m_wvalid,
     input  wire             m_wready,
+    input  wire [0:0]       m_bid,
     input  wire [1:0]       m_bresp,
     input  wire             m_bvalid,
     output wire             m_bready,
@@ -101,20 +125,109 @@ module rf_ddr_bridge #(
     input  wire             m_rvalid,
     output wire             m_rready
 );
-    // ---- writes: straight through
-    assign m_awid = 1'b0; assign m_awaddr = s_sc_awaddr; assign m_awlen = s_sc_awlen; assign m_awsize = s_sc_awsize;
-    assign m_awburst = s_sc_awburst; assign m_awcache = s_sc_awcache; assign m_awprot = s_sc_awprot;
-    assign m_awvalid = s_sc_awvalid; assign s_sc_awready = m_awready;
-    assign m_wdata = s_sc_wdata; assign m_wstrb = s_sc_wstrb; assign m_wlast = s_sc_wlast; assign m_wvalid = s_sc_wvalid;
-    assign s_sc_wready = m_wready;
-    assign s_sc_bresp = m_bresp; assign s_sc_bvalid = m_bvalid; assign m_bready = s_sc_bready;
+    wire            drst;                                // FIFOs written in dclk are reset from that side: urst seen in dclk
+    xpm_cdc_sync_rst #(.DEST_SYNC_FF(4), .INIT(1), .INIT_SYNC_FF(0), .SIM_ASSERT_CHK(0)) u_drst (.src_rst(urst), .dest_clk(dclk), .dest_rst(drst));
+
+    // ---- the flush's bursts: dclk -> uclk. The address waits in a register until the burst's last beat is in the
+    // data FIFO, then enters the address FIFO in the same cycle as that beat.
+    reg             fa_held;                             // an accepted address whose burst is still arriving
+    reg  [AW+7:0]   fa_reg;
+    wire            wa_full, wa_empty, wa_wr_busy, wa_rd_busy, wa_pop;
+    wire [AW+7:0]   wa_dout;
+    wire            wd_full, wd_empty, wd_wr_busy, wd_rd_busy, wd_pop;
+    wire [576:0]    wd_dout;                             // {last, strobes, data}
+    wire            fl_w = s_rf_wvalid && s_rf_wready;
+    assign s_rf_awready = !fa_held && !drst;
+    assign s_rf_wready  = fa_held && !wd_full && !wd_wr_busy && (!s_rf_wlast || (!wa_full && !wa_wr_busy));
+    always @(posedge dclk) begin
+        if (drst) fa_held <= 1'b0;
+        else if (s_rf_awvalid && s_rf_awready) begin fa_held <= 1'b1; fa_reg <= {s_rf_awlen, s_rf_awaddr}; end
+        else if (fl_w && s_rf_wlast) fa_held <= 1'b0;
+    end
+    xpm_fifo_async #(
+        .FIFO_MEMORY_TYPE("distributed"), .FIFO_WRITE_DEPTH(1 << LGA), .WRITE_DATA_WIDTH(AW + 8), .READ_DATA_WIDTH(AW + 8),
+        .READ_MODE("fwft"), .FIFO_READ_LATENCY(0), .CDC_SYNC_STAGES(2), .RELATED_CLOCKS(0), .USE_ADV_FEATURES("0000"),
+        .FULL_RESET_VALUE(1), .DOUT_RESET_VALUE("0"), .ECC_MODE("no_ecc"), .SIM_ASSERT_CHK(0), .WAKEUP_TIME(0),
+        .RD_DATA_COUNT_WIDTH(LGA + 1), .WR_DATA_COUNT_WIDTH(LGA + 1), .PROG_EMPTY_THRESH(5), .PROG_FULL_THRESH(5)
+    ) u_wa (
+        .rst(drst), .wr_clk(dclk), .wr_en(fl_w && s_rf_wlast), .din(fa_reg), .full(wa_full), .wr_rst_busy(wa_wr_busy),
+        .rd_clk(uclk), .rd_en(wa_pop), .dout(wa_dout), .empty(wa_empty), .rd_rst_busy(wa_rd_busy),
+        .sleep(1'b0), .injectsbiterr(1'b0), .injectdbiterr(1'b0),
+        .almost_empty(), .almost_full(), .data_valid(), .dbiterr(), .sbiterr(), .overflow(), .underflow(), .prog_empty(), .prog_full(),
+        .rd_data_count(), .wr_data_count(), .wr_ack());
+    xpm_fifo_async #(
+        .FIFO_MEMORY_TYPE("block"), .FIFO_WRITE_DEPTH(1 << LGW), .WRITE_DATA_WIDTH(577), .READ_DATA_WIDTH(577),
+        .READ_MODE("fwft"), .FIFO_READ_LATENCY(0), .CDC_SYNC_STAGES(2), .RELATED_CLOCKS(0), .USE_ADV_FEATURES("0000"),
+        .FULL_RESET_VALUE(1), .DOUT_RESET_VALUE("0"), .ECC_MODE("no_ecc"), .SIM_ASSERT_CHK(0), .WAKEUP_TIME(0),
+        .RD_DATA_COUNT_WIDTH(LGW + 1), .WR_DATA_COUNT_WIDTH(LGW + 1), .PROG_EMPTY_THRESH(5), .PROG_FULL_THRESH(5)
+    ) u_wd (
+        .rst(drst), .wr_clk(dclk), .wr_en(fl_w), .din({s_rf_wlast, s_rf_wstrb, s_rf_wdata}), .full(wd_full), .wr_rst_busy(wd_wr_busy),
+        .rd_clk(uclk), .rd_en(wd_pop), .dout(wd_dout), .empty(wd_empty), .rd_rst_busy(wd_rd_busy),
+        .sleep(1'b0), .injectsbiterr(1'b0), .injectdbiterr(1'b0),
+        .almost_empty(), .almost_full(), .data_valid(), .dbiterr(), .sbiterr(), .overflow(), .underflow(), .prog_empty(), .prog_full(),
+        .rd_data_count(), .wr_data_count(), .wr_ack());
+
+    // ---- write bursts to the controller: one at a time, address and beats through one register stage each
+    localparam [1:0] W_IDLE = 2'd0, W_SC = 2'd1, W_FL = 2'd2;
+    reg  [1:0]      wst;
+    reg             wlast_fl;                            // the last burst granted was the flush's
+    wire            aw_can   = !m_awvalid || m_awready;
+    wire            w_can    = !m_wvalid || m_wready;
+    wire            fl_ready = !wa_empty && !wa_rd_busy;
+    wire            wpick_fl = (wst == W_IDLE) && aw_can && fl_ready && (!s_sc_awvalid || !wlast_fl);
+    wire            wpick_sc = (wst == W_IDLE) && aw_can && s_sc_awvalid && !wpick_fl;
+    wire            fl_beat  = (wst == W_FL) && w_can && !wd_empty && !wd_rd_busy;
+    wire            sc_beat  = (wst == W_SC) && w_can && s_sc_wvalid;
+    assign wa_pop       = wpick_fl;
+    assign s_sc_awready = wpick_sc;
+    assign wd_pop       = fl_beat;
+    assign s_sc_wready  = (wst == W_SC) && w_can;
+    always @(posedge uclk) begin
+        if (urst) begin m_awvalid <= 1'b0; m_wvalid <= 1'b0; wst <= W_IDLE; wlast_fl <= 1'b0; end
+        else begin
+            if (aw_can) begin
+                m_awvalid <= wpick_fl || wpick_sc;
+                if (wpick_fl) begin
+                    m_awid <= 1'b1; m_awaddr <= wa_dout[AW-1:0]; m_awlen <= wa_dout[AW+7:AW];
+                    m_awsize <= 3'd6; m_awburst <= 2'b01; m_awcache <= 4'b0011; m_awprot <= 3'b000;
+                    wst <= W_FL; wlast_fl <= 1'b1;
+                end else if (wpick_sc) begin
+                    m_awid <= 1'b0; m_awaddr <= s_sc_awaddr; m_awlen <= s_sc_awlen;
+                    m_awsize <= s_sc_awsize; m_awburst <= s_sc_awburst; m_awcache <= s_sc_awcache; m_awprot <= s_sc_awprot;
+                    wst <= W_SC; wlast_fl <= 1'b0;
+                end
+            end
+            if (w_can) begin
+                m_wvalid <= fl_beat || sc_beat;
+                if (fl_beat) begin {m_wlast, m_wstrb, m_wdata} <= wd_dout; if (wd_dout[576]) wst <= W_IDLE; end
+                else if (sc_beat) begin m_wlast <= s_sc_wlast; m_wstrb <= s_sc_wstrb; m_wdata <= s_sc_wdata; if (s_sc_wlast) wst <= W_IDLE; end
+            end
+        end
+    end
+
+    // ---- write responses: by the ID the controller returns; the flush's go back to dclk
+    wire            bf_full, bf_empty, bf_wr_busy, bf_rd_busy;
+    wire            bf_wr = m_bvalid && m_bid[0];
+    assign s_sc_bresp  = m_bresp;
+    assign s_sc_bvalid = m_bvalid && !m_bid[0];
+    assign m_bready    = m_bid[0] ? 1'b1 : s_sc_bready;
+    xpm_fifo_async #(
+        .FIFO_MEMORY_TYPE("distributed"), .FIFO_WRITE_DEPTH(1 << LGA), .WRITE_DATA_WIDTH(2), .READ_DATA_WIDTH(2),
+        .READ_MODE("fwft"), .FIFO_READ_LATENCY(0), .CDC_SYNC_STAGES(2), .RELATED_CLOCKS(0), .USE_ADV_FEATURES("0000"),
+        .FULL_RESET_VALUE(1), .DOUT_RESET_VALUE("0"), .ECC_MODE("no_ecc"), .SIM_ASSERT_CHK(0), .WAKEUP_TIME(0),
+        .RD_DATA_COUNT_WIDTH(LGA + 1), .WR_DATA_COUNT_WIDTH(LGA + 1), .PROG_EMPTY_THRESH(5), .PROG_FULL_THRESH(5)
+    ) u_bf (
+        .rst(urst), .wr_clk(uclk), .wr_en(bf_wr), .din(m_bresp), .full(bf_full), .wr_rst_busy(bf_wr_busy),
+        .rd_clk(dclk), .rd_en(s_rf_bvalid && s_rf_bready), .dout(s_rf_bresp), .empty(bf_empty), .rd_rst_busy(bf_rd_busy),
+        .sleep(1'b0), .injectsbiterr(1'b0), .injectdbiterr(1'b0),
+        .almost_empty(), .almost_full(), .data_valid(), .dbiterr(), .sbiterr(), .overflow(), .underflow(), .prog_empty(), .prog_full(),
+        .rd_data_count(), .wr_data_count(), .wr_ack());
+    assign s_rf_bvalid = !bf_empty && !bf_rd_busy;
 
     // ---- reference fetch's addresses: dclk -> uclk
     wire            af_full, af_empty, af_wr_busy, af_rd_busy;
     wire [AW+7:0]   af_dout;
     wire            af_pop;
-    wire            drst;                                // the address FIFO is reset from its write side: urst seen in dclk
-    xpm_cdc_sync_rst #(.DEST_SYNC_FF(4), .INIT(1), .INIT_SYNC_FF(0), .SIM_ASSERT_CHK(0)) u_drst (.src_rst(urst), .dest_clk(dclk), .dest_rst(drst));
     assign s_rf_arready = !af_full && !af_wr_busy;
     xpm_fifo_async #(
         .FIFO_MEMORY_TYPE("distributed"), .FIFO_WRITE_DEPTH(1 << LGA), .WRITE_DATA_WIDTH(AW + 8), .READ_DATA_WIDTH(AW + 8),
@@ -187,5 +300,7 @@ module rf_ddr_bridge #(
     assign m_rready    = m_rid[0] ? 1'b1 : s_sc_rready;
 `ifndef SYNTHESIS
     always @(posedge uclk) if (!urst && df_wr && df_full) $error("rf_ddr_bridge: a reference beat arrived with the data FIFO full");
+    always @(posedge uclk) if (!urst && bf_wr && (bf_full || bf_wr_busy)) $error("rf_ddr_bridge: a flush response arrived with its FIFO full");
+    always @(posedge dclk) if (!drst && s_rf_awvalid && s_rf_awready && s_rf_awlen >= (1 << (LGW - 1))) $error("rf_ddr_bridge: a flush burst of %0d beats is longer than half the data FIFO", s_rf_awlen + 1);
 `endif
 endmodule

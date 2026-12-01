@@ -87,11 +87,14 @@ assign c0_ddr4_s_axi_arid = 1'b0; assign c0_ddr4_s_axi_awid = 1'b0;
 """ % module + ",\n".join(lines) + ");\n" + tie
     else:
         inst = common + """wire a_done, b_done;
+// player A also writes: the picture flush's place on the bridge (K60-142)
+wire [33:0] tw_awaddr; wire [7:0] tw_awlen; wire tw_awvalid, tw_awready, tw_wlast, tw_wvalid, tw_wready, tw_bvalid, tw_bready; wire [511:0] tw_wdata; wire [63:0] tw_wstrb;
 twin_player u_player (
   .clk(tw_clk_dec), .rst(tw_rst_dec), .go(tw_go),
   .araddr(tw_araddr), .arlen(tw_arlen), .arvalid(tw_arvalid), .arready(tw_arready),
   .rvalid(tw_rvalid), .rlast(tw_rlast), .rdata_lo(tw_rdata[63:0]), .rready(tw_rready),
-  .awaddr(), .awlen(), .awvalid(), .awready(1'b0), .wdata(), .wstrb(), .wlast(), .wvalid(), .wready(1'b0), .bvalid(1'b0), .bready(),
+  .awaddr(tw_awaddr), .awlen(tw_awlen), .awvalid(tw_awvalid), .awready(tw_awready),
+  .wdata(tw_wdata), .wstrb(tw_wstrb), .wlast(tw_wlast), .wvalid(tw_wvalid), .wready(tw_wready), .bvalid(tw_bvalid), .bready(tw_bready),
   .other_done(b_done), .done(a_done));
 // the second player: XDMA's place on the interconnect (512-bit, its clock)
 wire [33:0] tb_araddr, tb_awaddr; wire [7:0] tb_arlen, tb_awlen; wire tb_arvalid, tb_arready, tb_rvalid, tb_rlast, tb_rready;
@@ -113,6 +116,9 @@ wire [511:0] sc_wdata, sc_rdata; wire [63:0] sc_wstrb;
 rf_ddr_bridge u_bridge (
   .dclk(tw_clk_dec), .s_rf_araddr(tw_araddr), .s_rf_arlen(tw_arlen), .s_rf_arvalid(tw_arvalid), .s_rf_arready(tw_arready),
   .s_rf_rdata(tw_rdata), .s_rf_rresp(), .s_rf_rlast(tw_rlast), .s_rf_rvalid(tw_rvalid), .s_rf_rready(tw_rready),
+  .s_rf_awaddr(tw_awaddr), .s_rf_awlen(tw_awlen), .s_rf_awvalid(tw_awvalid), .s_rf_awready(tw_awready),
+  .s_rf_wdata(tw_wdata), .s_rf_wstrb(tw_wstrb), .s_rf_wlast(tw_wlast), .s_rf_wvalid(tw_wvalid), .s_rf_wready(tw_wready),
+  .s_rf_bresp(), .s_rf_bvalid(tw_bvalid), .s_rf_bready(tw_bready),
   .uclk(c0_ddr4_clk), .urst(c0_ddr4_rst),
   .s_sc_awaddr(sc_awaddr), .s_sc_awlen(sc_awlen), .s_sc_awsize(sc_awsize), .s_sc_awburst(sc_awburst), .s_sc_awcache(sc_awcache), .s_sc_awprot(sc_awprot),
   .s_sc_awvalid(sc_awvalid), .s_sc_awready(sc_awready), .s_sc_wdata(sc_wdata), .s_sc_wstrb(sc_wstrb), .s_sc_wlast(sc_wlast), .s_sc_wvalid(sc_wvalid), .s_sc_wready(sc_wready),
@@ -122,7 +128,7 @@ rf_ddr_bridge u_bridge (
   .m_awid(c0_ddr4_s_axi_awid), .m_awaddr(c0_ddr4_s_axi_awaddr), .m_awlen(c0_ddr4_s_axi_awlen), .m_awsize(c0_ddr4_s_axi_awsize), .m_awburst(c0_ddr4_s_axi_awburst),
   .m_awcache(c0_ddr4_s_axi_awcache), .m_awprot(c0_ddr4_s_axi_awprot), .m_awvalid(c0_ddr4_s_axi_awvalid), .m_awready(c0_ddr4_s_axi_awready),
   .m_wdata(c0_ddr4_s_axi_wdata), .m_wstrb(c0_ddr4_s_axi_wstrb), .m_wlast(c0_ddr4_s_axi_wlast), .m_wvalid(c0_ddr4_s_axi_wvalid), .m_wready(c0_ddr4_s_axi_wready),
-  .m_bresp(c0_ddr4_s_axi_bresp), .m_bvalid(c0_ddr4_s_axi_bvalid), .m_bready(c0_ddr4_s_axi_bready),
+  .m_bid(c0_ddr4_s_axi_bid), .m_bresp(c0_ddr4_s_axi_bresp), .m_bvalid(c0_ddr4_s_axi_bvalid), .m_bready(c0_ddr4_s_axi_bready),
   .m_arid(c0_ddr4_s_axi_arid), .m_araddr(c0_ddr4_s_axi_araddr), .m_arlen(c0_ddr4_s_axi_arlen), .m_arsize(c0_ddr4_s_axi_arsize), .m_arburst(c0_ddr4_s_axi_arburst),
   .m_arcache(c0_ddr4_s_axi_arcache), .m_arvalid(c0_ddr4_s_axi_arvalid), .m_arready(c0_ddr4_s_axi_arready),
   .m_rid(c0_ddr4_s_axi_rid), .m_rdata(c0_ddr4_s_axi_rdata), .m_rresp(c0_ddr4_s_axi_rresp), .m_rlast(c0_ddr4_s_axi_rlast), .m_rvalid(c0_ddr4_s_axi_rvalid), .m_rready(c0_ddr4_s_axi_rready));
