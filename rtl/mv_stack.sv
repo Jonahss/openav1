@@ -597,9 +597,11 @@ module mv_stack
                 else begin nctx <= 3'd5 - 3'(num_new != 6'd0); rctx <= 3'd5; end
                 st <= M_CLAMP;
             end
-            // ---- clamping: the found entries, both lists of a compound block
+            // ---- clamping: the found entries, both lists of a compound block. Only entries 0 .. 3 leave the module
+            // (st0_* / st1_* above) and M_SEL reads 0 and 1; entries 4 .. 7 are not read again before M_IDLE zeroes them
+            // at the next start, so their clamp (16 more clamp18 and the muxes into those registers) is left out.
             M_CLAMP: begin
-                for (int k = 0; k < 8; k++) if (4'(k) < n_found) begin
+                for (int k = 0; k < 4; k++) if (4'(k) < n_found) begin
                     st_row0[k] <= clamp18(st_row0[k], top_lo, top_hi);
                     st_col0[k] <= clamp18(st_col0[k], left_lo, left_hi);
                     if (comp) begin
