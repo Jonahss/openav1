@@ -55,7 +55,7 @@
 //   0x188 DMA_STATUS R  bit 0 busy (a row is being written), 2 error (a BRESP other than OKAY, sticky until the
 //                       next frame start),
 //                       3 flush busy (rows queued or being written), [23:16] rows flushed since the last frame start
-//   0x18C DMA_BEATS  R  64-bit beats written since the last frame start
+//   0x18C DMA_BEATS  R  64-byte beats written since the last frame start (8-byte beats until 2026-12-01)
 //   Frame-state sideband (rtl/frame_state_w.sv, docs/frame-state.md; window builds): per finished superblock row
 //   the card writes its MV words (8x8 units, 2 per beat) and segment ids (4x4 units, one byte each) to DDR:
 //   0x1C0 FS_CFG     RW  bit 0 enable (rows are dropped when clear)
@@ -425,7 +425,7 @@ module dec_host
     logic [FBX-1:0] r_x;                                     // the next pair of groups to ask for
     logic [15:0]    r_issue_left;                            // pairs of the line still to ask for
     logic           r_v1, r_v2;                              // a request one / two cycles old (r_v2: its answer is on frd_data8 now)
-    localparam int BFA = 4;                                  // beat FIFO: 16 beats
+    localparam int BFA = 4;                                  // pair FIFO: 16 pairs of 4-sample groups
     logic [95:0]    bf_mem [1 << BFA];
     logic [BFA:0]   bf_w, bf_r, bf_cnt;
     assign bf_cnt = bf_w - bf_r;
