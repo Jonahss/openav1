@@ -88,7 +88,7 @@ module sr_stream
     logic signed [31:0] s_pos;               // source position of the lane being set up
     logic [3:0]  s_l;
     logic [4:0]  idx [8][8];                 // lane, tap: the tap's sample in the window
-    logic [5:0]  sub [8];                    // lane: the filter phase
+    logic signed [8:0] tap [8][8];           // lane, tap: the filter phase's taps (set with the lane, held through the column)
     logic [8:0]  r_j;                        // line to read next
     // the lane's taps (combinational from s_pos)
     logic signed [31:0] s_px;
@@ -114,7 +114,6 @@ module sr_stream
     logic [95:0] q [6];
     logic [11:0] win [24];
     logic [11:0] smp [8][8];
-    logic signed [8:0]  tap [8][8];
     logic signed [21:0] prod [8][8];
     logic [95:0] o_line;
     logic        o_v, o_l;
@@ -165,7 +164,6 @@ module sr_stream
             for (int l = 0; l < 8; l++)
                 for (int k = 0; k < 8; k++) begin
                     smp[l][k] <= win[idx[l][k]];
-                    tap[l][k] <= upscale_filter(sub[l], 3'(k));
                 end
             r3_v <= r2_v; r3_l <= r2_l; r3_t <= r2_t;
             for (int l = 0; l < 8; l++)
@@ -231,7 +229,7 @@ module sr_stream
                             end else if (act && gst == G_RDY && o_col >= n_seg_o && a_col >= n_seg_in) act <= 1'b0;
                     P_SET: begin                                 // one lane a clock; s_pos runs on into the next column
                         for (int k = 0; k < 8; k++) idx[s_l[2:0]][k] <= 5'(pos[k] - w_x0);
-                        sub[s_l[2:0]] <= 6'((s_pos & 32'sd16383) >> 8);
+                        for (int k = 0; k < 8; k++) tap[s_l[2:0]][k] <= upscale_filter(6'((s_pos & 32'sd16383) >> 8), 3'(k));
                         if (s_l == 4'd0) begin w_slot <= slot_add(w_slot, 3'(lo_c - w_lo)); w_lo <= lo_c; end
                         s_pos <= s_pos + $signed(step_x);
                         s_l <= s_l + 4'd1;
