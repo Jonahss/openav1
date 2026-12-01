@@ -38,7 +38,7 @@ module lr_stream
   import syn_pkg::*;
   import lr_pkg::*;
 #(
-    parameter int CW = 10                    // log2 of the most segment columns / 4x4 columns
+    parameter int CW = 10                    // log2 of the most 4x4 columns of the (luma) plane
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -432,8 +432,11 @@ module lr_stream
 
     // ---------------------------------------------------------------- the last lines, vertical pass
     // carried between bands, per column: the six newest intermediate lines (16 bits hold them at every bit depth; a
-    // self-guided column: its six newest lines of 14 samples) and the three newest source lines
-    (* ram_style = "block" *) logic [PXL+RSW-1:0] cy_mem [1 << CW];
+    // self-guided column: its six newest lines of 14 samples) and the three newest source lines. A plane has at most
+    // 1 << (CW - 1) segment columns: a segment is two 4x4 columns, or one of a plane half as wide (ssx), and CW is log2
+    // of the most 4x4 columns of the (luma) plane (fc_top, dec_top FCW = FBX - 2; the upscaled picture of
+    // super-resolution fits the same frame memory)
+    (* ram_style = "block" *) logic [PXL+RSW-1:0] cy_mem [1 << (CW - 1)];
     logic [PXL+RSW-1:0] cy_wd;
     tag_t               ev;                  // the line that enters the count: from the horizontal pass or the engine
     logic               ev_v, sg_ev, fire_s;
@@ -468,11 +471,16 @@ module lr_stream
         cy_wd = sg_ev ? {rs_n, wl[5], wl[4], wl[3], wl[2], wl[1], wl[0]} : {rs_n, (PXL-SRW)'(0), sr_n};
     end
     always_ff @(posedge clk) begin
-        if (cy_we) cy_mem[ev.col] <= cy_wd;
-        if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-1:0]];
+        if (cy_we) cy_mem[ev.col[CW-2:0]] <= cy_wd;
+        if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-2:0]];
         if (ev_v) begin sr <= sr_n; rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
         if (rst) fill <= 3'd0;
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (!rst && band_start && n_seg > (CW+1)'(1 << (CW - 1)))
+            $fatal(1, "lr_stream: %0d segment columns, the carried lines hold %0d", n_seg, 1 << (CW - 1));
+`endif
     logic            v_v;
     logic [95:0]     v_out;
     lr_wiener_v #(.N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
