@@ -7,6 +7,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 
 | script | what it does |
 |---|---|
+| `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image pair for the batch, main moves when the nightly passed |
 | `nightly_run.sh <worktree> <tag> [VAR=value ...]` | one run of `tools/nightly.sh` with its ticket (every nightly goes through this) |
 | `nightly_main.sh` | the cron nightly on `origin/main` |
 | `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against five recorded shards |
@@ -21,3 +22,21 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `dec.sh <stream>` | a stream through the card with every picture on the panel |
 | `wt_setup.sh <dir> <ref>` | a worktree with everything the suites need that is not in git |
 | `vk ...` | the ticket hook the scripts above call |
+
+## The batch workflow (WF-37, since 2026-11-30)
+
+A change costs a nightly (about 2.7 h) and an image pair (about 3 h). Paying that per change held the card for most of
+a day, so changes are batched:
+
+1. A change is written on its own branch and gets its fast checks there: `tools/check_decl_order.py`, the unit suites
+   of what it touches, out-of-context synthesis of each changed module with the utilisation read, the memory twin for
+   anything on the memory path. It has its own ticket on the Changes board.
+2. `batch.sh add <branch>` puts it on `next` (worktree `~/openav1-wt-next`). More changes join while the batch is open.
+3. `batch.sh nightly CHG-a,CHG-b` runs the one nightly of the batch; `batch.sh images <tag> CHG-a,CHG-b` builds the
+   one image pair (80 and 90 MHz, the standing image's options). The images are not held for the nightly. A batch
+   that grows after its nightly started: `batch.sh stop-nightly "<why>"`, `add`, `nightly` again.
+4. `batch.sh land` moves main to next when the nightly of next's commit reads `DONE rc=0` without a FAIL line. An
+   image that meets timing and decodes every clip bit-exact becomes the standing image (`bin/card_measure.sh`,
+   `bin/idle_measure.sh`); that is judged from the card, not by this script.
+
+There are no per-change nightlies. `batch.sh status` says what is on next and how its nightly and images stand.

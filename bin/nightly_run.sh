@@ -7,6 +7,7 @@ W=$1; tag=$2; shift 2
 cd "$W" || exit 1
 h=$(git rev-parse --short HEAD); mkdir -p logs
 BLD=$($(dirname "$0")/vk build-open nightly "nightly $tag" --commit "$h" --config "${*:-all suites} NIGHTLY_PAR=${NIGHTLY_PAR:-12}" --output "atium $W/logs/nightly-$tag.txt" --changes "${CHG:-}")
+[ -n "$BLD" ] && echo "$BLD" > "logs/nightly-$tag.bld"     # for bin/batch.sh stop-nightly
 env NIGHTLY_PAR="${NIGHTLY_PAR:-12}" "$@" tools/nightly.sh "$tag" > "logs/nightly-$tag.out" 2>&1
 rc=$?
 p=$(grep -c ^PASS "logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "logs/nightly-$tag.txt" 2>/dev/null)

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# batch.sh: the batch workflow on atium (WF-37; Jonah 2026-11-30: more tickets and commits into each nightly and image).
+# Changes land on the integration branch `next` (worktree ~/openav1-wt-next) after their fast checks; one nightly and
+# one image pair cover the whole batch; main moves to `next` when that nightly has passed. No per-change nightlies.
+#
+#   batch.sh status                    what is on next beyond main, the batch nightly's count, the batch's image lines
+#   batch.sh add <ref> [<ref> ...]     put branches or commits on next: fast-forward when next is an ancestor of the ref,
+#                                      otherwise cherry-pick main..ref in order; refuses while next's worktree is dirty
+#   batch.sh nightly [CHG-n,CHG-m]     the batch's nightly on next's commit (bin/nightly_run.sh: its ticket on the Builds
+#                                      board, linked to the changes named); refuses while a nightly of next is running
+#   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
+#                                      batch that grew; the reason goes on the ticket)
+#   batch.sh images <tag> [CHG-n,..]   the image pair u200-<tag>80-<commit> / u200-<tag>90-<commit> with the standing
+#                                      image's options (STANDING below), through bin/image.sh; not held for the nightly
+#   batch.sh land                      main := next (fast-forward) and push, only when the nightly of next's commit reads
+#                                      DONE rc=0 with no FAIL line
+#
+# Every verb prints what it read or did. Nothing here touches the card: measuring a built image is bin/card_measure.sh.
+set -uo pipefail
+R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
+STANDING="--size 4k --te 4 --ring 16 --strategy Performance_Explore"      # u200-k4bx80-3a22c6e (2026-12-01)
+h() { git -C "$N" rev-parse --short HEAD; }
+nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
+running() { pgrep -u "$USER" -f "tools/nightly.sh next-" > /dev/null; }
+verb=${1:-}; [ $# -gt 0 ] && shift
+case "$verb" in
+  status)
+    echo "next $(h), main $(git -C "$R" rev-parse --short main): $(git -C "$N" rev-list --count main..HEAD) commit(s) on next beyond main"
+    git -C "$N" log --oneline main..HEAD | cut -c1-110
+    if [ -f "$(nlog)" ]; then
+      echo "nightly next-$(h): $(grep -c ^PASS "$(nlog)") PASS, $(grep -c ^FAIL "$(nlog)") FAIL, $(grep ^DONE "$(nlog)" | tail -1 || true)$(running && echo ' (running)')"
+      grep ^FAIL "$(nlog)" | cut -c1-160
+    else echo "nightly next-$(h): none yet$(running && echo ' (a nightly of an earlier commit of next is running)')"; fi
+    grep -- "-$(h) rc=" ~/logs/u200-builds.log 2>/dev/null | cut -c27-200 || true;;
+  add)
+    [ $# -ge 1 ] || { echo "usage: batch.sh add <ref> [<ref> ...]" >&2; exit 2; }
+    [ -z "$(git -C "$N" status --short | grep -v '^??')" ] || { echo "batch.sh: $N has uncommitted changes" >&2; exit 1; }
+    running && echo "batch.sh: note: a nightly of next is running on an earlier commit; it will not cover what is added now"
+    for ref in "$@"; do
+      if git -C "$N" merge-base --is-ancestor HEAD "$ref"; then git -C "$N" merge -q --ff-only "$ref" && echo "next fast-forwarded to $ref ($(h))"
+      else
+        list=$(git -C "$N" rev-list --reverse main.."$ref")
+        for c in $list; do
+          git -C "$N" merge-base --is-ancestor "$c" HEAD && continue
+          git -C "$N" cherry-pick -x "$c" > /dev/null || { echo "batch.sh: cherry-pick of $c ($ref) stopped: resolve in $N or 'git cherry-pick --abort'" >&2; exit 1; }
+        done
+        echo "next has $ref by cherry-pick ($(h))"
+      fi
+    done;;
+  nightly)
+    running && { echo "batch.sh: a nightly of next is already running (batch.sh stop-nightly to restart a batch that grew)" >&2; exit 1; }
+    tag=next-$(h)
+    ( cd "$N" && CHG="${1:-}" setsid nohup "$here/nightly_run.sh" "$N" "$tag" > "logs/nightly-run-$tag.out" 2>&1 & )
+    sleep 5; echo "launched nightly $tag: $(pgrep -u "$USER" -f "tools/nightly.sh $tag" | wc -l) suite shell(s); result in $N/logs/nightly-$tag.txt";;
+  stop-nightly)
+    why=${1:?the reason, for the build ticket}
+    running || { echo "batch.sh: no nightly of next is running" >&2; exit 1; }
+    tag=$(pgrep -u "$USER" -af "tools/nightly.sh next-" | head -1 | sed -E 's/.*nightly\.sh (next-[0-9a-f]+).*/\1/')
+    p=$(grep -c ^PASS "$N/logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "$N/logs/nightly-$tag.txt" 2>/dev/null)
+    for x in $(pgrep -u "$USER" -f "nightly_run.sh $N"); do kill -TERM "$x" 2>/dev/null; done
+    tops=$(pgrep -u "$USER" -f "tools/nightly.sh $tag"); kids=""
+    for x in $tops; do kids="$kids $(pgrep -P "$x")"; done
+    for x in $tops; do kill -TERM "$x" 2>/dev/null; done
+    sleep 1
+    for x in $kids; do for y in $(pgrep -P "$x") "$x"; do kill -TERM "$y" 2>/dev/null; done; done
+    sleep 3
+    # whatever still has the worktree as its working directory is a simulator of that nightly (matched by cwd, never by
+    # command line: a pattern on the command line also matches the shell that typed it)
+    for x in $(pgrep -u "$USER"); do [ "$(readlink /proc/$x/cwd 2>/dev/null)" = "$N" ] && [ "$x" != "$$" ] && kill -TERM "$x" 2>/dev/null; done
+    echo "stopped nightly $tag at ${p:-0} PASS ${f:-0} FAIL; shells left: $(pgrep -u "$USER" -f "tools/nightly.sh $tag" | wc -l)"
+    b=$(cat "$N/logs/nightly-$tag.bld" 2>/dev/null || true)          # written by bin/nightly_run.sh when it opens the ticket
+    if [ -n "$b" ]; then "$here/vk" build-close "$b" Void "stopped at ${p:-0} PASS ${f:-0} FAIL: $why" && echo "$b closed as Void"
+    else echo "batch.sh: could not find the build ticket 'nightly $tag': close it as Void by hand ($why)"; fi;;
+  images)
+    tag=${1:?image tag, e.g. k4wf}; chg=${2:-}
+    for mhz in 80 90; do
+      ( CHG="$chg" setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz > ~/logs/image-launch-$tag$mhz.out 2>&1 & )
+      sleep 20
+    done
+    echo "launched u200-${tag}80-$(h) and u200-${tag}90-$(h) ($STANDING); lines will be in ~/logs/u200-builds.log"
+    bash -lc "ramq ps" | grep -- "-$(h)" | cut -c1-100;;
+  land)
+    [ -f "$(nlog)" ] || { echo "batch.sh: no nightly of next's commit $(h): $(nlog) is missing" >&2; exit 1; }
+    grep -q "^DONE rc=0" "$(nlog)" || { echo "batch.sh: the nightly of $(h) has no 'DONE rc=0' line" >&2; exit 1; }
+    f=$(grep -c ^FAIL "$(nlog)"); [ "$f" = 0 ] || { echo "batch.sh: the nightly of $(h) has $f FAIL line(s)" >&2; exit 1; }
+    echo "nightly next-$(h): $(grep -c ^PASS "$(nlog)") PASS 0 FAIL, $(grep ^DONE "$(nlog)" | tail -1)"
+    git -C "$R" merge-base --is-ancestor main "$(h)" || { echo "batch.sh: main is not an ancestor of next: rebase next first" >&2; exit 1; }
+    [ "$(git -C "$R" rev-parse --abbrev-ref HEAD)" = main ] || { echo "batch.sh: $R is not on main" >&2; exit 1; }
+    git -C "$R" merge -q --ff-only "$(git -C "$N" rev-parse HEAD)" || exit 1
+    echo "main is $(git -C "$R" rev-parse --short main)"
+    git -C "$R" push -q origin main && echo "pushed to origin" || echo "batch.sh: push to origin failed: push by hand";;
+  *) sed -n 2,19p "$0"; exit 2;;
+esac
