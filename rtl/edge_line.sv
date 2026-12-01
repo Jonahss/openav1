@@ -7,6 +7,9 @@
 // sample of row r that a later block of row r+1 still reads (a 32x64 block's top-left neighbour lies under the
 // block to its left). Read: the aligned group of 4 containing rx, two cycles after the request, like the frame
 // memory's port; sel says the request was for a last line and is served from here.
+// Since K60-139 a reconstruction write may be an aligned run of 16 samples (we16): the memories are four sets by
+// column phase x[3:2], as the frame memory's banks are, so the run's four groups go to one word of each set. Until
+// then there were two sets by x[2], enough for the two neighbouring groups a cycle could write.
 module edge_line #(
     parameter int FBX = 9,
     parameter int FBY = 9,
@@ -39,6 +42,14 @@ module edge_line #(
     input  logic            we_d,
     input  logic [FBX-1:0]  wx_d,
     input  logic [4*PW-1:0] wdata_d,
+    // a write of the aligned run of 16 samples at wx16, one enable a sample (never in a cycle with a write above to
+    // the same plane class)
+    input  logic            we16 = 1'b0,
+    input  logic [15:0]     be16 = '0,
+    input  logic [1:0]      wplane16 = '0,
+    input  logic [FBX-1:0]  wx16 = '0,
+    input  logic [FBY-1:0]  wy16 = '0,
+    input  logic [16*PW-1:0] wdata16 = '0,
     // an intra edge read
     input  logic            re,
     input  logic [1:0]      rplane,
@@ -62,38 +73,40 @@ module edge_line #(
         par = s[0];
     endfunction
     // One set of memories per plane class (luma; the two chroma planes), so that the luma writes and the chroma lane's
-    // writes of a cycle never meet in one memory (K60-105). Address: {row parity, group pair} for luma, {row parity,
-    // which chroma plane, group pair} for chroma (4:2:0: a chroma line has half the groups), FBX - 2 bits either way.
-    localparam int AW = FBX - 2;
+    // writes of a cycle never meet in one memory (K60-105). Address: {row parity, run of 16} for luma, {row parity,
+    // which chroma plane, run of 16} for chroma (4:2:0: a chroma line has half the runs), FBX - 3 bits either way.
+    localparam int AW = FBX - 3;
     function automatic logic [AW-1:0] ea(input logic [1:0] plane, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
-        ea = (plane == 2'd0) ? {par(plane, y), x[FBX-1:3]} : {par(plane, y), plane[1], x[FBX-2:3]};
+        ea = (plane == 2'd0) ? {par(plane, y), x[FBX-1:4]} : {par(plane, y), plane[1], x[FBX-2:4]};
     endfunction
     logic [AW-1:0] raddr;
     assign raddr = ea(rplane, rx, ry);
-    logic [4*PW-1:0] q1 [0:1][0:1];                          // [plane class][group parity]
+    logic [4*PW-1:0] q1 [0:1][0:3];                          // [plane class][column phase]
     logic [4*PW-1:0] q2;
-    logic            s1, rp1, rc1;
+    logic            s1, rc1;
+    logic [1:0]      rp1;
     logic [1:0]      l1, l2;
-    // per class, one set of lane memories per group parity (x[2]): the two writes of a cycle of one class are
-    // neighbouring groups, so each set sees at most one of them
+    // per class, one set of lane memories per column phase (x[3:2]): the two 4-wide writes of a cycle of one class
+    // are neighbouring groups, so each set sees at most one of them, and a 16-wide write puts one group in each
     generate for (genvar cl = 0; cl < 2; cl++) begin : g_cl
-      for (genvar gp = 0; gp < 2; gp++) begin : g_gp
+      for (genvar gp = 0; gp < 4; gp++) begin : g_gp
         logic [PW-1:0] mem0 [1 << AW];
         logic [PW-1:0] mem1 [1 << AW];
         logic [PW-1:0] mem2 [1 << AW];
         logic [PW-1:0] mem3 [1 << AW];
-        logic          hit_a, hit_b, hit_c, hit_d;
+        logic          hit_a, hit_b, hit_c, hit_d, hit_w;
         logic [AW-1:0] waddr;
         logic [4*PW-1:0] wd;
         logic [3:0]    wbe;
         always_comb begin
-            hit_a = we && ((wplane != 2'd0) == 1'(cl)) && is_last(wplane, wy) && (wx[2] == 1'(gp));
-            hit_b = we_b && ((wplane_b != 2'd0) == 1'(cl)) && is_last(wplane_b, wy_b) && (wx_b[2] == 1'(gp));
-            hit_c = (cl == 1) && we_c && is_last(wplane_c, wy_c) && (wx_c[2] == 1'(gp));
-            hit_d = (cl == 1) && we_d && is_last(wplane_c, wy_c) && (wx_d[2] == 1'(gp));
-            waddr = hit_a ? ea(wplane, wx, wy) : hit_b ? ea(wplane_b, wx_b, wy_b) : hit_c ? ea(wplane_c, wx_c, wy_c) : ea(wplane_c, wx_d, wy_c);
-            wd    = hit_a ? wdata : hit_b ? wdata_b : hit_c ? wdata_c : wdata_d;
-            wbe   = hit_a ? be : hit_b ? 4'hF : hit_c ? be_c : {4{hit_d}};
+            hit_a = we && ((wplane != 2'd0) == 1'(cl)) && is_last(wplane, wy) && (wx[3:2] == 2'(gp));
+            hit_b = we_b && ((wplane_b != 2'd0) == 1'(cl)) && is_last(wplane_b, wy_b) && (wx_b[3:2] == 2'(gp));
+            hit_c = (cl == 1) && we_c && is_last(wplane_c, wy_c) && (wx_c[3:2] == 2'(gp));
+            hit_d = (cl == 1) && we_d && is_last(wplane_c, wy_c) && (wx_d[3:2] == 2'(gp));
+            hit_w = we16 && ((wplane16 != 2'd0) == 1'(cl)) && is_last(wplane16, wy16);
+            waddr = hit_w ? ea(wplane16, wx16, wy16) : hit_a ? ea(wplane, wx, wy) : hit_b ? ea(wplane_b, wx_b, wy_b) : hit_c ? ea(wplane_c, wx_c, wy_c) : ea(wplane_c, wx_d, wy_c);
+            wd    = hit_w ? wdata16[4*PW*gp +: 4*PW] : hit_a ? wdata : hit_b ? wdata_b : hit_c ? wdata_c : wdata_d;
+            wbe   = hit_w ? be16[4*gp +: 4] : hit_a ? be : hit_b ? 4'hF : hit_c ? be_c : {4{hit_d}};
         end
         always_ff @(posedge clk) begin
             if (wbe[0]) mem0[waddr] <= wd[0*PW +: PW];
@@ -104,12 +117,12 @@ module edge_line #(
         end
 `ifndef SYNTHESIS
         always_ff @(posedge clk)
-            if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) > 1) $fatal(1, "edge_line: two writes of a cycle in plane class %0d, group parity %0d", cl, gp);
+            if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "edge_line: two writes of a cycle in plane class %0d, column phase %0d", cl, gp);
 `endif
       end
     end endgenerate
     always_ff @(posedge clk) begin
-        rp1 <= rx[2]; rc1 <= (rplane != 2'd0);
+        rp1 <= rx[3:2]; rc1 <= (rplane != 2'd0);
         q2 <= q1[rc1][rp1];
         s1 <= re && is_last(rplane, ry); sel <= s1;
         l1 <= rx[1:0]; l2 <= l1;
