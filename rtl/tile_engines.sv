@@ -330,10 +330,18 @@ module tile_engines
         assign lr_rec  = e_lr_rec[0];
     end else begin : g_lrn
         localparam int LQ = 8;
-        lr_rec_t   lq [TE][LQ];
+        localparam int LRW = $bits(lr_rec_t);
         logic [$clog2(LQ):0] lq_w [TE], lq_r [TE];
         logic [TE-1:0] lq_nonempty;
+        lr_rec_t   lq_head [TE];                              // each queue's oldest record (read asynchronously)
+        // Each engine's queue in distributed RAM: one write (the engine's record) and one asynchronous read (the head) a
+        // clock, as the flip-flop array before (TE x 8 records: 2,496 flip-flops and a 32-way read mux in the routed
+        // census of u200-k4bx80-3a22c6e). The read returns the entry as it was before a write in the same clock, as the
+        // flip-flops did.
         for (genvar e = 0; e < TE; e++) begin : g_lq
+            (* ram_style = "distributed" *) logic [LRW-1:0] lq [0:LQ-1];
+            always_ff @(posedge clk) if (!rst && e_lr_done[e]) lq[lq_w[e][$clog2(LQ)-1:0]] <= LRW'(e_lr_rec[e]);
+            assign lq_head[e] = lr_rec_t'(lq[lq_r[e][$clog2(LQ)-1:0]]);
             assign lq_nonempty[e] = (lq_w[e] != lq_r[e]);
         end
         logic [EW-1:0] lsel; logic lany;
@@ -346,8 +354,8 @@ module tile_engines
             if (rst) begin
                 for (int e = 0; e < TE; e++) begin lq_w[e] <= '0; lq_r[e] <= '0; end
             end else begin
-                for (int e = 0; e < TE; e++) if (e_lr_done[e]) begin lq[e][lq_w[e][$clog2(LQ)-1:0]] <= e_lr_rec[e]; lq_w[e] <= lq_w[e] + 1'b1; end
-                if (lany) begin lr_done <= 1'b1; lr_rec <= lq[lsel][lq_r[lsel][$clog2(LQ)-1:0]]; lq_r[lsel] <= lq_r[lsel] + 1'b1; end
+                for (int e = 0; e < TE; e++) if (e_lr_done[e]) lq_w[e] <= lq_w[e] + 1'b1;
+                if (lany) begin lr_done <= 1'b1; lr_rec <= lq_head[lsel]; lq_r[lsel] <= lq_r[lsel] + 1'b1; end
             end
         end
     end
