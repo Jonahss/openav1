@@ -18,7 +18,8 @@ module mc_lane #(
     parameter int PXW = 13,                                  // picture coordinates
     parameter int FBX = 10,
     parameter int FBY = 9,
-    parameter int RING = 16                                  // ref_fetch line buffers
+    parameter int RING = 16,                                 // ref_fetch line buffers
+    parameter int HW8 = 0                                    // 1: eight patch words a cycle from the fetch into the filter (ref_fetch / mc_filt HW8, K60-153)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -96,7 +97,7 @@ module mc_lane #(
 );
     // ---------------------------------------------------------------- fetch and filter
     logic        rf_req_ready, rf_done;
-    logic        pw_we, pw_buf, pw_list; logic [2:0] pw_seq; logic [6:0] pw_row; logic [4:0] pw_w4; logic [1:0] pw_n; logic [16*PW-1:0] pw_dq;
+    logic        pw_we, pw_buf, pw_list; logic [2:0] pw_seq; logic [6:0] pw_row; logic [4:0] pw_w4; logic [((HW8 != 0) ? 3 : 2)-1:0] pw_n; logic [((HW8 != 0) ? 32 : 16)*PW-1:0] pw_dq;
     logic [1:0]  buf_busy;
     logic        h_chase; logic [2:0] h_seq;
     logic        pbuf;                                       // patch buffer of the next accepted request
@@ -219,14 +220,14 @@ module mc_lane #(
         end
     end
 
-    ref_fetch #(.PW(PW), .RING(RING)) u_rf (.clk, .rst,
+    ref_fetch #(.PW(PW), .RING(RING), .HW8(HW8)) u_rf (.clk, .rst,
         .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_base(sh_.base), .req_stride(sh_.stride),
         .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
         .buf_busy, .done(rf_done), .err, .perf_flags(rf_pf),
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq));
-    mc_filt #(.PW(PW)) u_mc (.clk, .rst,
+    mc_filt #(.PW(PW), .HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .h_chase, .h_seq,
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
