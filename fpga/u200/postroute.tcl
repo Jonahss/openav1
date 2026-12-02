@@ -10,6 +10,8 @@ set_param general.maxThreads 8
 open_checkpoint $::env(U200_SRC_DCP)
 proc wns {} { return [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]] }
 puts "POSTROUTE start: WNS [wns]"
+# the DDR4 PHY's bitslice skew checks first (BUG-19): phys_opt_design below does not treat them
+source $root/fpga/u200/skewfix.tcl
 foreach step {{phys_opt_design -directive AggressiveExplore} {route_design -directive Explore} {phys_opt_design -directive AggressiveExplore}} {
     if {[wns] >= 0} break
     puts "POSTROUTE step: $step"

@@ -265,9 +265,12 @@ if {[info exists ::env(U200_STRATEGY)] && $::env(U200_STRATEGY) ne ""} {
 }
 # the implementation-time constraints (pre_opt.tcl: written for the KV260 block design, whose cell names this one keeps)
 # the hook scripts belong to the project (Runs 36-537 otherwise)
-add_files -fileset utils_1 -norecurse [list $root/fpga/u200/pre_opt.tcl $root/fpga/u200/msg_limit.tcl $root/fpga/u200/pre_place.tcl]
+add_files -fileset utils_1 -norecurse [list $root/fpga/u200/pre_opt.tcl $root/fpga/u200/msg_limit.tcl $root/fpga/u200/pre_place.tcl $root/fpga/u200/skewfix.tcl]
 set_property STEPS.OPT_DESIGN.TCL.PRE $root/fpga/u200/pre_opt.tcl [get_runs impl_1]
 set_property STEPS.PLACE_DESIGN.TCL.PRE $root/fpga/u200/pre_place.tcl [get_runs impl_1]
+# after route_design: the DDR4 PHY's bitslice skew checks repaired in the routed design, before the step writes its
+# checkpoint (BUG-19; about one build in ten missed only there)
+set_property STEPS.ROUTE_DESIGN.TCL.POST $root/fpga/u200/skewfix.tcl [get_runs impl_1]
 # Every run prints every warning (2026-11-16): Vivado stops a message kind after 100 instances per run, which makes
 # a warning census a lower bound (45 kinds were cut off in u200-fc3rf16te2e100p-c86eb7f). The limit is a parameter of
 # the run's own Vivado process, so it is set in a hook of each run.
