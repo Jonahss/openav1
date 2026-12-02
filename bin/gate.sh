@@ -56,6 +56,8 @@ python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param I
   --gate m_axi_wvalid:m_axi_wdata,m_axi_wstrb,m_axi_wlast \
   --gate m_axi_arvalid:m_axi_araddr,m_axi_arlen,m_axi_arsize,m_axi_arburst,m_axi_arcache,m_axi_arprot \
   --gate m_rf_axi_arvalid:m_rf_axi_araddr,m_rf_axi_arlen,m_rf_axi_arsize,m_rf_axi_arburst,m_rf_axi_arcache,m_rf_axi_arprot \
+  --gate m_rf_axi_awvalid:m_rf_axi_awaddr,m_rf_axi_awlen,m_rf_axi_awsize,m_rf_axi_awburst,m_rf_axi_awcache,m_rf_axi_awprot \
+  --gate m_rf_axi_wvalid:m_rf_axi_wdata,m_rf_axi_wstrb,m_rf_axi_wlast \
   > $G/replay_dec_host9fc.sv 2> $G/gen_replay.lists || { echo "gen_replay failed: $(tail -2 $G/gen_replay.lists)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 sed -i "s/module replay_dec_host;/module replay_dec_host9fc;/" $G/replay_dec_host9fc.sv
 IN=$(grep -o -- "--in [^ ]*" $G/gen_replay.lists | head -1 | cut -c6-); OUT=$(grep -o -- "--out [^ ]*" $G/gen_replay.lists | head -1 | cut -c7-)

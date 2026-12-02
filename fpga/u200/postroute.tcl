@@ -10,12 +10,18 @@ set_param general.maxThreads 8
 open_checkpoint $::env(U200_SRC_DCP)
 proc wns {} { return [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]] }
 puts "POSTROUTE start: WNS [wns]"
+# the DDR4 PHY's bitslice skew checks first (BUG-19): phys_opt_design below does not treat them
+source $root/fpga/u200/skewfix.tcl
 foreach step {{phys_opt_design -directive AggressiveExplore} {route_design -directive Explore} {phys_opt_design -directive AggressiveExplore}} {
     if {[wns] >= 0} break
     puts "POSTROUTE step: $step"
     {*}$step
     puts "POSTROUTE after: WNS [wns]"
 }
+# and once more after those steps: a re-route for setup can leave a bitslice skew check failing that was clean before
+# it (u200-k4b290p-111a216, 2026-12-01: WNS -0.009 -> 0.009 by route_design -directive Explore, WPWS 0.000 -> -0.178)
+source $root/fpga/u200/skewfix.tcl
+puts "POSTROUTE end: WNS [wns]"
 write_checkpoint -force $out/postroute.dcp
 source $root/fpga/u200/reports.tcl
 file mkdir $out/proj/u200.runs/impl_1

@@ -18,7 +18,10 @@ module seg_band
     output logic [47:0] rd_data
 );
     localparam int AW = SPL2R + SPL2W;
-    logic [47:0] mem [0:(1 << AW) - 1];
+    // block RAM by attribute: Vivado chose block RAM in one whole-decoder run and an UltraRAM in the next (K60-146);
+    // OOC (xcu200, SPL2R 6 SPL2W 6): block 5.5 tiles + 8 LUT, ultra 1 URAM, distributed 4,469 LUT; UltraRAM is the
+    // scarcer (86.67 % on the image)
+    (* ram_style = "block" *) logic [47:0] mem [0:(1 << AW) - 1];
     logic [AW-1:0] wa, ra;
     assign wa = {w_row[SPL2R-1:0], w_wc[SPL2W-1:0]};
     assign ra = {rd_row[SPL2R-1:0], rd_wc[SPL2W-1:0]};

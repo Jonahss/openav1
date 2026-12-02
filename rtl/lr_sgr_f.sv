@@ -35,23 +35,24 @@ module lr_sgr_f #(
     logic               odd1, en0_1, en1_1, en0_2, en1_2;
     logic signed [7:0]  w0_1, w1_1, w0_2, w1_2;
     logic [23:0]        f [2][N];
+    logic [15:0]        r0a [N+2], q1a [N+2];        // per position: pass 0's row (c, or m + p), pass 1's m + p
+    logic [28:0]        r0b [N+2], q1b [N+2];
+    always_comb
+        for (int k = 0; k < N + 2; k++) begin
+            r0a[k] = odd ? a_of(ab0_c, k) : a_of(ab0_m, k) + a_of(ab0_p, k);
+            r0b[k] = odd ? b_of(ab0_c, k) : b_of(ab0_m, k) + b_of(ab0_p, k);
+            q1a[k] = a_of(ab1_m, k) + a_of(ab1_p, k);
+            q1b[k] = b_of(ab1_m, k) + b_of(ab1_p, k);
+        end
     always_ff @(posedge clk) begin
         v1 <= v_in && !rst; v2 <= v1 && !rst; v_out <= v2 && !rst;
-        // the weighted sums of a2 and b2
+        // the weighted sums of a2 and b2, from per-position sums shared by the lanes (K60-146 run 17): pass 0 weighs
+        // row c (odd line) or rows m + p (even line) 5 6 5; pass 1 weighs m + p 3 4 3 and row c 4 4 4
         for (int l = 0; l < N; l++) begin
-            if (odd) begin
-                fa[0][l] <= 16'd5 * (a_of(ab0_c, l) + a_of(ab0_c, l + 2)) + 16'd6 * a_of(ab0_c, l + 1);
-                fb[0][l] <= 29'd5 * (b_of(ab0_c, l) + b_of(ab0_c, l + 2)) + 29'd6 * b_of(ab0_c, l + 1);
-            end else begin
-                fa[0][l] <= 16'd5 * (a_of(ab0_m, l) + a_of(ab0_m, l + 2) + a_of(ab0_p, l) + a_of(ab0_p, l + 2))
-                          + 16'd6 * (a_of(ab0_m, l + 1) + a_of(ab0_p, l + 1));
-                fb[0][l] <= 29'd5 * (b_of(ab0_m, l) + b_of(ab0_m, l + 2) + b_of(ab0_p, l) + b_of(ab0_p, l + 2))
-                          + 29'd6 * (b_of(ab0_m, l + 1) + b_of(ab0_p, l + 1));
-            end
-            fa[1][l] <= 16'd3 * (a_of(ab1_m, l) + a_of(ab1_m, l + 2) + a_of(ab1_p, l) + a_of(ab1_p, l + 2))
-                      + 16'd4 * (a_of(ab1_m, l + 1) + a_of(ab1_p, l + 1) + a_of(ab1_c, l) + a_of(ab1_c, l + 1) + a_of(ab1_c, l + 2));
-            fb[1][l] <= 29'd3 * (b_of(ab1_m, l) + b_of(ab1_m, l + 2) + b_of(ab1_p, l) + b_of(ab1_p, l + 2))
-                      + 29'd4 * (b_of(ab1_m, l + 1) + b_of(ab1_p, l + 1) + b_of(ab1_c, l) + b_of(ab1_c, l + 1) + b_of(ab1_c, l + 2));
+            fa[0][l] <= 16'd5 * (r0a[l] + r0a[l + 2]) + 16'd6 * r0a[l + 1];
+            fb[0][l] <= 29'd5 * (r0b[l] + r0b[l + 2]) + 29'd6 * r0b[l + 1];
+            fa[1][l] <= 16'd3 * (q1a[l] + q1a[l + 2]) + 16'd4 * (q1a[l + 1] + a_of(ab1_c, l) + a_of(ab1_c, l + 1) + a_of(ab1_c, l + 2));
+            fb[1][l] <= 29'd3 * (q1b[l] + q1b[l + 2]) + 29'd4 * (q1b[l + 1] + b_of(ab1_c, l) + b_of(ab1_c, l + 1) + b_of(ab1_c, l + 2));
         end
         pix1 <= pix; odd1 <= odd; en0_1 <= en0; en1_1 <= en1; w0_1 <= w0; w1_1 <= w1;
         // the filtered values: (a * sample + b) rounded by 9 bits, by 8 for pass 0 on an odd line

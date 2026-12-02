@@ -482,7 +482,9 @@ module recon_top
     // 2x2 (two reads per bank), 4:2:2 the two of its row. WEDGE is filled from the master masks before the prediction,
     // DIFFWTD from the luma pair output as it is blended; list 1 of a masked block runs mc_filt in mode 4 (pair) and the
     // blend fb = clip(Round2(m p0 + (64 - m) p1, 6 + post)) happens here.
-    logic [6:0]  mask_bank [8][0:2047];
+    // block RAM by attribute (K60-146): Vivado chose LUT RAM in one OOC and 16 RAMB18 in the next; OOC at the card's
+    // generics: block 156,540 LUT, 140 tiles; distributed 162,393 LUT, 132 tiles (5,853 LUT for 8 tiles)
+    (* ram_style = "block" *) logic [6:0]  mask_bank [8][0:2047];
     logic        mk_we [8];
     logic [10:0] mk_waddr [8];
     logic [6:0]  mk_wdata [8];

@@ -194,7 +194,9 @@ module mi_store
     // ---- loop-restoration units: [plane][unitRow][unitCol], 2^(ML2R-4) x 2^(ML2C-4) units per plane (64-px units over the per-4x4 capacity)
     // units are at least 64 px, so the per-4x4 capacity (ML2R/ML2C) bounds the unit grid at 2^(ML2-4) per axis
     localparam int LUR = ML2R - 4, LUC = ML2C - 4;
-    logic [LW-1:0] lr_units [0:3 * (1 << (LUR + LUC)) - 1];
+    // block RAM by attribute: Vivado chose block RAM in the card image and two UltraRAMs per store in a whole-decoder OOC
+    // (K60-146); OOC (xcu200, ML2R 8 ML2C 10): block 7.5 tiles, ultra 2 URAM, LUTs within 6 of each other
+    (* ram_style = "block" *) logic [LW-1:0] lr_units [0:3 * (1 << (LUR + LUC)) - 1];
     logic [LUR+LUC+1:0] u_waddr, u_raddr; logic [LW-1:0] u_wdata, u_rdata;
     assign u_waddr = {lr_rec.plane, LUR'(lr_rec.unit_row), LUC'(lr_rec.unit_col)};
     assign u_wdata = lr_rec;

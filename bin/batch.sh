@@ -84,9 +84,19 @@ case "$verb" in
     grep -q "^DONE rc=0" "$(nlog)" || { echo "batch.sh: the nightly of $(h) has no 'DONE rc=0' line" >&2; exit 1; }
     f=$(grep -c ^FAIL "$(nlog)"); [ "$f" = 0 ] || { echo "batch.sh: the nightly of $(h) has $f FAIL line(s)" >&2; exit 1; }
     echo "nightly next-$(h): $(grep -c ^PASS "$(nlog)") PASS 0 FAIL, $(grep ^DONE "$(nlog)" | tail -1)"
-    git -C "$R" merge-base --is-ancestor main "$(h)" || { echo "batch.sh: main is not an ancestor of next: rebase next first" >&2; exit 1; }
     [ "$(git -C "$R" rev-parse --abbrev-ref HEAD)" = main ] || { echo "batch.sh: $R is not on main" >&2; exit 1; }
-    git -C "$R" merge -q --ff-only "$(git -C "$N" rev-parse HEAD)" || exit 1
+    if git -C "$R" merge-base --is-ancestor main "$(h)"; then
+        git -C "$R" merge -q --ff-only "$(git -C "$N" rev-parse HEAD)" || exit 1
+    else
+        # main moved while the batch was open. That is expected for the checkpoint ledger (a kept image gets its row at
+        # once, on main): when everything main has beyond next is under docs/ or tools/checkpoints/, the batch lands as
+        # a merge commit (the nightly's commit is its second parent, the RTL is that commit's). Anything else: refuse.
+        base=$(git -C "$R" merge-base main "$(h)")
+        other=$(git -C "$R" diff --name-only "$base" main | grep -vE "^(docs/|tools/checkpoints/)" || true)
+        [ -z "$other" ] || { echo "batch.sh: main has changes outside docs/ and tools/checkpoints/ that next lacks: $(echo $other | cut -c1-200)" >&2; exit 1; }
+        git -C "$R" merge -q --no-ff -m "Batch on next $(h): merged after its nightly ($(grep -c ^PASS "$(nlog)") PASS 0 FAIL)" "$(git -C "$N" rev-parse HEAD)" || exit 1
+        git -C "$N" merge -q --ff-only "$(git -C "$R" rev-parse main)" && echo "next fast-forwarded to the merge"
+    fi
     echo "main is $(git -C "$R" rev-parse --short main)"
     git -C "$R" push -q origin main && echo "pushed to origin" || echo "batch.sh: push to origin failed: push by hand";;
   *) sed -n 2,19p "$0"; exit 2;;
