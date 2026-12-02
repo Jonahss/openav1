@@ -8,6 +8,8 @@
 #   memtwin.sh direct <pattern> ...          the player on the controller's AXI port (controller clock)
 #   memtwin.sh sc     <pattern> ...          the player behind the image's interconnect, as reference fetch is on the card
 #   memtwin.sh bridge <pattern> ...          the player behind rf_ddr_bridge; a second player on the interconnect (XDMA's place)
+#   memtwin.sh bridge2 <pattern> ...         as bridge, through tools/memtwin/rf_ddr_bridge2.sv (a read channel per fetcher,
+#                                            K60-162): a third player (C, <pattern>.readsC) on the second channel
 #   memtwin.sh check                         the bridge's data test: both players write and check every beat, then two mutant
 #                                            bridges (a read burst misrouted; a flush burst written to the wrong page) that the
 #                                            check must catch
@@ -16,12 +18,13 @@
 #   memtwin.sh trace <start> <clocks>        handshakes per decoder clock on the interconnect's S02 entry path (after `sc` or `scx`)
 #
 # Results: the player's RESULT lines, also left in ~/memtwin/<mode>.log. Environment: TWIN_OUT, TWIN_DEC_PS, TWIN_ARGS
-# (see run.tcl). One run at a time: every mode compiles into the same simulation project.
+# (see run.tcl); MEMTWIN_DIR (the twin's directory, default ~/memtwin), TWIN_NAME (the ramq job names' prefix, default
+# twin). One run at a time in a directory: every mode compiles into the same simulation project.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); src=$here/tools/memtwin; T=${MEMTWIN_DIR:-$HOME/memtwin}
 source ~/.profile; source /opt/Xilinx/2025.2.1/Vivado/settings64.sh >/dev/null
 xpr=$T/ex/sys_ddr_0_ex/sys_ddr_0_ex.xpr
-viv() { name=$1; shift; "$HOME/ramq/bin/ramq" run - --base-gb 16 --per-worker-gb 0 --max-width 1 --name twin-$name -- vivado -mode batch -nojournal -nolog "$@"; }
+viv() { name=$1; shift; "$HOME/ramq/bin/ramq" run - --base-gb 16 --per-worker-gb 0 --max-width 1 --name ${TWIN_NAME:-twin}-$name -- vivado -mode batch -nojournal -nolog "$@"; }
 show() { grep -E "^PATTERN |TWIN[B]*_STUCK|TWIN.* BAD|RESULT|^ERROR|rf_ddr_bridge:|TWIN_DONE" "$1" | cut -c1-220 || true; }
 run() { mode=$1; net=$2; shift 2; cd $T; viv $mode -source $src/run.tcl -tclargs $xpr $src $T/pat $net "$@" > $T/$mode.log 2>&1 || true; show $T/$mode.log; }
 verb=${1:-}; [ $# -gt 0 ] && shift
@@ -37,6 +40,7 @@ case "$verb" in
   direct) python3 $src/patch_top.py $T/ex/sys_ddr_0_ex/imports; run direct - "$@";;
   sc)     python3 $src/patch_top.py $T/ex/sys_ddr_0_ex/imports sc $T/sys_sc_mem_0_stub.v; run sc $T/sys_sc_mem_0_sim_netlist.v "$@";;
   bridge) python3 $src/patch_top.py $T/ex/sys_ddr_0_ex/imports bridge $T/sys_sc_mem_0_stub.v; run bridge $T/sys_sc_mem_0_sim_netlist.v "$@";;
+  bridge2) python3 $src/patch_top.py $T/ex/sys_ddr_0_ex/imports bridge2 $T/sys_sc_mem_0_stub.v; run bridge2 $T/sys_sc_mem_0_sim_netlist.v "$@";;
   check)
     python3 $src/bridge_patterns.py $T/pat
     echo "== the bridge as it is"; TWIN_ARGS="CHECK=1 CHECKB=1" "$0" bridge chk

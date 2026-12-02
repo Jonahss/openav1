@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""patch_top.py <imports dir> [sc|bridge <sys_sc_mem_0_stub.v> [<module>]] (K60-108): put twin_player in place of the
+"""patch_top.py <imports dir> [sc|bridge|bridge2 <sys_sc_mem_0_stub.v> [<module>]] (K60-108): put twin_player in place of the
 example design's AXI traffic generator in example_top.sv (the original is kept as example_top.orig and always patched
 from there).
 
@@ -10,12 +10,14 @@ from there).
   bridge     the proposed path: the player (decoder clock) goes through rf_ddr_bridge to the controller; the
              interconnect's master port goes through the same bridge; a second player (tag B, XDMA's clock) drives
              the interconnect's S00 so that the two kinds of reads and the writes mix (+READSB= +WRITESB= +CHECKB=).
+  bridge2    (K60-162) as bridge, through tools/memtwin/rf_ddr_bridge2.sv: a second reference player (tag C, decoder
+             clock, +READSC= +OUTC=) on the bridge's second read channel.
 
 <module>: the interconnect's module name when it is one made again by mk_sc.tcl (<name>_wrapper, same ports)."""
 import os, re, shutil, sys
 d = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv) > 3 else "direct"
-assert mode in ("direct", "sc", "bridge"), mode
+assert mode in ("direct", "sc", "bridge", "bridge2"), mode
 orig, top = os.path.join(d, "example_top.orig"), os.path.join(d, "example_top.sv")
 if not os.path.exists(orig):
     shutil.copy(top, orig)
@@ -63,7 +65,7 @@ else:
         if name in conn:
             c = conn[name]
         elif name.startswith("M00_AXI_"):
-            c = ("sc_" if mode == "bridge" else "c0_ddr4_s_axi_") + name[8:]
+            c = ("sc_" if mode != "sc" else "c0_ddr4_s_axi_") + name[8:]
             if name[8:] in ("awlock", "awqos", "arlock", "arqos", "arprot"):
                 c = ""
         elif dirn == "input":
@@ -133,5 +135,26 @@ rf_ddr_bridge u_bridge (
   .m_arcache(c0_ddr4_s_axi_arcache), .m_arvalid(c0_ddr4_s_axi_arvalid), .m_arready(c0_ddr4_s_axi_arready),
   .m_rid(c0_ddr4_s_axi_rid), .m_rdata(c0_ddr4_s_axi_rdata), .m_rresp(c0_ddr4_s_axi_rresp), .m_rlast(c0_ddr4_s_axi_rlast), .m_rvalid(c0_ddr4_s_axi_rvalid), .m_rready(c0_ddr4_s_axi_rready));
 """ + tie
+if mode == "bridge2":
+    def swap(old, new):
+        global inst
+        assert inst.count(old) == 1, old
+        inst = inst.replace(old, new)
+    swap("rf_ddr_bridge u_bridge (", "rf_ddr_bridge2 u_bridge (")
+    swap("  .s_rf_bresp(), .s_rf_bvalid(tw_bvalid), .s_rf_bready(tw_bready),",
+         "  .s_rf_bresp(), .s_rf_bvalid(tw_bvalid), .s_rf_bready(tw_bready),\n"
+         "  .s_rf1_araddr(tc_araddr), .s_rf1_arlen(tc_arlen), .s_rf1_arvalid(tc_arvalid), .s_rf1_arready(tc_arready),\n"
+         "  .s_rf1_rdata(tc_rdata), .s_rf1_rresp(), .s_rf1_rlast(tc_rlast), .s_rf1_rvalid(tc_rvalid), .s_rf1_rready(tc_rready),")
+    swap("  .other_done(b_done), .done(a_done));", "  .other_done(b_done && c_done), .done(a_done));")
+    swap("  .other_done(a_done), .done(b_done));", "  .other_done(a_done && c_done), .done(b_done));")
+    swap("// the interconnect's master port, into the bridge", """// the second reference player (K60-162): the bridge's second read channel, decoder clock, reads only
+wire c_done; wire [33:0] tc_araddr; wire [7:0] tc_arlen; wire tc_arvalid, tc_arready, tc_rvalid, tc_rlast, tc_rready; wire [511:0] tc_rdata;
+twin_player #(.TAG("C")) u_player_c (
+  .clk(tw_clk_dec), .rst(tw_rst_dec), .go(tw_go),
+  .araddr(tc_araddr), .arlen(tc_arlen), .arvalid(tc_arvalid), .arready(tc_arready),
+  .rvalid(tc_rvalid), .rlast(tc_rlast), .rdata_lo(tc_rdata[63:0]), .rready(tc_rready),
+  .awaddr(), .awlen(), .awvalid(), .awready(1'b0), .wdata(), .wstrb(), .wlast(), .wvalid(), .wready(1'b0), .bvalid(1'b0), .bready(),
+  .other_done(a_done && b_done), .done(c_done));
+// the interconnect's master port, into the bridge""")
 open(top, "w").write("\n".join(L[:a] + inst.split("\n") + L[b + 1:]))
 print("patched (%s): lines %d to %d of the original replaced" % (mode, a + 1, b + 1))

@@ -38,7 +38,8 @@ module twin_player #(parameter string TAG = "", parameter int DW = 512) (
     // every beat read must carry its address; only for reads of memory this or another player wrote before)
     reg [63:0] cyc; reg [63:0] w_beat_addr; assign wdata = {(DW/64){w_beat_addr}};
     integer check; longint n_bad; reg [63:0] r_beat_addr [0:1023];
-    integer fr, fw, out_max, rc;
+    integer fr, fw, out_max, rc, b2b;
+    longint first_ar;                                  // clock of the first read address taken (-1: none yet)
     string rname, wname;
     // ---- reads
     integer r_stream, r_gap, r_len, r_cnt; reg [63:0] r_addr; reg r_have, r_eof;
@@ -56,16 +57,22 @@ module twin_player #(parameter string TAG = "", parameter int DW = 512) (
             if (!$value$plusargs("WRITESB=%s", wname)) wname = "writesB.txt";
             if (!$value$plusargs("OUTB=%d", out_max)) out_max = 16;
             if (!$value$plusargs("CHECKB=%d", check)) check = 0;
+        end else if (TAG == "C") begin                 // the second reference-fetch player (bridge2: a read channel each)
+            if (!$value$plusargs("READSC=%s", rname)) rname = "readsC.txt";
+            if (!$value$plusargs("WRITESC=%s", wname)) wname = "writesC.txt";
+            if (!$value$plusargs("OUTC=%d", out_max)) out_max = 16;
+            if (!$value$plusargs("CHECKC=%d", check)) check = 0;
         end else begin
             if (!$value$plusargs("READS=%s", rname)) rname = "reads.txt";
             if (!$value$plusargs("WRITES=%s", wname)) wname = "writes.txt";
             if (!$value$plusargs("OUT=%d", out_max)) out_max = 16;
             if (!$value$plusargs("CHECK=%d", check)) check = 0;
         end
-        n_bad = 0;
+        if (TAG == "B" || !$value$plusargs("B2B=%d", b2b)) b2b = 0;      // the reference-fetch players only
+        n_bad = 0; first_ar = -1;
         fr = $fopen(rname, "r"); fw = $fopen(wname, "r");
         r_eof = (fr == 0); w_eof = (fw == 0);
-        $display("TWIN%s reads %s (%0d) writes %s (%0d) OUT %0d CHECK %0d", TAG, rname, fr, wname, fw, out_max, check);
+        $display("TWIN%s reads %s (%0d) writes %s (%0d) OUT %0d CHECK %0d B2B %0d", TAG, rname, fr, wname, fw, out_max, check, b2b);
         for (s = 0; s < 8; s = s + 1) begin n_rd[s] = 0; w_rd[s] = 0; lat_rd[s] = 0; beats_rd[s] = 0; end
         n_wr = 0; w_wr = 0; n_b = 0; first_cyc = -1; last_cyc = 0;
     end
@@ -91,8 +98,20 @@ module twin_player #(parameter string TAG = "", parameter int DW = 512) (
             end
             // read address
             if (arvalid && arready) begin
+                if (first_ar < 0) first_ar = cyc;
                 arvalid <= 1'b0; n_rd[r_stream] = n_rd[r_stream] + 1; own[ot] = r_stream; t_acc[ot] = cyc; r_beat_addr[ot] = {30'b0, araddr}; ot = (ot + 1) % 1024;
                 outstanding = outstanding + 1; r_have = 1'b0; r_cnt = 0;
+                // +B2B=1 (K60-162): the next address of gap 0 is offered in the clock after this one was taken, so the path
+                // sees an address in every clock it can take one (without it the player offers one every second clock)
+                if (b2b != 0) begin
+                    if (!r_eof) begin
+                        rc = $fscanf(fr, "%d %d %h %d\n", r_stream, r_gap, r_addr, r_len);
+                        if (rc == 4) r_have = 1'b1; else r_eof = 1'b1;
+                    end
+                    if (r_have && r_gap == 0 && outstanding < out_max) begin
+                        arvalid <= 1'b1; araddr <= r_addr[33:0]; arlen <= r_len[7:0]; r_cnt = 1;
+                    end
+                end
             end else if (arvalid) w_rd[r_stream] = w_rd[r_stream] + 1;
             else begin
                 if (!r_have && !r_eof) begin
@@ -143,6 +162,10 @@ module twin_player #(parameter string TAG = "", parameter int DW = 512) (
                 $display("RESULT%s writes: %0d bursts, address waits %0d clocks", TAG, n_wr, w_wr);
                 if (check != 0) $display("RESULT%s read check: %0d bad beats of %0d", TAG, n_bad, beats_rd[0] + beats_rd[1]);
                 $display("RESULT%s clocks from first to last read: %0d", TAG, last_cyc - first_cyc);
+                if (first_ar >= 0 && last_cyc > first_ar)
+                    $display("RESULT%s throughput: %0d beats in %0d clocks from the first address taken to the last beat = %.3f beats a clock (B2B %0d)",
+                             TAG, beats_rd[0] + beats_rd[1] + beats_rd[2] + beats_rd[3] + beats_rd[4] + beats_rd[5] + beats_rd[6], last_cyc - first_ar,
+                             1.0 * (beats_rd[0] + beats_rd[1] + beats_rd[2] + beats_rd[3] + beats_rd[4] + beats_rd[5] + beats_rd[6]) / (last_cyc - first_ar), b2b);
                 done <= 1'b1;
                 if (other_done) begin $display("TWIN_DONE"); $finish; end
             end

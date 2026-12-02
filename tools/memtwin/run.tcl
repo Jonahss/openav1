@@ -8,7 +8,7 @@ set xpr [lindex $argv 0]; set src [lindex $argv 1]; set dir [file normalize [lin
 open_project $xpr
 # the player and the bridge are taken from <src dir> on every run (a mutant copy of the directory can be named)
 # (the bridge is fpga/u200/rf_ddr_bridge.sv of the repo <src dir> belongs to, unless <src dir> holds a copy of its own)
-foreach f {twin_player.sv rf_ddr_bridge.sv} {
+foreach f {twin_player.sv rf_ddr_bridge.sv rf_ddr_bridge2.sv} {
     if {[llength [get_files -quiet $f]] > 0} { remove_files -fileset sim_1 [get_files $f] }
     foreach cand [list $src/$f $src/../../fpga/u200/$f] {
         if {[file exists $cand]} { add_files -fileset sim_1 -norecurse [file normalize $cand]; puts "SOURCE [file normalize $cand]"; break }
@@ -28,6 +28,9 @@ foreach pat [lrange $argv 4 end] {
     if {[info exists ::env(TWIN_DEC_PS)]} { append args " -testplusarg DEC_PS=$::env(TWIN_DEC_PS)" }
     # the second player of the bridge testbench takes <pattern>.readsB / .writesB; TWIN_ARGS: further plusargs (CHECK=1 CHECKB=1)
     append args " -testplusarg READSB=$dir/$pat.readsB -testplusarg WRITESB=$dir/$pat.writesB"
+    # the second reference player of bridge2 (K60-162): <pattern>.readsC
+    append args " -testplusarg READSC=$dir/$pat.readsC -testplusarg WRITESC=$dir/$pat.writesC"
+    if {[info exists ::env(TWIN_OUT)]} { append args " -testplusarg OUTC=$::env(TWIN_OUT)" }
     if {[info exists ::env(TWIN_ARGS)]} { foreach x $::env(TWIN_ARGS) { append args " -testplusarg $x" } }
     set_property -name {xsim.simulate.xsim.more_options} -value $args -objects [get_filesets sim_1]
     puts "PATTERN $pat"
