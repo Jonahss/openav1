@@ -190,7 +190,11 @@ module mf_project
 
     // ---------------------------------------------------------------- the data side: beats into the FIFO
     typedef struct packed { logic [63:0] w; logic [2:0] src; logic [MIW-2:0] line, x8; } beat_t;
-    beat_t          bq [BD];
+    // LUT RAM of flat words: one write and one read (bq_h, at bq_r) a clock, the read registered into S0. Until
+    // 2026-12-01 an array of the struct, read field by field: Vivado split it per element and field (Synth 8-7186
+    // with a ram_style) and built it from 2,688 flip-flops and a 32:1 read multiplexer (image u200-k4bx80-3a22c6e)
+    (* ram_style = "distributed" *) logic [$bits(beat_t)-1:0] bq [BD];
+    beat_t          bq_h, bq_in;                             // the head beat, the beat being written
     logic [BW:0]    bq_w, bq_r;
     logic [3:0]     bcnt;                                    // beat index within the burst
     assign bq_n = bq_w - bq_r;
@@ -200,8 +204,6 @@ module mf_project
             if (mf_start) begin bq_w <= '0; dq_r <= '0; bcnt <= '0; mf_err <= 1'b0; end
             if (m_axi_rvalid) begin
                 if (m_axi_rresp[1]) mf_err <= 1'b1;
-                bq[bq_w[BW-1:0]] <= '{w: m_axi_rdata, src: dq[dq_r[OW-1:0]].src, line: dq[dq_r[OW-1:0]].line,
-                                      x8: dq[dq_r[OW-1:0]].x8 + (MIW-1)'({bcnt, 1'b0})};
                 bq_w <= bq_w + 1'b1;
                 bcnt <= m_axi_rlast ? 4'd0 : bcnt + 4'd1;
                 if (m_axi_rlast) dq_r <= dq_r + 1'b1;
@@ -209,22 +211,28 @@ module mf_project
         end
     end
 
+    always_comb bq_in = '{w: m_axi_rdata, src: dq[dq_r[OW-1:0]].src, line: dq[dq_r[OW-1:0]].line,
+                          x8: dq[dq_r[OW-1:0]].x8 + (MIW-1)'({bcnt, 1'b0})};
+    always_ff @(posedge clk)                                 // the beat FIFO's write, in a block of its own (no reset)
+        if (!rst && m_axi_rvalid) bq[bq_w[BW-1:0]] <= bq_in;
+
     // ---------------------------------------------------------------- the cell pipeline, one cell a cycle
     // S0: take a cell (half a beat)
     logic           half;
     logic           v0;
     logic [31:0]    c0_w; logic [2:0] c0_src; logic [MIW-2:0] c0_y, c0_x;
     assign pop_beat = (bq_n != '0) && half;
+    assign bq_h = beat_t'(bq[bq_r[BW-1:0]]);
     always_ff @(posedge clk) begin
         if (rst) begin bq_r <= '0; half <= 1'b0; v0 <= 1'b0; end
         else begin
             if (mf_start) begin bq_r <= '0; half <= 1'b0; end
             v0 <= (bq_n != '0);
             if (bq_n != '0) begin
-                c0_w   <= half ? bq[bq_r[BW-1:0]].w[63:32] : bq[bq_r[BW-1:0]].w[31:0];
-                c0_src <= bq[bq_r[BW-1:0]].src;
-                c0_y   <= bq[bq_r[BW-1:0]].line;
-                c0_x   <= bq[bq_r[BW-1:0]].x8 + (MIW-1)'(half);
+                c0_w   <= half ? bq_h.w[63:32] : bq_h.w[31:0];
+                c0_src <= bq_h.src;
+                c0_y   <= bq_h.line;
+                c0_x   <= bq_h.x8 + (MIW-1)'(half);
                 half   <= ~half;
                 if (half) bq_r <= bq_r + 1'b1;
             end
