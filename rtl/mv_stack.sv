@@ -70,10 +70,11 @@ module mv_stack
     function automatic logic sbias(input logic [3:0] rf);                // RefFrameSignBias[rf]
         sbias = (rf >= 4'd1 && rf <= 4'd7) ? ihdr.ref_sign_bias[3'(rf - 4'd1)] : 1'b0;
     endfunction
-    function automatic logic signed [23:0] gmp(input logic [3:0] rf, input int j);   // gm_params[rf][j]
-        int k;
-        k = 24 * (6 * (int'(rf) - 1) + j);
-        gmp = signed'(ihdr.gm_params[k +: 24]);
+    // gm_params[rf][j] for rf 1 .. 7, 0 otherwise: seven constant slices and a select by rf (until 2026-12-01 one
+    // part-select at a variable offset 144 (rf - 1) + 24 j, which Vivado built as a shifter over the 1,008 bits)
+    function automatic logic signed [23:0] gmp(input logic [3:0] rf, input int j);
+        gmp = 24'sd0;
+        for (int i = 1; i <= 7; i++) if (rf == 4'(i)) gmp = signed'(ihdr.gm_params[24 * (6 * (i - 1) + j) +: 24]);
     endfunction
 
     // lower_mv_precision (7.10.2.10)
@@ -308,7 +309,7 @@ module mv_stack
                 logic [3:0] rf;
                 rf = g_sel ? ref1 : ref0;
                 g_typ <= (rf == 4'd0) ? 2'd0 : gmt(rf);                    // intra block copy: IDENTITY
-                for (int j = 0; j < 6; j++) gp[j] <= (rf >= 4'd1 && rf <= 4'd7) ? gmp(rf, j) : 24'sd0;
+                for (int j = 0; j < 6; j++) gp[j] <= gmp(rf, j);              // (0 outside 1 .. 7, as before)
                 g_x <= 17'(signed'({2'b0, c, 2'b0})) + 17'(signed'({10'b0, blk_w(bs) >> 1})) - 17'sd1;   // MiCol * 4 + bw / 2 - 1
                 g_y <= 17'(signed'({2'b0, r, 2'b0})) + 17'(signed'({10'b0, blk_h(bs) >> 1})) - 17'sd1;
                 st <= M_GM_B;
