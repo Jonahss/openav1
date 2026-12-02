@@ -1,1 +1,1 @@
-{"name": "D dc", "desc": "eob = 1 and DCT both ways: a scalar chain for the whole block, 3 clocks for both passes", "include": ["../T_landed.json"], "rules": {"itx_dc": 3}}
+{"name": "D dc", "desc": "eob = 1 and DCT both ways: a scalar chain for the whole block, 4 clocks for both passes (5 for a 2:1 block: the pre-scale)", "include": ["../T_landed.json"], "rules": {"itx_dc": 4, "itx_dc_rect": 5}}

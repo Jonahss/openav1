@@ -71,7 +71,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  column transform and w <= 32: every column is Round2(2896 x, 12) of its one input, the same for all
                  rows (the 32 pre-scale multipliers of the row load do it)
   "itx_dc":      clocks of both passes together for a block with eob = 1 and DCT in both directions (one value for
-                 the whole block)
+                 the whole block); "itx_dc_rect": the same for a rectangular 2:1 block, which has a pre-scale
+                 (default: as itx_dc)
   "itx_row_hidden": true: the row pass costs nothing (a bound for a design with a second engine and transpose memory
                  that runs block n + 1's dequantisation and row pass under block n's column pass and add)
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
@@ -148,7 +149,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_fixed", "dq_tail", "itx_row_hidden"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -232,7 +233,8 @@ def itx_block(blk, rules, parts=False):
             p[k] = z
     whole = None
     if rules.get("itx_dc") is not None:
-        whole = (eob == 1) & (rcls == 0) & (ccls == 0), float(rules["itx_dc"])
+        rect21 = (w == 2 * h) | (h == 2 * w)
+        whole = (eob == 1) & (rcls == 0) & (ccls == 0), np.where(rect21, float(rules.get("itx_dc_rect", rules["itx_dc"])), float(rules["itx_dc"]))
     if rules.get("itx_dc_only") is not None:                               # R_ITX_W as a whole, any type (K60-136's rule)
         whole = eob == 1, float(rules["itx_dc_only"]) - p["fixed"]
     if whole is not None:

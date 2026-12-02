@@ -1,1 +1,1 @@
-{"name": "P + D", "desc": "pipe and the scalar chain", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 3}}
+{"name": "P + D", "desc": "pipe and the scalar chain", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 4, "itx_dc_rect": 5}}

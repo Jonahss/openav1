@@ -50,8 +50,8 @@
 // overlap needs no bypass; S_GSZ still separates the row pass's last store from the column pass's first load.
 // Two shortcuts for blocks whose coefficients are few, both exact (every output of an inverse DCT whose only non-zero
 // input is T[0] is clamp(Round2(2896 T[0], 12)): the first butterfly rotates by 32 and every later one adds zero):
-//   * only (0, 0) written, DCT both ways (S_DC): the whole block is one value, computed by a scalar chain in 3 clocks
-//     (pre-scale if rectangular, row pass + row rounding + clamp, column pass + rounding) and written to row 0;
+//   * only (0, 0) written, DCT both ways (S_DC): the whole block is one value, computed by a scalar chain in 4 clocks
+//     (5 if rectangular: the pre-scale; then row pass, row rounding + clamp, column pass, rounding) and written to row 0;
 //   * only row 0 written, DCT columns, w <= 32 (S_FLAT): the column pass is Round2(2896 x, 12) of row 0 through the
 //     pre-scale multipliers, written back to row 0 in 4 clocks.
 // In both cases every row of the Residual equals row 0; vflat makes the residual port read row 0 whatever row is asked.
@@ -309,7 +309,7 @@ module itx2d #(
     logic [6:0] st_cur;                 // the vector stored this cycle: the top slot of pk_out, the group's last first
     assign st_cur = s_idx + 7'(s_gsz) - 7'd1 - 7'(s_g);
     // the shortcuts
-    logic [1:0] fcnt;                   // step of S_FLAT / S_DC
+    logic [2:0] fcnt;                   // step of S_FLAT / S_DC
     logic       vflat;                  // every row of the Residual equals row 0 (set by S_FLAT / S_DC, until the next start)
     logic       fl;                     // the read port and the pre-scale multipliers serve S_FLAT
     assign fl = (state == S_FLAT);
@@ -438,12 +438,15 @@ module itx2d #(
         end
     end
 
-    // S_DC: the block whose only coefficient is (0, 0), DCT both ways. One multiplier, three steps:
-    //   (start: dc_v = the coefficient)
-    //   0  dc_v = Round2(2896 dc_v, 12) if the block is rectangular (the pre-scale)
-    //   1  dc_v = the row pass: Round2(2896 dc_v, 12), clamped as the network's Hadamards clamp it (row range), then
-    //      the row store's Round2 by rowShift and clamp to the column range
-    //   2  dc_w = the column pass: Round2(2896 dc_v, 12), clamped (column range), then Round2 by 4; written to row 0
+    // S_DC: the block whose only coefficient is (0, 0), DCT both ways. One multiplier, a multiply or a round-and-clamp
+    // a step (2026-12-02: with the row pass in one step the chain was the block's longest path out of context):
+    //   (start: dc_v = the coefficient; a block that is not rectangular starts at step 1)
+    //   0  dc_v = Round2(2896 dc_v, 12): the pre-scale of a rectangular block
+    //   1  dc_v = Round2(2896 dc_v, 12): the row pass's rotation
+    //   2  dc_v clamped as the network's Hadamards clamp it (row range), the row store's Round2 by rowShift and clamp
+    //      to the column range
+    //   3  dc_v = Round2(2896 dc_v, 12): the column pass's rotation
+    //   4  dc_w = dc_v clamped (column range), Round2 by 4: written to every lane of row 0
     logic signed [TW-1:0] dc_v, dc_r12, dc_row, dc_w;
     logic signed [TW-1:0] rclip_lo, rclip_hi;
     assign rclip_lo = -(TW'(1) <<< (row_clamp - 5'd1));
@@ -453,10 +456,10 @@ module itx2d #(
         logic signed [TW+12:0] pp;
         pp     = dc_v * 13'sd2896;
         dc_r12 = TW'((pp + (TW+13)'(2048)) >>> 12);
-        t      = (dc_r12 < rclip_lo) ? rclip_lo : (dc_r12 > rclip_hi) ? rclip_hi : dc_r12;
+        t      = (dc_v < rclip_lo) ? rclip_lo : (dc_v > rclip_hi) ? rclip_hi : dc_v;
         t      = round2v(t, 3'(l_rowshift));
         dc_row = (t < clip_lo) ? clip_lo : (t > clip_hi) ? clip_hi : t;
-        t      = (dc_r12 < clip_lo) ? clip_lo : (dc_r12 > clip_hi) ? clip_hi : dc_r12;
+        t      = (dc_v < clip_lo) ? clip_lo : (dc_v > clip_hi) ? clip_hi : dc_v;
         dc_w   = round2v(t, 3'd4);
     end
 
@@ -478,7 +481,8 @@ module itx2d #(
         case (state)
             S_ENG:  wr_en = s_on ? '1 : '0;
             S_STRM: wr_en = st_v ? '1 : '0;
-            S_FLAT, S_DC: wr_en = (fcnt == 2'd2) ? '1 : '0;
+            S_FLAT: wr_en = (fcnt == 3'd2) ? '1 : '0;
+            S_DC:   wr_en = (fcnt == 3'd4) ? '1 : '0;
             S_IDLE: if (coef_we && !busy) begin
                 wr_col = 1'b0;
                 wr_s = {1'b0, coef_addr[9:5]};
@@ -492,7 +496,8 @@ module itx2d #(
     // ---------------------------------------------------------------- sequencer
     logic [4:0] gsz0;                   // size of a pass's first group
     assign gsz0 = (real_cnt < gmax) ? 5'(real_cnt) : 5'(gmax);
-    logic dc_ok, flat_ok;
+    logic dc_ok, flat_ok, rect_c;
+    assign rect_c  = (log2w > log2h) ? (log2w - log2h == 3'd1) : (log2h - log2w == 3'd1);
     assign dc_ok   = !dc_multi && !lossless && row_cls == 2'd0 && col_cls == 2'd0;          // at start, from the inputs
     assign flat_ok = col && rrows == 7'd1 && !l_lossless && col_cls_l == 2'd0 && l_log2w != 3'd6;   // in the column pass's S_GSZ
 
@@ -518,14 +523,14 @@ module itx2d #(
                     l_log2w    <= log2w;
                     l_log2h    <= log2h;
                     rrows      <= (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
-                    rect       <= (log2w > log2h) ? (log2w - log2h == 3'd1) : (log2h - log2w == 3'd1);
+                    rect       <= rect_c;
                     l_rowshift <= lossless ? 2'd0 : row_shift_tab;
                     row_cls_l  <= row_cls;
                     col_cls_l  <= col_cls;
                     col        <= 1'b0;
                     busy       <= 1'b1;
                     vflat      <= 1'b0;
-                    fcnt       <= '0;
+                    fcnt       <= (dc_ok && !rect_c) ? 3'd1 : 3'd0;
                     dc_v       <= dc_x;
                     state      <= dc_ok ? S_DC : S_GSZ;
                 end
@@ -614,16 +619,16 @@ module itx2d #(
                 end
                 // ---- the column pass of a block with nothing below row 0: read row 0, x 2896, write row 0
                 S_FLAT: begin
-                    fcnt <= fcnt + 2'd1;
-                    if (fcnt == 2'd1) st_row <= ld_vec_f[32*TW-1:0];
-                    if (fcnt == 2'd2) begin vflat <= 1'b1; state <= S_DONE; end
+                    fcnt <= fcnt + 3'd1;
+                    if (fcnt == 3'd1) st_row <= ld_vec_f[32*TW-1:0];
+                    if (fcnt == 3'd2) begin vflat <= 1'b1; state <= S_DONE; end
                 end
                 // ---- the block of one coefficient (the chain above)
                 S_DC: begin
-                    fcnt <= fcnt + 2'd1;
-                    if (fcnt == 2'd0 && rect) dc_v <= dc_r12;
-                    if (fcnt == 2'd1) dc_v <= dc_row;
-                    if (fcnt == 2'd2) begin vflat <= 1'b1; state <= S_DONE; end
+                    fcnt <= fcnt + 3'd1;
+                    if (fcnt == 3'd0 || fcnt == 3'd1 || fcnt == 3'd3) dc_v <= dc_r12;
+                    if (fcnt == 3'd2) dc_v <= dc_row;
+                    if (fcnt == 3'd4) begin vflat <= 1'b1; state <= S_DONE; end
                 end
                 S_DONE: begin
                     done  <= 1'b1;

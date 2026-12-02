@@ -1,1 +1,1 @@
-{"name": "B + H", "desc": "the built block with the handshake clocks removed", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 3, "itx_col_flat": 4, "itx_fixed": 1, "dq_tail": 0}}
+{"name": "B + H", "desc": "the built block with the handshake clocks removed", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 4, "itx_col_flat": 4, "itx_fixed": 1, "dq_tail": 0, "itx_dc_rect": 5}}
