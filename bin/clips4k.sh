@@ -9,6 +9,9 @@
 # Why five (2026-11-29): G6aI1-vYHxM alone was the 4K scoreboard for nine days and its median frame is 181 bytes, so
 # its fps is the cost of an empty 8-bit frame. 4thTTlsnjFo (10-bit, 55 kB a frame) is the one at a streaming bitrate
 # and is the headline; the others show the empty 10-bit frame and the mix.
+# Sixth (2026-12-01, Jonah chose it as the next line of the chart): taras-YGehldC-PA, 250 frames from 0:32 of a music
+# video (youtube -YGehldC-PA, 8-bit, 60 fps, 51 kB a frame, median 43 kB): camera footage of people in motion, the
+# hardest of the candidates in ~/measure4k/cand. The first five are the opening seconds of whatever a search returned.
 # The host software is this checkout's (run it from a checkout of the image's commit), or with --host <dir> the tools/
 # and tb/ under <dir>: bin/card_measure.sh passes the image's own, and runs this for every 4K image it measures.
 set -u
@@ -19,7 +22,7 @@ if [ "${1:-}" = "--host" ]; then
     HS=$2; shift 2; hsname="given: $HS"; export PYTHONPATH=$HS/tools:$HS/tb:$HS/tools/host
     [ -f $HS/tools/host/decode.py ] || { echo "clips4k: no tools/host/decode.py under $HS" >&2; exit 2; }
 fi
-[ $# -gt 0 ] || set -- G6aI1-vYHxM SwSsKM61Bi4 UEQSkaqrMZA a-KVphGrfgQ 4thTTlsnjFo
+[ $# -gt 0 ] || set -- G6aI1-vYHxM SwSsKM61Bi4 UEQSkaqrMZA a-KVphGrfgQ 4thTTlsnjFo taras-YGehldC-PA
 img=$(cat ~/measure1080/card_image.txt); L=$M/clips4k_$img.txt
 echo "image $img; host software $hsname; load $(cut -d' ' -f1-3 /proc/loadavg); $(date -Is)" > $L
 [ -f $HS/tools/host/libhostregs.so ] || bash $HS/tools/host/build_hostlib.sh >/dev/null 2>&1
