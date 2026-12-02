@@ -28,8 +28,11 @@ module recon_top
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
-    parameter int HW8 = 0                    // 1: the reference patches are written and filtered horizontally eight words a
+    parameter int HW8 = 0,                   // 1: the reference patches are written and filtered horizontally eight words a
                                              //    cycle (ref_fetch / mc_filt / mc_lane HW8, K60-153); 0: four
+    parameter int RCH2 = 0                   // 1: a read channel per fetcher (K60-162): this module's reference fetch on m_axi_*,
+                                             //    the chroma lane's on m_axi2_*, no rf_axi_mux; 0: both through the mux on
+                                             //    m_axi_* (m_axi2_* idle)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -160,7 +163,21 @@ module recon_top
     input  logic [1:0]  m_axi_rresp,
     input  logic        m_axi_rlast,
     input  logic        m_axi_rvalid,
-    output logic        m_axi_rready
+    output logic        m_axi_rready,
+    // the chroma lane's fetch on a read channel of its own (RCH2 = 1; with 0 the outputs are zero and the inputs unused)
+    output logic [39:0] m_axi2_araddr,
+    output logic [7:0]  m_axi2_arlen,
+    output logic [2:0]  m_axi2_arsize,
+    output logic [1:0]  m_axi2_arburst,
+    output logic [3:0]  m_axi2_arcache,
+    output logic [2:0]  m_axi2_arprot,
+    output logic        m_axi2_arvalid,
+    input  logic        m_axi2_arready,
+    input  logic [511:0] m_axi2_rdata,
+    input  logic [1:0]  m_axi2_rresp,
+    input  logic        m_axi2_rlast,
+    input  logic        m_axi2_rvalid,
+    output logic        m_axi2_rready
 );
     localparam logic [3:0] DC_PRED = 4'd0, UV_CFL_PRED = 4'd13, SMOOTH_PRED = 4'd9, SMOOTH_H_PRED = 4'd11;
     localparam logic [3:0] IDTX = 4'd9;
@@ -609,11 +626,26 @@ module recon_top
 `endif
     assign lb_ok = (mc_pl != 2'd0) && !mc_ibc && (b.motion_mode != 2'd1) && !ii_active && !mb_active && !ob_active;
     generate if (1) begin : g_inter
-    // the two lanes' reference fetches share the read master (rtl/rf_axi_mux.sv): lane 0 this module's, lane 1 the chroma lane's
+    // the two lanes' reference fetches share the read master (rtl/rf_axi_mux.sv): lane 0 this module's, lane 1 the chroma lane's;
+    // with RCH2 each has its own (K60-162): lane 0 m_axi_*, lane 1 m_axi2_*, no mux and no register stage between
     logic [39:0] la_araddr [2]; logic [7:0] la_arlen [2]; logic [1:0] la_arvalid, la_arready, la_rvalid;
     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;   // as lane 0's (constants)
-    rf_axi_mux u_rmux (.clk, .rst, .s_araddr(la_araddr), .s_arlen(la_arlen), .s_arvalid(la_arvalid), .s_arready(la_arready), .s_rvalid(la_rvalid),
-        .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid));
+    logic [511:0] lb_rdata; logic [1:0] lb_rresp; logic lb_rlast;                                                    // lane 1's read data
+    if (RCH2 == 0) begin : g_rmux
+        rf_axi_mux u_rmux (.clk, .rst, .s_araddr(la_araddr), .s_arlen(la_arlen), .s_arvalid(la_arvalid), .s_arready(la_arready), .s_rvalid(la_rvalid),
+            .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid));
+        assign lb_rdata = m_axi_rdata; assign lb_rresp = m_axi_rresp; assign lb_rlast = m_axi_rlast;
+        assign m_axi2_araddr = '0; assign m_axi2_arlen = '0; assign m_axi2_arsize = '0; assign m_axi2_arburst = '0;
+        assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
+    end else begin : g_rch2
+        assign m_axi_araddr = la_araddr[0]; assign m_axi_arlen = la_arlen[0]; assign m_axi_arvalid = la_arvalid[0];
+        assign la_arready[0] = m_axi_arready; assign la_rvalid[0] = m_axi_rvalid;
+        assign m_axi2_araddr = la_araddr[1]; assign m_axi2_arlen = la_arlen[1]; assign m_axi2_arvalid = la_arvalid[1];
+        assign la_arready[1] = m_axi2_arready; assign la_rvalid[1] = m_axi2_rvalid;
+        assign m_axi2_arsize = lb_arsize; assign m_axi2_arburst = lb_arburst; assign m_axi2_arcache = lb_arcache; assign m_axi2_arprot = lb_arprot;
+        assign m_axi2_rready = lb_rready;
+        assign lb_rdata = m_axi2_rdata; assign lb_rresp = m_axi2_rresp; assign lb_rlast = m_axi2_rlast;
+    end
     mc_lane #(.PW(12), .PXW(PXW), .FBX(FBX), .FBY(FBY), .RING(REF_RING), .HW8(HW8)) u_lb (.clk, .rst, .bit_depth(hdr.bit_depth),
         .req_valid(lb_req_valid), .req_acc(lb_acc), .req_lst(rf_lst), .req_fmt16(ref_fmt16), .req_base(rf_base), .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty),
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi),
@@ -624,7 +656,7 @@ module recon_top
         .mc_pf(lb_mc_pf), .rf_pf(lb_rf_pf),
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
         .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
-        .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
+        .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata(lb_rdata), .m_axi_rresp(lb_rresp), .m_axi_rlast(lb_rlast), .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
     logic rf_pw_we, ff_pw_we, rf_pw_list, ff_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [47:0] ff_pw_d4;
     logic rf_pw_buf; logic [1:0] mc_buf_busy;
     assign pw_we = rf_pw_we || ff_pw_we;
@@ -659,6 +691,8 @@ module recon_top
         assign ff_req_ready = 1'b1; assign ff_done = 1'b0; assign ff_fb_re = 1'b0; assign ff_fb_plane = 2'd0; assign ff_fb_x = '0; assign ff_fb_y = '0;
         assign m_axi_araddr = '0; assign m_axi_arlen = '0; assign m_axi_arsize = '0; assign m_axi_arburst = '0;
         assign m_axi_arcache = '0; assign m_axi_arprot = '0; assign m_axi_arvalid = 1'b0; assign m_axi_rready = 1'b0;
+        assign m_axi2_araddr = '0; assign m_axi2_arlen = '0; assign m_axi2_arsize = '0; assign m_axi2_arburst = '0;
+        assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
         assign pw_we = 1'b0; assign pw_buf = 1'b0; assign pw_list = 1'b0; assign pw_row = '0; assign pw_w4 = '0; assign pw_n = '0; assign pw_dq = '0;
         assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_par = 1'b0; assign lb_done = 1'b0; assign lb_done_par = 1'b0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
         assign lb_pend = '0; assign lb_mc_pf = '0; assign lb_rf_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
@@ -1593,8 +1627,8 @@ module recon_top
                    mc_out_valid,                                                     // 22: clocks with a filter output word
                    pw_we && (pw_n != '0),                                            // 21: patch writes of more than one word
                    pw_we,                                                            // 20: patch writes (one to four 4-sample words each, HW8: to eight; the intra block copy's included)
-                   m_axi_rvalid && m_axi_rready,                                     // 19: the reference fetch's own read beats
-                   m_axi_arvalid && m_axi_arready,                                   // 18: its reads (a patch row or part of one each)
+                   (m_axi_rvalid && m_axi_rready) || (m_axi2_rvalid && m_axi2_rready),       // 19: the reference fetch's own read beats (RCH2: clocks with a beat on either channel)
+                   (m_axi_arvalid && m_axi_arready) || (m_axi2_arvalid && m_axi2_arready),   // 18: its reads (a patch row or part of one each; RCH2: clocks with a read taken on either channel)
                    rf_pf[5],                                                         // 17: fetch engine idle (nothing outstanding)
                    rf_pf[4],                                                         // 16: its writer waits for the patch buffer the filter reads
                    rf_pf[3],                                                         // 15: rows on their way, none complete: waiting for data

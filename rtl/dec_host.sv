@@ -97,7 +97,8 @@ module dec_host
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
-    parameter int HW8 = 0                    // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
+    parameter int RCH2 = 0                   // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
 ) (
     input  logic        clk,
     input  logic        clk2x,
@@ -181,7 +182,21 @@ module dec_host
     input  logic        m_rf_axi_wready,
     input  logic [1:0]  m_rf_axi_bresp,
     input  logic        m_rf_axi_bvalid,
-    output logic        m_rf_axi_bready
+    output logic        m_rf_axi_bready,
+    // the chroma lane's reference fetch on a read channel of its own (RCH2 = 1; idle with 0), 64 bytes a beat (K60-162)
+    output logic [39:0] m_rf2_axi_araddr,
+    output logic [7:0]  m_rf2_axi_arlen,
+    output logic [2:0]  m_rf2_axi_arsize,
+    output logic [1:0]  m_rf2_axi_arburst,
+    output logic [3:0]  m_rf2_axi_arcache,
+    output logic [2:0]  m_rf2_axi_arprot,
+    output logic        m_rf2_axi_arvalid,
+    input  logic        m_rf2_axi_arready,
+    input  logic [511:0]m_rf2_axi_rdata,
+    input  logic [1:0]  m_rf2_axi_rresp,
+    input  logic        m_rf2_axi_rlast,
+    input  logic        m_rf2_axi_rvalid,
+    output logic        m_rf2_axi_rready
 );
     localparam int HDR_W = $bits(hdr_t), RH_W = $bits(rec_hdr_t), LH_W = $bits(lf_hdr_t), CH_W = $bits(cdef_hdr_t), IH_W = $bits(ihdr_t);
     initial begin
@@ -280,7 +295,7 @@ module dec_host
     logic [55:0]    mf_dst_dist;
     logic [215:0]   cur_planes;                              // the current picture's flush layout for intra block copy
     logic           fmt16;                                  // DMA_CFG bit 0, declared ahead of the core instance that takes it (cur_fmt16)
-    dec_top #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8)) u_dec (
+    dec_top #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2)) u_dec (
         .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_sel(sv_busy ? sv_eng : eng_sel), .rb_data,
@@ -294,6 +309,8 @@ module dec_host
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .m_rf_axi_araddr, .m_rf_axi_arlen, .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid, .m_rf_axi_arready,
         .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid, .m_rf_axi_rready,
+        .m_rf2_axi_araddr, .m_rf2_axi_arlen, .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid, .m_rf2_axi_arready,
+        .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid, .m_rf2_axi_rready,
         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,

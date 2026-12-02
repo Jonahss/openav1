@@ -11,10 +11,11 @@ module dec_host_v #(
     parameter SB128 = 0,
     parameter TE = 1,
     parameter REF_RING = 16,
-    parameter HW8 = 0
+    parameter HW8 = 0,
+    parameter RCH2 = 0
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
-    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi:m_axi:m_rf_axi, ASSOCIATED_RESET aresetn" *)
+    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi:m_axi:m_rf_axi:m_rf2_axi, ASSOCIATED_RESET aresetn" *)
     input  wire        clk,
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk2x CLK" *)
     input  wire        clk2x,
@@ -99,9 +100,24 @@ module dec_host_v #(
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf_axi WREADY" *) input  wire        m_rf_axi_wready,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf_axi BRESP" *) input  wire [1:0]  m_rf_axi_bresp,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf_axi BVALID" *) input  wire        m_rf_axi_bvalid,
-    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf_axi BREADY" *) output wire        m_rf_axi_bready
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf_axi BREADY" *) output wire        m_rf_axi_bready,
+    // the chroma lane's reference fetch: a second read-only master of 512 bits (RCH2 = 1; idle with 0; K60-162)
+    (* X_INTERFACE_PARAMETER = "NUM_READ_OUTSTANDING 32, MAX_BURST_LENGTH 64, SUPPORTS_NARROW_BURST 0, READ_WRITE_MODE READ_ONLY" *)
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARADDR" *) output wire [39:0] m_rf2_axi_araddr,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARLEN" *) output wire [7:0]  m_rf2_axi_arlen,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARSIZE" *) output wire [2:0]  m_rf2_axi_arsize,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARBURST" *) output wire [1:0]  m_rf2_axi_arburst,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARCACHE" *) output wire [3:0]  m_rf2_axi_arcache,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARPROT" *) output wire [2:0]  m_rf2_axi_arprot,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARVALID" *) output wire        m_rf2_axi_arvalid,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi ARREADY" *) input  wire        m_rf2_axi_arready,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RDATA" *) input  wire [511:0] m_rf2_axi_rdata,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RRESP" *) input  wire [1:0]  m_rf2_axi_rresp,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RLAST" *) input  wire        m_rf2_axi_rlast,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RVALID" *) input  wire        m_rf2_axi_rvalid,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RREADY" *) output wire        m_rf2_axi_rready
 );
-    dec_host #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8)) u (
+    dec_host #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2)) u (
         .clk(clk), .clk2x(clk2x), .phase(phase), .aresetn(aresetn),
         .s_axi_awaddr(s_axi_awaddr), .s_axi_awvalid(s_axi_awvalid), .s_axi_awready(s_axi_awready),
         .s_axi_wdata(s_axi_wdata), .s_axi_wstrb(s_axi_wstrb), .s_axi_wvalid(s_axi_wvalid), .s_axi_wready(s_axi_wready),
@@ -116,6 +132,7 @@ module dec_host_v #(
         .m_axi_arcache(m_axi_arcache), .m_axi_arprot(m_axi_arprot), .m_axi_arvalid(m_axi_arvalid), .m_axi_arready(m_axi_arready),
         .m_axi_rdata(m_axi_rdata), .m_axi_rresp(m_axi_rresp), .m_axi_rlast(m_axi_rlast), .m_axi_rvalid(m_axi_rvalid), .m_axi_rready(m_axi_rready),
         .m_rf_axi_araddr(m_rf_axi_araddr), .m_rf_axi_arlen(m_rf_axi_arlen), .m_rf_axi_arsize(m_rf_axi_arsize), .m_rf_axi_arburst(m_rf_axi_arburst), .m_rf_axi_arcache(m_rf_axi_arcache), .m_rf_axi_arprot(m_rf_axi_arprot), .m_rf_axi_arvalid(m_rf_axi_arvalid), .m_rf_axi_arready(m_rf_axi_arready), .m_rf_axi_rdata(m_rf_axi_rdata), .m_rf_axi_rresp(m_rf_axi_rresp), .m_rf_axi_rlast(m_rf_axi_rlast), .m_rf_axi_rvalid(m_rf_axi_rvalid), .m_rf_axi_rready(m_rf_axi_rready),
-        .m_rf_axi_awaddr(m_rf_axi_awaddr), .m_rf_axi_awlen(m_rf_axi_awlen), .m_rf_axi_awsize(m_rf_axi_awsize), .m_rf_axi_awburst(m_rf_axi_awburst), .m_rf_axi_awcache(m_rf_axi_awcache), .m_rf_axi_awprot(m_rf_axi_awprot), .m_rf_axi_awvalid(m_rf_axi_awvalid), .m_rf_axi_awready(m_rf_axi_awready), .m_rf_axi_wdata(m_rf_axi_wdata), .m_rf_axi_wstrb(m_rf_axi_wstrb), .m_rf_axi_wlast(m_rf_axi_wlast), .m_rf_axi_wvalid(m_rf_axi_wvalid), .m_rf_axi_wready(m_rf_axi_wready), .m_rf_axi_bresp(m_rf_axi_bresp), .m_rf_axi_bvalid(m_rf_axi_bvalid), .m_rf_axi_bready(m_rf_axi_bready)
+        .m_rf_axi_awaddr(m_rf_axi_awaddr), .m_rf_axi_awlen(m_rf_axi_awlen), .m_rf_axi_awsize(m_rf_axi_awsize), .m_rf_axi_awburst(m_rf_axi_awburst), .m_rf_axi_awcache(m_rf_axi_awcache), .m_rf_axi_awprot(m_rf_axi_awprot), .m_rf_axi_awvalid(m_rf_axi_awvalid), .m_rf_axi_awready(m_rf_axi_awready), .m_rf_axi_wdata(m_rf_axi_wdata), .m_rf_axi_wstrb(m_rf_axi_wstrb), .m_rf_axi_wlast(m_rf_axi_wlast), .m_rf_axi_wvalid(m_rf_axi_wvalid), .m_rf_axi_wready(m_rf_axi_wready), .m_rf_axi_bresp(m_rf_axi_bresp), .m_rf_axi_bvalid(m_rf_axi_bvalid), .m_rf_axi_bready(m_rf_axi_bready),
+        .m_rf2_axi_araddr(m_rf2_axi_araddr), .m_rf2_axi_arlen(m_rf2_axi_arlen), .m_rf2_axi_arsize(m_rf2_axi_arsize), .m_rf2_axi_arburst(m_rf2_axi_arburst), .m_rf2_axi_arcache(m_rf2_axi_arcache), .m_rf2_axi_arprot(m_rf2_axi_arprot), .m_rf2_axi_arvalid(m_rf2_axi_arvalid), .m_rf2_axi_arready(m_rf2_axi_arready), .m_rf2_axi_rdata(m_rf2_axi_rdata), .m_rf2_axi_rresp(m_rf2_axi_rresp), .m_rf2_axi_rlast(m_rf2_axi_rlast), .m_rf2_axi_rvalid(m_rf2_axi_rvalid), .m_rf2_axi_rready(m_rf2_axi_rready)
     );
 endmodule

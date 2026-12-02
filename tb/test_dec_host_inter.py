@@ -32,7 +32,7 @@ import obu_parser as op                                      # noqa: E402
 import host_regs as HR                                       # noqa: E402
 from host_regs import (R_START, HostDecoder, R_ID, R_CTRL, R_CFG, R_DMA_STATUS, CTRL_RST, DMA_FLUSH_BUSY, DMA_ERR, dma_regs, unpack_dma, plane_size)   # noqa: E402
 from axil import AxiLite                                     # noqa: E402
-from axi_mem import AxiMem                                   # noqa: E402
+from axi_mem import AxiMem, ReadRate                                   # noqa: E402
 
 FLUSH_BASE = 0x80_0000_0000                                  # frame fi's picture at FLUSH_BASE + fi * FLUSH_STRIDE (40-bit space), or buffer k of TS_POOL
 FLUSH_STRIDE = TI.SLOT_STRIDE
@@ -424,7 +424,13 @@ async def dec_host_inter_vs_model(dut):
         mem.slow = slow
     cocotb.start_soon(mem.run())
     cocotb.start_soon(mem.run_read())
-    cocotb.start_soon(mem.reader("m_rf_axi_").run_read())    # reference fetch's channel
+    # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
+    # clock> puts the controller's rate behind them (tb/axi_mem.py ReadRate)
+    global RF_READERS
+    RF_READERS = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
+    ReadRate.share(RF_READERS)
+    for r_ in RF_READERS:
+        cocotb.start_soon(r_.run_read())
     flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
     cocotb.start_soon(flush_w.run())
     dut.aresetn.value = 0
@@ -716,4 +722,8 @@ async def dec_host_inter_vs_model(dut):
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"
+    # the 64-byte read channels as the memory model saw them (K60-162): beats and reads a channel, clocks a beat waited
+    # for the controller's rate (TS_AXI_RATE; 0 with one channel and a rate of 1 or more)
+    dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)
+                  + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')}")
     dut._log.info(f"OK: {stats}")

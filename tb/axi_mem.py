@@ -3,9 +3,62 @@ on the 64-bit master, the frame state; 64 on reference fetch's, the picture flus
 a dict of bytes keyed by address, the read channels (run_read: INCR bursts of whole-bus beats out of the same dict:
 8 bytes on the 64-bit master, 64 on reference fetch's; reader() makes the second channel), and a read side for the testbench. Independent handshakes with random ready / valid gaps so
 the masters' back-pressure handling is exercised; one write burst at a time, reads up to TS_AXI_OUT ahead with
-TS_AXI_LAT cycles of latency (defaults 1 and 0)."""
+TS_AXI_LAT cycles of latency (defaults 1 and 0). ReadRate (TS_AXI_RATE) models the memory controller behind one or
+two 64-byte read channels as a shared rate of beats a clock (K60-162)."""
+import collections
+import os
 import random
+import cocotb
 from cocotb.triggers import ReadOnly, RisingEdge, Timer
+
+
+class ReadRate:
+    """The memory controller behind the 64-byte read channel(s), as a rate (K60-162): the bursts of every channel given
+    to it are served in the order their addresses were accepted (the controller answers one AXI ID in order), at no more
+    than `rate` beats a clock for all channels together (a token bucket that holds two beats at most); a served beat
+    goes to its channel, which hands it to the decoder as before, one beat a clock at most. The controller starts on a
+    burst TS_AXI_LAT - 3 clocks after its address (the channel still delivers no sooner than TS_AXI_LAT after it), so
+    with one channel and a rate of 1 or more the controller is always ahead of the delivery and the channel behaves
+    clock for clock as without this model (rate_waits stays 0: the proof, printed by the benches). Measured rates of
+    two channels on the memory twin (docs/reference-prefetch.md section 10.2): 1.38 beats a decoder clock at 80 MHz,
+    1.23 at 90; 2.0 = both channels at their own limit, no controller limit."""
+    def __init__(self, clk, rate, lat):
+        self.clk = clk
+        self.rate = float(rate)
+        self.lead = max(0, lat - 3)
+        self.order = collections.deque()    # [channel, beats left, first cycle it may be served]
+        self.tokens = 0.0
+        self.cycle = 0
+        self.served = 0
+
+    def accept(self, chan, length):
+        self.order.append([chan, length, self.cycle + self.lead])
+
+    async def run(self):
+        while True:
+            await RisingEdge(self.clk)
+            self.cycle += 1
+            self.tokens = min(2.0, self.tokens + self.rate)
+            while self.tokens >= 1.0 and self.order and self.cycle >= self.order[0][2]:
+                e = self.order[0]
+                e[0].issued += 1
+                e[1] -= 1
+                self.tokens -= 1.0
+                self.served += 1
+                if e[1] == 0:
+                    self.order.popleft()
+
+    @staticmethod
+    def share(readers):
+        """With TS_AXI_RATE=<beats a clock> set: one controller for these read channels (start before their
+        run_read()); returns it, or None without the variable (the channels then run as they always did)."""
+        if not os.environ.get("TS_AXI_RATE"):
+            return None
+        ctl = ReadRate(readers[0].clk, float(os.environ["TS_AXI_RATE"]), int(os.environ.get("TS_AXI_LAT", "0")))
+        for r in readers:
+            r.ctl = ctl
+        cocotb.start_soon(ctl.run())
+        return ctl
 
 
 class AxiMem:
@@ -21,6 +74,11 @@ class AxiMem:
         self.errors = []
         self.rng = random.Random(seed)
         self.stall = stall
+        self.ctl = None                     # ReadRate: the controller's rate shared with the other 64-byte read channel
+        self.issued = 0                     # read beats the controller has served this channel (ReadRate)
+        self.read_beats = 0
+        self.read_bursts = 0
+        self.rate_waits = 0                 # clocks a beat waited for the controller's rate (ReadRate)
         # a master may have only the write or only the read channels (ref_fetch: read only)
         for name in ("awready", "wready", "bvalid", "bresp", "arready", "rvalid", "rdata", "rresp", "rlast"):
             try:
@@ -122,9 +180,6 @@ class AxiMem:
         the U200's smartconnect does with n = 4 (measured on the memory twin, 2026-11-27, K60-110). TS_AXI_LAT=48 TS_AXI_OUT=16
         is the U200's XDMA / DDR4 path as measured on 2026-11-02 (docs/reference-prefetch.md): the configuration that
         shows what the pipelined ref_fetch buys; the default keeps the quick answers the suites always had."""
-        import collections
-        import os
-        import cocotb
         lat = int(os.environ.get("TS_AXI_LAT", "0"))
         out = max(1, int(os.environ.get("TS_AXI_OUT", "1")))
         s = self.sig
@@ -167,6 +222,8 @@ class AxiMem:
                     self.errors.append(f"read burst at 0x{addr:x} of {length} beats crosses 4 KB")
                 q.append((addr & ~(nb - 1), length, self.cycle))
                 last_ar = self.cycle
+                if self.ctl:
+                    self.ctl.accept(self, length)
 
         cocotb.start_soon(ticks())
         cocotb.start_soon(ar_side())
@@ -179,6 +236,9 @@ class AxiMem:
             while self.cycle < t0 + lat + (slow(a) if slow else 0):
                 await RisingEdge(self.clk)
             for i in range(length):
+                while self.ctl and self.issued <= self.read_beats:   # the controller has not served this beat yet
+                    self.rate_waits += 1
+                    await RisingEdge(self.clk)
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
                 data = 0
@@ -198,9 +258,9 @@ class AxiMem:
                 s("rvalid").value = 0
                 s("rlast").value = 0
                 a += nb
-                self.read_beats = getattr(self, "read_beats", 0) + 1
+                self.read_beats += 1
             self.in_flight = 0
-            self.read_bursts = getattr(self, "read_bursts", 0) + 1
+            self.read_bursts += 1
 
     def _get(self, a):
         """A byte for the read channel; with TS_MEM_FILL set, a read of a byte nobody wrote is logged (the first 24,

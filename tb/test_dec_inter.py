@@ -19,7 +19,7 @@ import seq_model as sm
 import superres_model as srm
 import cdf_map as M
 import obu_parser as op
-from axi_mem import AxiMem
+from axi_mem import AxiMem, ReadRate
 
 SLOT_BASE = 1 << 32                 # slot s, plane p at SLOT_BASE + s * SLOT_STRIDE + p * PLANE_STRIDE (40-bit addresses)
 # A plane must fit its window: the largest picture a build stores is (1 << FBX) x (1 << FBY) samples of 2 bytes, 512 MB
@@ -251,7 +251,12 @@ async def dec_inter_vs_model(dut):
     # ~5.5 clocks whatever TS_AXI_LAT says, which hid the wider lane on 2026-11-28, K60-114)
     mem = AxiMem(dut, dut.clk, seed=1, stall=float(os.environ.get("TS_AXI_STALL", "0.2")))
     cocotb.start_soon(mem.run_read())
-    cocotb.start_soon(mem.reader("m_rf_axi_").run_read())    # reference fetch's channel
+    # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
+    # clock> puts the controller's rate behind them (tb/axi_mem.py ReadRate)
+    rf_readers = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
+    ReadRate.share(rf_readers)
+    for r_ in rf_readers:
+        cocotb.start_soon(r_.run_read())
     dut.rst.value = 1
     TD.run_tile._perf_prev = None
     TD.perf_report._perf_prev = None

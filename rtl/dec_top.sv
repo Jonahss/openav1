@@ -21,7 +21,8 @@ module dec_top
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks too (128-line window rows, deeper mode-info rings)
     parameter int TE = 1,                     // tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
-    parameter int HW8 = 0                    // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
+    parameter int RCH2 = 0                   // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
 ) (
     input  logic              clk,
     input  logic              clk2x,             // 2x clk, phase-aligned (FRAME_URAM = 1 only; tie low otherwise)
@@ -90,6 +91,20 @@ module dec_top
     input  logic              m_rf_axi_rlast,
     input  logic              m_rf_axi_rvalid,
     output logic              m_rf_axi_rready,
+    // the chroma lane's reference fetch on a read channel of its own (RCH2 = 1; idle with 0), 64 bytes a beat (K60-162)
+    output logic [39:0]       m_rf2_axi_araddr,
+    output logic [7:0]        m_rf2_axi_arlen,
+    output logic [2:0]        m_rf2_axi_arsize,
+    output logic [1:0]        m_rf2_axi_arburst,
+    output logic [3:0]        m_rf2_axi_arcache,
+    output logic [2:0]        m_rf2_axi_arprot,
+    output logic              m_rf2_axi_arvalid,
+    input  logic              m_rf2_axi_arready,
+    input  logic [511:0]     m_rf2_axi_rdata,
+    input  logic [1:0]        m_rf2_axi_rresp,
+    input  logic              m_rf2_axi_rlast,
+    input  logic              m_rf2_axi_rvalid,
+    output logic              m_rf2_axi_rready,
     input  logic              tile_start,
     input  logic [TE-1:0]     eng_mask,            // engines of this tile row (0: engine 0, the header's columns)
     input  logic [TE*MIW-1:0] col_start,           // MiColStart / MiColEnd per engine
@@ -320,7 +335,7 @@ module dec_top
     logic [MIW-1:0] rc_col_start, rc_col_end;
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
-    recon_top #(.FBX(FBX), .FBY(FBY), .ML2R(FRAME_WIN > 0 ? 6 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
+    recon_top #(.FBX(FBX), .FBY(FBY), .ML2R(FRAME_WIN > 0 ? 6 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop, .tx_rel,
                                             .ev_par, .ev_taken, .nb_valid, .nb_blk, .nb_par, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .q_slot(q_slot_r), .q_addr, .q_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
@@ -334,7 +349,9 @@ module dec_top
                                             .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
                                             .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .cur_planes, .cur_fmt16, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
-                                            .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready));
+                                            .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
+                                            .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache), .m_axi2_arprot(m_rf2_axi_arprot),
+                                            .m_axi2_arvalid(m_rf2_axi_arvalid), .m_axi2_arready(m_rf2_axi_arready), .m_axi2_rdata(m_rf2_axi_rdata), .m_axi2_rresp(m_rf2_axi_rresp), .m_axi2_rlast(m_rf2_axi_rlast), .m_axi2_rvalid(m_rf2_axi_rvalid), .m_axi2_rready(m_rf2_axi_rready));
 
     // ---- the streaming filter chain's side of the shared stores (the chain itself is instantiated after the frame sequencer)
     localparam int FCW = FBX - 2;
@@ -503,7 +520,7 @@ module dec_top
     logic [8:0]  perf_tc;
     always_ff @(posedge clk) begin
         perf_tc <= {sb_pop,                                          // 63: superblock events popped
-                    m_rf_axi_arvalid && !m_rf_axi_arready,           // 62: reference fetch's read address waits for the memory
+                    (m_rf_axi_arvalid && !m_rf_axi_arready) || (m_rf2_axi_arvalid && !m_rf2_axi_arready),   // 62: reference fetch's read address waits for the memory (RCH2: on either channel)
                     m_axi_rvalid && m_axi_rready,                    // 61: the loaders' read beats (8 bytes each; reference fetch's 64-byte beats: PERF_SEL 64 + .., M_rf_beats)
                     m_axi_arvalid && !m_axi_arready,                 // 60: the loaders' read address waits for the memory
                     tile_busy,                                       // 59: clocks of the tile rows
