@@ -45,13 +45,20 @@ for k in range(0, days, step):
     dt = t0 + timedelta(days=k)
     o.append(f'<line x1="{X(dt):.1f}" x2="{X(dt):.1f}" y1="{H - B}" y2="{H - B + 5}" stroke="{ink2}" stroke-width="1"/>')
     o.append(f'<text x="{X(dt):.1f}" y="{H - B + 22}" font-size="13" fill="{ink2}" text-anchor="middle">{dt.strftime("%b")} {dt.day}</text>')
+# the names at the right edge: when the two lines end within a label's height of each other (K13: 40.2 and 39.7),
+# the upper name moves up and the lower one down so that both can be read
+end_y = {name: Y(sp[-1][1]) + 5 for sp, _, name in series}
+if len(end_y) == 2:
+    (na, ya), (nb, yb) = sorted(end_y.items(), key=lambda kv: kv[1])
+    if yb - ya < 16:
+        mid = (ya + yb) / 2; end_y[na] = mid - 8; end_y[nb] = mid + 8
 for sp, col, name in series:
     path = f"M{X(sp[0][0]):.1f},{Y(sp[0][1]):.1f}"
     for (ta, va, _), (tb, vb, _) in zip(sp, sp[1:]):
         path += f" L{X(tb):.1f},{Y(va):.1f} L{X(tb):.1f},{Y(vb):.1f}"
     if pts4:                                                 # both lines run to the right edge, where their names are
         path += f" L{X(t1):.1f},{Y(sp[-1][1]):.1f}"
-        o.append(f'<text x="{X(t1) + 8:.1f}" y="{Y(sp[-1][1]) + 5:.1f}" font-size="13" font-weight="700" fill="{ink}">{name}</text>')
+        o.append(f'<text x="{X(t1) + 8:.1f}" y="{end_y[name]:.1f}" font-size="13" font-weight="700" fill="{ink}">{name}</text>')
     o.append(f'<path d="{path}" fill="none" stroke="{col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
     for t, v, r in sp:
         o.append(f'<circle cx="{X(t):.1f}" cy="{Y(v):.1f}" r="5" fill="{col}" stroke="{surf}" stroke-width="2"><title>{r["id"]} {r["date_pt"]}: {v} fps{" unchecked (" + r["fps_checked"] + " checked)" if r["fps_unchecked"] else " checked"}. {r["what_changed"]}</title></circle>')
