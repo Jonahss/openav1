@@ -86,4 +86,6 @@ transpose memory's rotators (~15k) are untouched. Whole-decoder regressions run 
   column access; a cheaper transpose would need a different memory organisation.
 - The pack/unpack muxes (~5k) are the cost of five transform sizes in one engine.
 - Load/run/store of consecutive groups could overlap (the memory has separate read and write ports); the
-  wrapper is sequential per group today.
+  wrapper is sequential per group today. (2026-12-02, K60-135: they overlap in `itx2d` v6 on branch `itx-fast`, and
+  the cycle count above, G loads + L levels + 1 + G stores a group, holds for a pass of one group only; see
+  docs/itx-fast.md, which also proposes replacing this engine by unrolled networks.)
