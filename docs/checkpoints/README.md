@@ -40,6 +40,14 @@ the lightest clip. The lines stay as they are and the chart gets a third, in gre
 `clips_4k.csv`: 11.5 fps when first measured on 2026-11-29, 14.9 on K14. That is the number to move now; each time
 a line catches up, the next harder one is added beside it.
 
+**The music video's line** (2026-12-01). The first five 4K clips are the opening seconds of whatever a search
+returned: a trailer compilation's intro, two test videos' title screens, two video-game captures. Jonah watched them
+and asked for camera footage of real content. Of fourteen candidates he chose `taras-YGehldC-PA` (250 frames from 0:32
+of a music video, 8-bit, 60 fps, 51 kB a frame): the hardest of those the card's tile layout takes, 14.1 fps on K15.
+It is the violet line and the sixth clip of `bin/clips4k.sh`. The other candidates and how they were cut are in
+`clips_4k.csv`'s history only as far as they were measured; most 4K streams sampled that day (24 of 31) have eight
+tile columns, which a four-engine image does not take.
+
 `fps.png` plots the unchecked speed from C10 on and the checked speed before it (the dagger on C10 marks the change of
 measurement). It is drawn from the table: `python3 tools/checkpoints/chart.py docs/checkpoints` (SVG, and a PNG when a
 headless Chromium is found). The `label` column places the few annotations: `dx;dy;anchor;text` with `|` between lines.

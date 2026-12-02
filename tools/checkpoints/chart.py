@@ -21,24 +21,28 @@ pts4 = [(T(r["date_pt"]), float(r["fps_unchecked"] or r["fps_checked"]), r) for 
 # now (Jonah: keep the lines as they are and add one for the new top-line metric).
 fr = d / "clips_4k.csv"
 REAL = "4thTTlsnjFo"
+MUSIC = "taras-YGehldC-PA"                                   # camera footage (a music video); Jonah chose it 2026-12-01
 ptsr = [(T(r["date_pt"]), float(r["fps_unchecked"]), r) for r in csv.DictReader(open(fr)) if r["clip"] == REAL and r["fps_unchecked"]] if fr.exists() else []
 first_un = next((r["id"] for r in rows if r["fps_unchecked"]), None)     # the measurement changes here
 W, H = 1200, 675
 L, R, TOP, B = 70, 250, 96, 70
 t0 = D(pts[0][0].year, pts[0][0].month, pts[0][0].day)
-t1 = max(p[0] for p in pts + pts4 + ptsr) + timedelta(hours=15)
+ptsm = [(T(r["date_pt"]), float(r["fps_unchecked"]), r) for r in csv.DictReader(open(fr)) if r["clip"] == MUSIC and r["fps_unchecked"]] if fr.exists() else []
+t1 = max(p[0] for p in pts + pts4 + ptsr + ptsm) + timedelta(hours=15)
 top = max(v for _, v, _ in pts + pts4 + ptsr)
 ymax = 5 * (int(top * 1.08) // 5 + 1)
 X = lambda t: L + (W - L - R) * (t - t0).total_seconds() / (t1 - t0).total_seconds()
 Y = lambda v: H - B - (H - TOP - B) * v / ymax
 ink, ink2, grid, blue, orange, green, surf = "#0b0b0b", "#52514e", "#e4e3df", "#2a78d6", "#eb6834", "#1baf7a", "#fcfcfb"
-series = [(pts, blue, "1080p")] + ([(pts4, orange, "4K")] if pts4 else []) + ([(ptsr, green, "4K realistic")] if ptsr else [])
+violet = "#7b5cd6"
+series = [(pts, blue, "1080p")] + ([(pts4, orange, "4K")] if pts4 else []) + ([(ptsr, green, "4K realistic")] if ptsr else []) + ([(ptsm, violet, "4K music video")] if ptsm else [])
 o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">',
      f'<rect width="{W}" height="{H}" fill="{surf}"/>',
      f'<text x="{L}" y="40" font-size="24" font-weight="700" fill="{ink}">openav1 on the Alveo U200: decode speed</text>',
-     f'<text x="{L}" y="66" font-size="15" fill="{ink2}">Frames per second, card and host end to end: a 1080p clip' + (", a light 4K clip" if pts4 else "") + (" and, from Nov 29, a 4K clip at a streaming bitrate" if ptsr else "") + '</text>']
+     f'<text x="{L}" y="66" font-size="15" fill="{ink2}">Frames per second, card and host end to end: 1080p' + (", a light 4K clip" if pts4 else "") + (", from Nov 29 a 4K clip at a streaming bitrate" if ptsr else "") + (", from Dec 1 a 4K music video" if ptsm else "") + '</text>']
 for i, (_, col, name) in enumerate(series if pts4 else []):          # legend: two series are never told apart by colour alone
-    lx = W - R - 260 + 85 * i
+    lw = [28 + 7.6 * len(n) + 18 for _, _, n in series]      # each entry as wide as its name
+    lx = W - R - sum(lw) + sum(lw[:i])
     o.append(f'<line x1="{lx}" x2="{lx + 22}" y1="{TOP - 20}" y2="{TOP - 20}" stroke="{col}" stroke-width="2"/><circle cx="{lx + 11}" cy="{TOP - 20}" r="4" fill="{col}"/>')
     o.append(f'<text x="{lx + 28}" y="{TOP - 15}" font-size="13" fill="{ink2}">{name}</text>')
 for v in range(0, ymax + 1, 5):
@@ -73,6 +77,11 @@ if ptsr:                                                     # the new line's fi
     o.append(f'<text x="{X(ta) - 10:.1f}" y="{Y(va) + 20:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{va}</text>')
     if len(ptsr) > 1:
         o.append(f'<text x="{X(tb) - 12:.1f}" y="{Y(vb) - 10:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{vb}</text>')
+if ptsm:                                                     # the newest line starts as one dot: its value below it
+    (ta, va, _) = ptsm[0]
+    o.append(f'<text x="{X(ta) + 4:.1f}" y="{Y(va) + 26:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="middle">{va}</text>')
+    if len(ptsm) > 1:
+        o.append(f'<text x="{X(ptsm[-1][0]) - 12:.1f}" y="{Y(ptsm[-1][1]) + 22:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{ptsm[-1][1]}</text>')
 for t, v, r in pts + pts4:
     if not r["label"]:
         continue
