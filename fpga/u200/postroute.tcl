@@ -18,6 +18,10 @@ foreach step {{phys_opt_design -directive AggressiveExplore} {route_design -dire
     {*}$step
     puts "POSTROUTE after: WNS [wns]"
 }
+# and once more after those steps: a re-route for setup can leave a bitslice skew check failing that was clean before
+# it (u200-k4b290p-111a216, 2026-12-01: WNS -0.009 -> 0.009 by route_design -directive Explore, WPWS 0.000 -> -0.178)
+source $root/fpga/u200/skewfix.tcl
+puts "POSTROUTE end: WNS [wns]"
 write_checkpoint -force $out/postroute.dcp
 source $root/fpga/u200/reports.tcl
 file mkdir $out/proj/u200.runs/impl_1

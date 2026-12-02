@@ -12,6 +12,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 src=$1; sha=${src##*-}; img=u200-$2-$sha; out=$HOME/openav1-synth/$img
 dcp=$HOME/openav1-synth/$src/proj/u200.runs/impl_1/sys_wrapper_routed.dcp
+# a post-route image as the source (a repair that needs another pass): its checkpoint is postroute.dcp
+[ -f "$dcp" ] || dcp=$HOME/openav1-synth/$src/postroute.dcp
 [ -f "$dcp" ] || { echo "postroute.sh: no routed checkpoint $dcp" >&2; exit 1; }
 [ ! -e "$out" ] || { echo "postroute.sh: $out exists" >&2; exit 1; }
 # Vivado on the PATH here, as bin/image.sh does: launched through ramq twice without it (2026-12-01 06:41 and 21:05 UTC),
