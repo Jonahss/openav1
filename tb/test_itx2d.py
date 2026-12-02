@@ -44,6 +44,8 @@ async def fuzz_vs_model(dut):
     dut.coef_addr.value = 0
     dut.coef_data.value = 0
     dut.res_addr.value = 0
+    dut.res_off.value = 0; dut.res_flip.value = 0; dut.res_tw.value = 4
+    runs16 = 0
     dut.tx_sz.value = 0
     dut.tx_type.value = 0
     dut.bit_depth.value = 8
@@ -136,7 +138,22 @@ async def fuzz_vs_model(dut):
                 dut._log.error(f"mismatch rows {rows_h[:40]}{'...' if len(rows_h) > 40 else ''} cols {cols_h[:40]}{'...' if len(cols_h) > 40 else ''}")
                 raise AssertionError(f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} bd {bd} lossless {lossless}: "
                                      f"{len(bad)} mismatches, first {bad[:6]}")
+            # the run of 16 columns (K60-139): every offset the residual add can ask for, plain and mirrored, on two rows
+            for i in sorted({0, rng.randrange(h)}):
+                for off in range(-12, w, 4):
+                    for flip in (0, 1):
+                        dut.res_addr.value = i * 64; dut.res_off.value = off & 0xFF; dut.res_flip.value = flip; dut.res_tw.value = w
+                        await RisingEdge(dut.clk)
+                        await Timer(1, "ns")
+                        d16 = int(dut.res_data16.value); be = int(dut.res_be16.value)
+                        for ln in range(16):
+                            c = off + ln; inside = 0 <= c < w
+                            assert (be >> ln) & 1 == int(inside), f"tx_sz {tx_sz} row {i} off {off} flip {flip}: be16[{ln}] = {(be >> ln) & 1}"
+                            if inside:
+                                g = to_signed((d16 >> (ln * TW)) & ((1 << TW) - 1)); e = exp[i][w - 1 - c if flip else c]
+                                assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
+                        runs16 += 1
             good += 1
             checked += 1
             dut._log.info(f"tx_sz {tx_sz:2d} {w:2d}x{h:2d} type {tx_type:2d} bd {bd} ll {int(lossless)} ok in {ncyc} cycles")
-    dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model")
+    dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model; {runs16} runs of 16 columns read")

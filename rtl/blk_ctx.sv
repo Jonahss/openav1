@@ -103,7 +103,10 @@ module blk_ctx
         else if (al_we) al_ok[al_waddr] <= 1'b1;
     end
     // registers: left records, segment ids of the previous superblock row's last row, palettes, left levels
-    logic [16*REC_W-1:0] left_rec  [0:1];
+    // left_rec is flops by attribute: two words of 384 bits read three ways (both words in Q_RD, the merged one in
+    // W_LREC). Left to itself Vivado made distributed RAM of it, 768 RAM16X1D = 1,536 LUTs a tile engine for 768 bits
+    // (card image u200-k4bx80-3a22c6e, docs/footprint.md, K60-146).
+    (* ram_style = "registers" *) logic [16*REC_W-1:0] left_rec [0:1];
     logic [47:0]         seg_prev  [0:WORDS-1];
     // palette colour caches: one entry per 4x4 column (above) / row (left), written one entry per clock at block
     // end, read one entry per query. Four 1-D arrays so Vivado infers distributed RAM (as a 2-D array with two

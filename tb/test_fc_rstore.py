@@ -3,6 +3,8 @@ a plain picture kept by the test. Superblock rows are written one after another 
 (aligned groups of four with lane enables: whole groups, single samples, pairs; samples written twice), in a random
 order inside the row and for all planes; after each row random blocks of that row and of the rows the ring still
 holds are read back through the band interface (row0 + bk_row) and compared, all planes at once and one at a time.
+After a row's groups, writes of an aligned run of 16 samples with one enable a sample (we16, K60-139) go over parts
+of it, alone or beside a chroma-lane write when the run is luma.
 Env: RS_SEED, RS_ROWS (superblock rows, default 9: more than the ring), RS_W (luma width, default 144)."""
 import os
 import random
@@ -16,10 +18,10 @@ async def fc_rstore_vs_picture(dut):
     rng = random.Random(int(os.environ.get("RS_SEED", "1")))
     n_sb = int(os.environ.get("RS_ROWS", "9")); W = int(os.environ.get("RS_W", "144"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy"):
+    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0)
+    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -91,6 +93,24 @@ async def fc_rstore_vs_picture(dut):
                     await RisingEdge(dut.clk); await Timer(1, "ns")
             dut.we_c.value = 0; dut.we_d.value = 0
             dut.we.value = 0; dut.we_b.value = 0
+            # writes 16 samples wide over parts of the row: any plane alone, or luma beside a chroma-lane write
+            for _ in range(80):
+                p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p]); run = rng.randrange(pw[p] // 16)
+                be16 = rng.choice([0xFFFF, rng.randrange(1, 1 << 16), 0xF << (4 * rng.randrange(4)), 0x00FF, 0x0FF0])
+                d16 = [rng.getrandbits(12) for _ in range(16)]
+                dut.we16.value = 1; dut.be16.value = be16; dut.wplane16.value = p; dut.wx16.value = 16 * run + rng.randrange(16); dut.wy16.value = y
+                dut.wdata16.value = sum(v << (12 * i) for i, v in enumerate(d16))
+                for i in range(16):
+                    if (be16 >> i) & 1:
+                        pic[p][(y, 16 * run + i)] = d16[i]
+                stats["wide"] += 1
+                dut.we_c.value = 0; dut.we_d.value = 0
+                if p == 0 and rng.random() < 0.5:
+                    pc = rng.randrange(1, 3)
+                    drive((pc, rng.randrange(r * sbh[pc], (r + 1) * sbh[pc]), rng.randrange(pw[pc] // 4), rng.randrange(1, 16)), C, D)
+                    stats["wide_with_lane"] += 1
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+            dut.we16.value = 0; dut.we_c.value = 0; dut.we_d.value = 0
             # one clock for the write register to empty: the chain reads a band only after its reconstruction is over, and
             # the store stops the simulation on a read of a word still in that register
             await RisingEdge(dut.clk); await Timer(1, "ns")
@@ -126,5 +146,5 @@ async def fc_rstore_vs_picture(dut):
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000, stats
+    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000, stats
     dut._log.info(f"OK: {stats}")
