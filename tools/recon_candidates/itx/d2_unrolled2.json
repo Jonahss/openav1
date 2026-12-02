@@ -1,1 +1,0 @@
-{"name": "U2 unrolled, 2 levels a stage", "desc": "U with a register every second level", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 2, "adst": false}}}

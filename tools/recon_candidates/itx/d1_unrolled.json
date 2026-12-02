@@ -1,1 +1,1 @@
-{"name": "U unrolled DCT", "desc": "DCT passes through an unrolled network, one vector a clock, a register a level; ADST8/16 stay on the level engine (pipe)", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": false}}}
+{"name": "U unrolled DCT", "desc": "DCT passes through an unrolled network, one vector a clock, a register a level; ADST8 / ADST16 stay on the level engine (pipe)", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": false}}}

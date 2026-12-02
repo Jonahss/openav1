@@ -56,7 +56,7 @@
 //     pre-scale multipliers, written back to row 0 in 4 clocks.
 // In both cases every row of the Residual equals row 0; vflat makes the residual port read row 0 whatever row is asked.
 // The clocks of every block are held to the cost rule of tools/recon_whatif.py by tb/test_itx2d.py
-// (tools/recon_candidates/itx/rtl_itx2d.json).
+// (tools/recon_candidates/itx/c2_rtl_itx2d.json).
 //
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
@@ -439,7 +439,8 @@ module itx2d #(
     end
 
     // S_DC: the block whose only coefficient is (0, 0), DCT both ways. One multiplier, three steps:
-    //   0  dc_v = the coefficient, pre-scaled if the block is rectangular
+    //   (start: dc_v = the coefficient)
+    //   0  dc_v = Round2(2896 dc_v, 12) if the block is rectangular (the pre-scale)
     //   1  dc_v = the row pass: Round2(2896 dc_v, 12), clamped as the network's Hadamards clamp it (row range), then
     //      the row store's Round2 by rowShift and clamp to the column range
     //   2  dc_w = the column pass: Round2(2896 dc_v, 12), clamped (column range), then Round2 by 4; written to row 0
@@ -448,10 +449,9 @@ module itx2d #(
     assign rclip_lo = -(TW'(1) <<< (row_clamp - 5'd1));
     assign rclip_hi =  (TW'(1) <<< (row_clamp - 5'd1)) - TW'(1);
     always_comb begin
-        logic signed [TW-1:0]  mi, t;
+        logic signed [TW-1:0]  t;
         logic signed [TW+12:0] pp;
-        mi     = (fcnt == 2'd0) ? dc_x : dc_v;
-        pp     = mi * 13'sd2896;
+        pp     = dc_v * 13'sd2896;
         dc_r12 = TW'((pp + (TW+13)'(2048)) >>> 12);
         t      = (dc_r12 < rclip_lo) ? rclip_lo : (dc_r12 > rclip_hi) ? rclip_hi : dc_r12;
         t      = round2v(t, 3'(l_rowshift));
@@ -526,6 +526,7 @@ module itx2d #(
                     busy       <= 1'b1;
                     vflat      <= 1'b0;
                     fcnt       <= '0;
+                    dc_v       <= dc_x;
                     state      <= dc_ok ? S_DC : S_GSZ;
                 end
                 S_GSZ: begin                       // a pass begins: its counts from the latched parameters (one cycle)
@@ -620,7 +621,7 @@ module itx2d #(
                 // ---- the block of one coefficient (the chain above)
                 S_DC: begin
                     fcnt <= fcnt + 2'd1;
-                    if (fcnt == 2'd0) dc_v <= rect ? dc_r12 : dc_x;
+                    if (fcnt == 2'd0 && rect) dc_v <= dc_r12;
                     if (fcnt == 2'd1) dc_v <= dc_row;
                     if (fcnt == 2'd2) begin vflat <= 1'b1; state <= S_DONE; end
                 end

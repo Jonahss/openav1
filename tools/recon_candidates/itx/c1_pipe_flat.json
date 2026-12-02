@@ -1,1 +1,0 @@
-{"name": "P + F", "desc": "pipe and flat column", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_col_flat": 4}}

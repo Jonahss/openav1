@@ -1,0 +1,1 @@
+{"name": "B + H + 2 engines", "desc": "the above with two level engines", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 3, "itx_col_flat": 4, "itx_fixed": 1, "dq_tail": 0, "itx_engines": 2}}

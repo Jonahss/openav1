@@ -1,1 +1,1 @@
-{"name": "O1 overlap (K60-136 rule)", "desc": "the overlap rule of TO1_overlap.json: a group every max(G, 2 + L) clocks, one group as today", "include": ["../T_landed.json"], "rules": {"itx_overlap": 1}}
+{"name": "O1 overlap (K60-136 rule)", "desc": "the overlap rule of TO1_overlap.json: a group every max(G, levels + 3) clocks", "include": ["../T_landed.json"], "rules": {"itx_overlap": 1}}

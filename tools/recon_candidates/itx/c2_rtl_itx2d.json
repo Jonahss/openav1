@@ -1,0 +1,1 @@
+{"name": "B built (P + D + F)", "desc": "rtl/itx2d.sv v6 on branch itx-fast: tb/test_itx2d.py holds every block's clocks to these rules", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 3, "itx_col_flat": 4}}

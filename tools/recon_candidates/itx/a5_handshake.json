@@ -1,1 +1,1 @@
-{"name": "H handshake", "desc": "R_DQ_LAST2 and R_ITX_START gone (start with the last coefficient in flight), done raised with the last store: 1 clock outside the passes instead of 3", "include": ["../T_landed.json"], "rules": {"itx_fixed": 1, "dq_tail": 0}}
+{"name": "H handshake", "desc": "R_DQ_LAST2 and R_ITX_START gone (start while the last coefficient is in flight) and done raised with the last store: 1 clock outside the passes instead of 3; needs recon_top", "include": ["../T_landed.json"], "rules": {"itx_fixed": 1, "dq_tail": 0}}

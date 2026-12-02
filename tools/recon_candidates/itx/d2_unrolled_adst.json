@@ -1,0 +1,1 @@
+{"name": "UA unrolled DCT + ADST", "desc": "U with unrolled ADST8 / ADST16 networks too: no level engine left", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": true}}}

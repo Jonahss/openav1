@@ -72,6 +72,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  rows (the 32 pre-scale multipliers of the row load do it)
   "itx_dc":      clocks of both passes together for a block with eob = 1 and DCT in both directions (one value for
                  the whole block)
+  "itx_row_hidden": true: the row pass costs nothing (a bound for a design with a second engine and transpose memory
+                 that runs block n + 1's dequantisation and row pass under block n's column pass and add)
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
   "dq_tail":     how many of the one-clock states R_DQ_LAST2 and R_ITX_START remain (2 today)
   "edge_scale":  factor on R_EDGE
@@ -146,7 +148,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_fixed", "dq_tail"}
+             "itx_dc", "itx_fixed", "dq_tail", "itx_row_hidden"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -225,6 +227,9 @@ def itx_block(blk, rules, parts=False):
         for k in ("c_load", "c_levels", "c_store"):
             p[k] = np.where(m, 0.0, p[k])
         p["c_pfix"] = np.where(m, float(rules["itx_col_flat"]), p["c_pfix"])
+    if rules.get("itx_row_hidden"):
+        for k in ("r_load", "r_levels", "r_store", "r_pfix"):
+            p[k] = z
     whole = None
     if rules.get("itx_dc") is not None:
         whole = (eob == 1) & (rcls == 0) & (ccls == 0), float(rules["itx_dc"])

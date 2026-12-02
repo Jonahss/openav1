@@ -1,0 +1,1 @@
+{"name": "UA + D + F", "desc": "unrolled networks with the two shortcuts of the built block", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": true}, "itx_dc": 3, "itx_col_flat": 4}}

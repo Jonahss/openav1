@@ -1,1 +1,0 @@
-{"name": "P + F + D + H", "desc": "pipe, flat column, dc, handshake", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_col_flat": 4, "itx_dc": 6, "itx_fixed": 1, "dq_tail": 0}}

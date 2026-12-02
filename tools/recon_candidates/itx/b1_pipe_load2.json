@@ -1,1 +1,1 @@
-{"name": "P + load 2", "desc": "P with two vectors a clock into the engine (a second read port on the transpose memory)", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_load_k": 2}}
+{"name": "P + load 2", "desc": "P with two vectors a clock into the engine (a second read port and rotator on the transpose memory)", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_load_k": 2}}

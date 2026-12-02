@@ -3,7 +3,7 @@ transform types the spec allows for each. Env: ITX2D_ITERS per size (default 6),
 
 Every block's clocks from start to done are compared with the cost rule of tools/recon_whatif.py (itx_block, the
 function the whole-clip what-if uses) under the rules of ITX2D_RULES (a candidate file; default
-tools/recon_candidates/itx/rtl_itx2d.json, the design in rtl/itx2d.sv): R_ITX_W of the transform FSM is these clocks
+tools/recon_candidates/itx/c2_rtl_itx2d.json, the design in rtl/itx2d.sv): R_ITX_W of the transform FSM is these clocks
 plus two. A change to the block's timing must change that file in the same commit.
 """
 import os
@@ -23,7 +23,7 @@ import recon_whatif as rw  # noqa: E402
 
 TW = int(os.environ.get("ITX_TW", "20"))
 MASK = (1 << TW) - 1
-RULES_FILE = os.environ.get("ITX2D_RULES") or str(Path(__file__).resolve().parent.parent / "tools/recon_candidates/itx/rtl_itx2d.json")
+RULES_FILE = os.environ.get("ITX2D_RULES") or str(Path(__file__).resolve().parent.parent / "tools/recon_candidates/itx/c2_rtl_itx2d.json")
 RULES = rw.load_candidate(RULES_FILE)["rules"]
 
 

@@ -1,1 +1,0 @@
-{"name": "rtl/itx2d.sv", "desc": "the inverse transform block as it is in this tree (v6: pipelined engine pass, S_DC, S_FLAT): tb/test_itx2d.py holds every block's clocks to these rules", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_dc": 3, "itx_col_flat": 4}}
