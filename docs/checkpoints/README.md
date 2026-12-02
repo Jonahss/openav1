@@ -35,6 +35,11 @@ size class; read that table for a clip before using it to rank a design change. 
 2.1 M clocks (8-bit) or 3.6 M (10-bit) whatever they hold; frames over 20 kB are 84 % of `4thTTlsnjFo`'s time and
 there the one reconstruction stage is at work on transforms in 58 to 80 % of the clocks.
 
+**The realistic clip's line** (since 2026-12-01). On K14 the first 4K line reached the 1080p one: 40.0 against 40.3 fps, on
+the lightest clip. The lines stay as they are and the chart gets a third, in green, for `4thTTlsnjFo` from
+`clips_4k.csv`: 11.5 fps when first measured on 2026-11-29, 14.9 on K14. That is the number to move now; each time
+a line catches up, the next harder one is added beside it.
+
 `fps.png` plots the unchecked speed from C10 on and the checked speed before it (the dagger on C10 marks the change of
 measurement). It is drawn from the table: `python3 tools/checkpoints/chart.py docs/checkpoints` (SVG, and a PNG when a
 headless Chromium is found). The `label` column places the few annotations: `dx;dy;anchor;text` with `|` between lines.

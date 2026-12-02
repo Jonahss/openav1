@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">
 <rect width="1200" height="675" fill="#fcfcfb"/>
 <text x="70" y="40" font-size="24" font-weight="700" fill="#0b0b0b">openav1 on the Alveo U200: decode speed</text>
-<text x="70" y="66" font-size="15" fill="#52514e">Frames per second, card and host end to end: one 1080p clip (548 frames) and one 4K clip (248 frames)</text>
-<line x1="800" x2="822" y1="76" y2="76" stroke="#2a78d6" stroke-width="2"/><circle cx="811" cy="76" r="4" fill="#2a78d6"/>
-<text x="828" y="81" font-size="13" fill="#52514e">1080p</text>
-<line x1="880" x2="902" y1="76" y2="76" stroke="#eb6834" stroke-width="2"/><circle cx="891" cy="76" r="4" fill="#eb6834"/>
-<text x="908" y="81" font-size="13" fill="#52514e">4K</text>
+<text x="70" y="66" font-size="15" fill="#52514e">Frames per second, card and host end to end: a 1080p clip, a light 4K clip and, from Nov 29, a 4K clip at a streaming bitrate</text>
+<line x1="690" x2="712" y1="76" y2="76" stroke="#2a78d6" stroke-width="2"/><circle cx="701" cy="76" r="4" fill="#2a78d6"/>
+<text x="718" y="81" font-size="13" fill="#52514e">1080p</text>
+<line x1="775" x2="797" y1="76" y2="76" stroke="#eb6834" stroke-width="2"/><circle cx="786" cy="76" r="4" fill="#eb6834"/>
+<text x="803" y="81" font-size="13" fill="#52514e">4K</text>
+<line x1="860" x2="882" y1="76" y2="76" stroke="#1baf7a" stroke-width="2"/><circle cx="871" cy="76" r="4" fill="#1baf7a"/>
+<text x="888" y="81" font-size="13" fill="#52514e">4K realistic</text>
 <line x1="70" x2="950" y1="605.0" y2="605.0" stroke="#e4e3df" stroke-width="1"/>
 <text x="60" y="610.0" font-size="13" fill="#52514e" text-anchor="end">0</text>
 <line x1="70" x2="950" y1="548.4" y2="548.4" stroke="#e4e3df" stroke-width="1"/>
@@ -79,6 +81,14 @@
 <circle cx="914.1" cy="229.5" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"><title>K12 2026-12-01 00:12: 33.2 fps unchecked (24.6 checked). the reconstruction stage waits less and is smaller: transform sizes for the loop filter are written a row of 4x4 units a clock (the wait for that write falls from 150,053,717 to 4,422,379 clocks over the clip), the inverse transform runs its row pass only over rows that hold a coefficient, the reference fetchers' line buffers are LUT memories instead of flip-flops (764,820 to 748,232 LUTs), and key frames take their default CDF rows from the card's memory instead of 13,509 register writes; the stage's own clocks fall to 0.31 of before on this clip, the frame from 28.1 to 27.0 ms: the stage was not what held it. Placement: the PCIe box is exclusive and the DDR4 controller is held in its three clock regions</title></circle>
 <circle cx="932.9" cy="155.9" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"><title>K13 2026-12-01 17:19: 39.7 fps unchecked (28.0 checked). finished pictures are written to memory 64 bytes a beat on the 512-bit port instead of 8 (rf_ddr_bridge got a write side), and the frame-state writer no longer waits for that write: a near-empty frame of this 8-bit clip falls from 2,044,716 to 1,664,776 clocks, a 10-bit one from 3,495,572 to 1,884,817; two cuts of CDEF's per-column overhead; the image is the routed build repaired after routing (a skew check between two inputs of a DDR4 interface cell, now repaired in every build: fpga/u200/skewfix.tcl)</title></circle>
 <circle cx="933.5" cy="152.6" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"><title>K14 2026-12-01 17:55: 40.0 fps unchecked (28.2 checked). the residual add reads, adds and writes an aligned run of 16 samples a clock instead of 4 (frame memory in four column-phase banks, its two mirrors and the transform read-out follow): on the realistic clip 4thTTlsnjFo the residual add falls from 16.1 % to 4.7 % of reconstruction's clocks and the clip from 13.5 to 14.9 fps; three size reductions that change no sample (the CDEF index table of the mode-info store as LUT memories, no data gating at the frame memories' UltraRAMs, a context table as flip-flops): 753,234 to 729,107 LUTs routed, timing slack 0.002 to 0.021 ns</title></circle>
+<text x="958.0" y="441.5" font-size="13" font-weight="700" fill="#0b0b0b">4K realistic</text>
+<path d="M869.6,474.9 L914.1,474.9 L914.1,461.3 L932.9,461.3 L932.9,452.3 L933.5,452.3 L933.5,436.5 L950.0,436.5" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="869.6" cy="474.9" r="5" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"><title>K11 2026-11-29 07:42: 11.5 fps unchecked (2.9 checked). 4thTTlsnjFo</title></circle>
+<circle cx="914.1" cy="461.3" r="5" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"><title>K12 2026-12-01 00:12: 12.7 fps unchecked (3.1 checked). 4thTTlsnjFo</title></circle>
+<circle cx="932.9" cy="452.3" r="5" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"><title>K13 2026-12-01 17:19: 13.5 fps unchecked (3.1 checked). 4thTTlsnjFo</title></circle>
+<circle cx="933.5" cy="436.5" r="5" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"><title>K14 2026-12-01 17:55: 14.9 fps unchecked (3.1 checked). 4thTTlsnjFo</title></circle>
+<text x="859.6" y="494.9" font-size="15" font-weight="700" fill="#0b0b0b" text-anchor="end">11.5</text>
+<text x="921.5" y="426.5" font-size="15" font-weight="700" fill="#0b0b0b" text-anchor="end">14.9</text>
 <text x="118.1" y="596.4" font-size="15" font-weight="700" fill="#0b0b0b" text-anchor="start">1.2</text>
 <text x="158.6" y="596.4" font-size="12.5" fill="#52514e">first full clip on the card</text>
 <text x="95.0" y="519.1" font-size="15" font-weight="700" fill="#0b0b0b" text-anchor="start">3.0</text>

@@ -16,23 +16,29 @@ pts = [(T(r["date_pt"]), float(r["fps_unchecked"] or r["fps_checked"]), r) for r
 f4 = d / "checkpoints_4k.csv"
 rows4 = list(csv.DictReader(open(f4))) if f4.exists() else []
 pts4 = [(T(r["date_pt"]), float(r["fps_unchecked"] or r["fps_checked"]), r) for r in rows4 if r["fps_unchecked"] or r["fps_checked"]]
+# The realistic 4K clip (clips_4k.csv, 4thTTlsnjFo, measured since 2026-11-29) is a third line since 2026-12-01: the
+# first 4K line reached the 1080p one on the lightest clip, and the clip at a streaming bitrate is the number to move
+# now (Jonah: keep the lines as they are and add one for the new top-line metric).
+fr = d / "clips_4k.csv"
+REAL = "4thTTlsnjFo"
+ptsr = [(T(r["date_pt"]), float(r["fps_unchecked"]), r) for r in csv.DictReader(open(fr)) if r["clip"] == REAL and r["fps_unchecked"]] if fr.exists() else []
 first_un = next((r["id"] for r in rows if r["fps_unchecked"]), None)     # the measurement changes here
 W, H = 1200, 675
 L, R, TOP, B = 70, 250, 96, 70
 t0 = D(pts[0][0].year, pts[0][0].month, pts[0][0].day)
-t1 = max(p[0] for p in pts + pts4) + timedelta(hours=15)
-top = max(v for _, v, _ in pts + pts4)
+t1 = max(p[0] for p in pts + pts4 + ptsr) + timedelta(hours=15)
+top = max(v for _, v, _ in pts + pts4 + ptsr)
 ymax = 5 * (int(top * 1.08) // 5 + 1)
 X = lambda t: L + (W - L - R) * (t - t0).total_seconds() / (t1 - t0).total_seconds()
 Y = lambda v: H - B - (H - TOP - B) * v / ymax
-ink, ink2, grid, blue, orange, surf = "#0b0b0b", "#52514e", "#e4e3df", "#2a78d6", "#eb6834", "#fcfcfb"
-series = [(pts, blue, "1080p")] + ([(pts4, orange, "4K")] if pts4 else [])
+ink, ink2, grid, blue, orange, green, surf = "#0b0b0b", "#52514e", "#e4e3df", "#2a78d6", "#eb6834", "#1baf7a", "#fcfcfb"
+series = [(pts, blue, "1080p")] + ([(pts4, orange, "4K")] if pts4 else []) + ([(ptsr, green, "4K realistic")] if ptsr else [])
 o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif">',
      f'<rect width="{W}" height="{H}" fill="{surf}"/>',
      f'<text x="{L}" y="40" font-size="24" font-weight="700" fill="{ink}">openav1 on the Alveo U200: decode speed</text>',
-     f'<text x="{L}" y="66" font-size="15" fill="{ink2}">Frames per second, card and host end to end: one 1080p clip (548 frames)' + (" and one 4K clip (248 frames)" if pts4 else "") + '</text>']
+     f'<text x="{L}" y="66" font-size="15" fill="{ink2}">Frames per second, card and host end to end: a 1080p clip' + (", a light 4K clip" if pts4 else "") + (" and, from Nov 29, a 4K clip at a streaming bitrate" if ptsr else "") + '</text>']
 for i, (_, col, name) in enumerate(series if pts4 else []):          # legend: two series are never told apart by colour alone
-    lx = W - R - 150 + 80 * i
+    lx = W - R - 260 + 85 * i
     o.append(f'<line x1="{lx}" x2="{lx + 22}" y1="{TOP - 20}" y2="{TOP - 20}" stroke="{col}" stroke-width="2"/><circle cx="{lx + 11}" cy="{TOP - 20}" r="4" fill="{col}"/>')
     o.append(f'<text x="{lx + 28}" y="{TOP - 15}" font-size="13" fill="{ink2}">{name}</text>')
 for v in range(0, ymax + 1, 5):
@@ -48,10 +54,10 @@ for k in range(0, days, step):
 # the names at the right edge: when the two lines end within a label's height of each other (K13: 40.2 and 39.7),
 # the upper name moves up and the lower one down so that both can be read
 end_y = {name: Y(sp[-1][1]) + 5 for sp, _, name in series}
-if len(end_y) == 2:
-    (na, ya), (nb, yb) = sorted(end_y.items(), key=lambda kv: kv[1])
-    if yb - ya < 16:
-        mid = (ya + yb) / 2; end_y[na] = mid - 8; end_y[nb] = mid + 8
+order = sorted(end_y, key=end_y.get)
+for a, b in zip(order, order[1:]):
+    if end_y[b] - end_y[a] < 16:
+        mid = (end_y[a] + end_y[b]) / 2; end_y[a] = mid - 8; end_y[b] = mid + 8
 for sp, col, name in series:
     path = f"M{X(sp[0][0]):.1f},{Y(sp[0][1]):.1f}"
     for (ta, va, _), (tb, vb, _) in zip(sp, sp[1:]):
@@ -61,7 +67,12 @@ for sp, col, name in series:
         o.append(f'<text x="{X(t1) + 8:.1f}" y="{end_y[name]:.1f}" font-size="13" font-weight="700" fill="{ink}">{name}</text>')
     o.append(f'<path d="{path}" fill="none" stroke="{col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
     for t, v, r in sp:
-        o.append(f'<circle cx="{X(t):.1f}" cy="{Y(v):.1f}" r="5" fill="{col}" stroke="{surf}" stroke-width="2"><title>{r["id"]} {r["date_pt"]}: {v} fps{" unchecked (" + r["fps_checked"] + " checked)" if r["fps_unchecked"] else " checked"}. {r["what_changed"]}</title></circle>')
+        o.append(f'<circle cx="{X(t):.1f}" cy="{Y(v):.1f}" r="5" fill="{col}" stroke="{surf}" stroke-width="2"><title>{r["id"]} {r["date_pt"]}: {v} fps{" unchecked (" + r["fps_checked"] + " checked)" if r["fps_unchecked"] else " checked"}. {r.get("what_changed", r.get("clip", ""))}</title></circle>')
+if ptsr:                                                     # the new line's first and latest value, beside their dots
+    (ta, va, _), (tb, vb, _) = ptsr[0], ptsr[-1]
+    o.append(f'<text x="{X(ta) - 10:.1f}" y="{Y(va) + 20:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{va}</text>')
+    if len(ptsr) > 1:
+        o.append(f'<text x="{X(tb) - 12:.1f}" y="{Y(vb) - 10:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{vb}</text>')
 for t, v, r in pts + pts4:
     if not r["label"]:
         continue
