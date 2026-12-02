@@ -48,6 +48,9 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  position < eob touches), rows below it are masked as zero, not stored (today rows >= 32 are stored
                  as zeros at one clock a row); the column pass is unchanged (spec order: the row pass output is dense)
   "itx_pass_scale": {"32": f, "64": f}: a pass whose vectors have length N costs f times today's
+  "itx_overlap": k (rows a clock in and out of the engine, 1 or more): the engine pass as a three-stage pipeline, a
+                 group loading while the one before is in the engine and the one before that is stored: a group
+                 every max(ceil(G / k), 2 + L) clocks after the first (G rows a group), not G + 2 + L + G
   "itx_dc_only": clocks of R_ITX_W for blocks with eob = 1 (a fixed cost; today itx2d + 2)
   "edge_scale":  factor on R_EDGE
   "add_px":      pixels a clock in R_ADD (4 today)
@@ -119,7 +122,7 @@ def load_candidate(path, seen=None):
     for inc in c.get("include", []):
         rules.update(load_candidate(path.parent / inc, seen)["rules"])
     rules.update(c.get("rules", {}))
-    known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "edge_scale", "add_px", "miw"}
+    known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -130,7 +133,7 @@ BASELINE = dict(name="today", desc="today's design (u200-k4rb80-3bc7c9a)", rules
 
 
 # ------------------------------------------------------------------------------------------------- cost model
-def itx_pass(n_pts, cls, count, real, scale):
+def itx_pass(n_pts, cls, count, real, scale, overlap=None):
     """clocks of one itx2d pass (vectors of length n_pts), arrays in, array out"""
     stream = (cls >= 2) | ((cls == 1) & (n_pts == 4))
     g = 64 // n_pts
@@ -139,6 +142,10 @@ def itx_pass(n_pts, cls, count, real, scale):
         lat[(cls == c) & (n_pts == n)] = v
     zero = count - real
     eng = -(-real // g) * (2 + lat) + 2 * real + (-(-zero // g)) + zero
+    if overlap:
+        ng = -(-real // g)
+        io = -(-np.minimum(g, np.maximum(real, 1)) // int(overlap))       # clocks to load (or store) a group
+        eng = np.where(real > 0, (ng - 1) * np.maximum(io, 2 + lat) + io + (2 + lat) + io, 0) + (-(-zero // g)) + zero
     out = np.where(stream, count + 5, eng).astype(np.float64)
     if scale:
         for n, f in scale.items():
@@ -210,7 +217,8 @@ def block_costs(blk, meta, rules):
     if rules.get("itx_rows", "all") == "extent":
         real_r = np.minimum(real_r, np.maximum(blk["rext"], 1))
         count_r = real_r                       # rows below the extent are masked, not stored
-    itx = 1 + itx_pass(w, rcls, count_r, real_r, scale) + itx_pass(h, ccls, w, w, scale)
+    ovl = rules.get("itx_overlap")
+    itx = 1 + itx_pass(w, rcls, count_r, real_r, scale, ovl) + itx_pass(h, ccls, w, w, scale, ovl)
     itx_w = itx + 2
     if rules.get("itx_dc_only") is not None:
         itx_w = np.where(eob == 1, float(rules["itx_dc_only"]), itx_w)
