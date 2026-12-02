@@ -22,8 +22,10 @@
 #     (default 86400); a run stopped by it still leaves its snapshots.
 #
 #   whatif_frame.sh --ramq <name> <any form above>
-#     The same through ramq (kind sim, width 1, 4 GB reserved: the card form measured 0.9-2.0 GB peak, sf-kf13smoke,
-#     sf-kf13-g60, sf-kf13-4tt0, 2026-11-30), detached, output in logs/<name>.ramq.log; then `ramq wait <name>`.
+#     The same through ramq (kind sim, width 1, 16 GB reserved: a 4K inter frame deep in a clip grows to 14-16 GB once
+#     the RTL frame starts, 4thTTlsnjFo frame 12 and a-KVphGrfgQ frame 17, 2026-12-02; at the 4 GB reserved before,
+#     eighteen runs started together and ramq killed seven at their ceilings, K60-162), detached, output in
+#     logs/<name>.ramq.log; then `ramq wait <name>`, and `ramq events` for a kill and retry before trusting a result.
 #
 #   whatif_frame.sh <frame> <tag> <axi_lat> <ring> [VAR=value ...]
 #     dec_top at FBX=11 FBY=11 TE=2 (test_dec_inter) on the 1080p clip or TS_IVF=<clip> (e.g. from bin/crop_clip.sh),
@@ -35,7 +37,7 @@ mkdir -p logs
 if [ "${1:-}" = "--ramq" ]; then
     [ $# -ge 3 ] || { echo "usage: whatif_frame.sh --ramq <name> <form> ..." >&2; exit 2; }
     name=$2; shift 2
-    exec bash -lc "ramq run sim --name $(printf %q "$name") --width 1 --base-gb 4 --per-worker-gb 0 --detach \
+    exec bash -lc "ramq run sim --name $(printf %q "$name") --width 1 --base-gb 16 --per-worker-gb 0 --detach \
         --log $(printf %q "$W/logs/$name.ramq.log") -- $(printf '%q ' "$W/bin/whatif_frame.sh" "$@")"
 fi
 if [ "${1:-}" = "--card" ]; then
