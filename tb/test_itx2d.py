@@ -80,6 +80,7 @@ async def fuzz_vs_model(dut):
 
     checked = 0
     clocks = 0
+    paths = {"dc": 0, "flat": 0, "several groups": 0, "one group / stream": 0}
     sizes = [int(x) for x in os.environ.get("ITX2D_SIZES", "").split(",") if x] or list(range(19))
     only_types = [int(x) for x in os.environ.get("ITX2D_TYPES", "").split(",") if x]
     for tx_sz in sizes:
@@ -99,8 +100,11 @@ async def fuzz_vs_model(dut):
             density = rng.choice([0.05, 0.3, 1.0])
             # the non-zero extent: the whole block, or only its first rows and columns as a low eob leaves them (the
             # row pass runs the written rows only and the memory keeps the previous block's rows below them), or nothing
-            ext_h = rng.choice([nz_h, nz_h, 1, 2, 3, 4, 8, 0])
+            # (5, 12, 20, 31: a last group that is not full; one coefficient at (0, 0): the scalar chain, S_DC)
+            ext_h = rng.choice([nz_h, nz_h, 1, 1, 2, 3, 4, 8, 0, 5, 12, 20, 31])
             ext_w = rng.choice([nz_w, nz_w, 1, 2, 4, 8])
+            if rng.random() < 0.12:
+                ext_h = ext_w = 1; density = 1.0
             for i in range(min(nz_h, ext_h)):
                 for j in range(min(nz_w, ext_w)):
                     if rng.random() < density:
@@ -179,6 +183,16 @@ async def fuzz_vs_model(dut):
                                 assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
                         runs16 += 1
             want = rule_clocks(tx_sz, tx_type, lossless, deq)
+            nzrows = [i for i in range(h) if any(deq[i])]
+            row_dct, col_dct = tx_type in m.ROW_DCT, tx_type in m.COL_DCT
+            if not lossless and row_dct and col_dct and all(not deq[i][j] for i in range(h) for j in range(w) if (i, j) != (0, 0)):
+                paths["dc"] += 1
+            elif not lossless and col_dct and nzrows in ([], [0]) and w <= 32:
+                paths["flat"] += 1
+            elif not lossless and (len(nzrows) and max(nzrows) + 1 > 64 // w or w > 64 // h):
+                paths["several groups"] += 1
+            else:
+                paths["one group / stream"] += 1
             assert ncyc == want, (f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} ll {int(lossless)} rows written {ext_h}: {ncyc} clocks, "
                                   f"the cost rule ({Path(RULES_FILE).name}) says {want}")
             good += 1
@@ -186,4 +200,4 @@ async def fuzz_vs_model(dut):
             clocks += ncyc
             dut._log.info(f"tx_sz {tx_sz:2d} {w:2d}x{h:2d} type {tx_type:2d} bd {bd} ll {int(lossless)} ok in {ncyc} cycles")
     dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model and the cost rule of {Path(RULES_FILE).name} "
-                  f"({clocks} clocks); {runs16} runs of 16 columns read")
+                  f"({clocks} clocks); {runs16} runs of 16 columns read; paths {paths}")

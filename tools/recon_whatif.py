@@ -68,7 +68,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "itx_unrolled": {"stage": 1 or 2, "adst": true or false}: DCT passes (and ADST8 / ADST16 with "adst") through an
                  unrolled network, one vector a clock like today's stream passes: count + 4 + ceil(Lv / stage)
   "itx_col_flat": clocks of the column pass of a block whose coefficients are all in row 0 (rext = 1) with a DCT
-                 column transform: every column is Round2(2896 x, 12) of its one input, the same for all rows
+                 column transform and w <= 32: every column is Round2(2896 x, 12) of its one input, the same for all
+                 rows (the 32 pre-scale multipliers of the row load do it)
   "itx_dc":      clocks of both passes together for a block with eob = 1 and DCT in both directions (one value for
                  the whole block)
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
@@ -220,7 +221,7 @@ def itx_block(blk, rules, parts=False):
         p["r_" + ("pfix" if k == "fixed" else k)] = rp[k].astype(float)
         p["c_" + ("pfix" if k == "fixed" else k)] = cp[k].astype(float)
     if rules.get("itx_col_flat") is not None:                              # rows below 0 hold nothing, DCT columns
-        m = (real_r == 1) & (ccls == 0)
+        m = (real_r == 1) & (ccls == 0) & (w <= 32)
         for k in ("c_load", "c_levels", "c_store"):
             p[k] = np.where(m, 0.0, p[k])
         p["c_pfix"] = np.where(m, float(rules["itx_col_flat"]), p["c_pfix"])
