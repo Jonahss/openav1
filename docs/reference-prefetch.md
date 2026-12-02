@@ -414,3 +414,111 @@ products: 4.215 ns, 17 levels -> 4.637 ns, 18 levels (the warp taps).
 into an image but has only been run with `--print`. What the two what-ifs point at next is the read path (rows in
 flight: `REF_RING`, the latency, the two lanes sharing a channel), which a what-if of this same frame with `HW8=1
 REF_RING=32` would measure before any RTL.
+
+## 10. The read channel (2026-12-02, K60-162)
+
+**Why.** On the card (`u200-k4b490-5e4978b`, 90 MHz, `~/measure4k/recon_<clip>_u200-k4b490-5e4978b.csv`) the
+reference read channel carries a beat in 45.8 % of the clocks of `4thTTlsnjFo` frames 2-40 (80,941,015 beats in
+176,667,951 clocks; frame 13: 84.0 %) and in 75.7 % of `a-KVphGrfgQ`'s (82,071,936 in 108,461,298; frame 17: 91.6 %).
+Section 9 found the read path to be the pace of a patch once the writer was fast. Three questions, all answered with
+measurements; nothing below is an estimate. Scripts: `bin/memtwin.sh` (with `bridge2`, `tools/memtwin/README.md`),
+`tools/memtwin/readch_patterns.py`, `tools/readch_census.py`. Run files: atium `~/fork/run20/q*.res`, `cen-*.log`.
+
+**The traffic the twin plays.** `tools/readch_census.py` replays recon_top's strip loop and ref_fetch's row and burst
+rules over the syntax model (no reconstruction). Its beat count equals the card's `M_rf_beats` on every one of frames
+2-40 of both clips (39 + 39 frames, integer equality); its read count is 1.0006 and 1.0035 times `M_rf_reads` (the
+picture bases are assumed 4 KB aligned, so a few more or fewer rows split at 4 KB). The twin's census patterns are
+6,000 consecutive bursts of frame 12 (`rows_4tt12`: bursts 400,000 on, 19,859 beats, 3.31 a burst, 3,122 of them
+the chroma lane's; `rows_akv12`: bursts 300,000 on, 19,918 beats), and `rlc10`: 60 synthetic 64-wide patches,
+luma and chroma rows interleaved (6,716 reads, 18,883 beats). Every run below offers addresses back to back
+(`+B2B=1`); "clocks" are decoder clocks unless said; beats a clock = beats / clocks from the first address taken to
+the last beat (`RESULT ... throughput` line).
+
+### 10.1 One read channel as built (`memtwin.sh bridge`: rf_ddr_bridge, the controller, its DDR4 model)
+
+| pattern | reads outstanding | 80 MHz | 90 MHz | latency a read (80 MHz, luma / chroma lane) |
+|---|---:|---:|---:|---|
+| `rlc10` | 16 | 0.979 | 0.947 | 48.8 / 37.7 |
+| `rlc10` | 32 | 0.999 | 0.998 | 93.2 / 80.9 |
+| `rlc10` | 64 | 0.999 | 0.999 | 159.6 / 154.0 (address waits 1.47 / 1.80 a read) |
+| `rows_4tt12` | 16 | 0.995 | | 57.9 / 46.8 |
+| `rows_4tt12` | 32 | 0.999 | 0.999 | 114.8 / 95.3 |
+| `rows_akv12` | 32 | 0.999 | 0.997 | 116.4 / 94.4 |
+
+The controller alone (`memtwin.sh direct`, the player in the controller's 300 MHz clock, 64 outstanding) takes the
+same traffic at 0.434 beats a controller clock (`rows_4tt12`: 19,859 beats in 45,733 clocks) and 0.428 (`rlc10`),
+which is 1.63 beats a decoder clock at 80 MHz and 1.45 at 90.
+
+So: **yes, one beat a decoder clock is reached** (0.999 from 32 reads outstanding on; the card's fetchers can have 2
+x 16 rows in flight). The limit is the decoder side of the bridge: its data FIFO hands the 512-bit port one beat a
+decoder clock, and the controller has more to give (1.63 / 1.45 a decoder clock). The clock crossing costs latency,
+not rate: with more reads in flight the beats wait in the data FIFO (latency 49 -> 93 -> 160 clocks from 16 to 32 to
+64 outstanding at the same rate). At 64 outstanding the bridge's credit (128 beats) holds addresses back, at no cost.
+The card's 91.6 % (a-KVphGrfgQ frame 17) is that same ceiling seen through a whole frame.
+
+### 10.2 Two read channels (`memtwin.sh bridge2`: a channel per fetcher)
+
+What has to exist (built for the bench as `tools/memtwin/rf_ddr_bridge2.sv`, not decoder RTL): a second address FIFO
+(decoder -> controller clock) and a second 128-beat data FIFO (controller -> decoder clock, 513 bits wide, block
+RAM) with its own credit; three sources taking turns for the controller's address register (channel 0, channel 1,
+the smartconnect); and an owner FIFO (256 x 1 bit, controller clock) because both channels use AXI ID 1: the
+controller answers one ID in order, so the owner of the burst at the head says which data FIFO a beat goes to. No
+change to the controller IP (ID width stays 1, ordering "Normal" answers one ID in order). Decoder side: recon_top's
+`rf_axi_mux` goes, and its two fetchers' read masters (u_rf, u_lb/u_rf) each get a port up through dec_top and
+dec_host to the shell. A wider ID (2 bits) would let the controller route without the owner FIFO but means
+regenerating the controller IP; not needed.
+
+Checked both ways: `memtwin.sh bridge2 chk` with every beat checked (`CHECK=1 CHECKB=1 CHECKC=1`): "read check: 0
+bad beats" of 5,703 (channel 0, also writing as the flush does), 3,000 (channel 1) and 7,624 (XDMA's place)
+(`q2-chk.res`); the mutant that sends one burst's beats to the other channel: 10 BAD beat lines and channel 1 stuck
+(`q2-mutant.res`).
+
+`rows_4tt12` split by lane (channel 0: luma lane, 2,878 bursts, 10,733 beats; channel 1: chroma lane, 3,122,
+9,126):
+
+| reads outstanding a channel | 80 MHz: ch 0 / ch 1 / both | 90 MHz: ch 0 / ch 1 / both |
+|---|---|---|
+| 16 | 0.788 / 0.636 / 1.384 | 0.699 / 0.567 / 1.234 |
+| 32 | 0.788 / 0.636 / 1.384 | 0.699 / 0.567 / 1.234 |
+
+("both" = all 19,859 beats over the longer channel's span: 14,346 clocks at 80 MHz, 16,087 at 90.) Against one
+channel's 0.999: 1.39 times at 80 MHz, 1.24 times at 90. Doubling the reads in flight changes nothing (at 32 the
+addresses wait 3.5 to 4.3 clocks a read instead): the two channels together run into the controller, whose rate on
+these short bursts is the 1.63 / 1.45 beats a decoder clock above; two channels get 85 % of it. A second channel buys
+at most that remaining headroom, and less at a faster decoder clock.
+
+### 10.3 Fewer beats a read
+
+Census over frames 2-40 (both clips are 10-bit, stored at 16 bits a sample; `cen-4thTTlsnjFo.log`,
+`cen-a-KVphGrfgQ.log`):
+
+| beats, frames 2-40 | 4thTTlsnjFo | a-KVphGrfgQ |
+|---|---:|---:|
+| as built (= card `M_rf_beats`) | 80,941,015 (2.37 a read) | 82,071,936 (3.08 a read) |
+| (a) 10-bit packed, 51 samples a beat, picture rows on a beat | 56,188,012 (0.694) | 50,327,459 (0.613) |
+| (a') 12-bit slots, 42 a beat | 60,874,855 (0.752) | 55,703,735 (0.679) |
+| (b) the same bytes read from a beat boundary (no lead) | 56,055,598 (0.693) | 58,353,298 (0.711) |
+| (a) and (b) | 38,959,205 (0.481) | 36,003,976 (0.439) |
+
+(a) is a storage format: the flush writes 51 samples a beat and ref_fetch (and the host's read-back) unpacks them;
+8-bit pictures are not touched by it (three of the six card clips are 8-bit, among them G6aI1-vYHxM at 67.8 %).
+(b) is not something a layout can give: where a row starts in its beat is set by the motion vector. It measures what
+the lead costs (29-31 % of the beats); getting part of it back needs another layout of the picture (2-D tiles, as
+`tools/fetch_census.py` counted for docs/picture-memory.md) or reads that start earlier and serve two rows, neither
+measured here. The number of reads (addresses) stays as it is under (a) and (b), and the controller's cost is partly
+per address (section 10.2's direct runs: 4 to 9 controller clocks of address wait a read), so fewer beats a read do
+not lower the controller's load in proportion; that was not measured.
+
+### 10.4 What this says
+
+- One channel: at its ceiling of one beat a decoder clock whenever 32 reads are in flight; the card is there on its
+  busiest frames.
+- A channel per fetcher: measured 1.38 beats a clock at 80 MHz, 1.23 at 90, on frame 12 of 4thTTlsnjFo; the DDR4
+  controller (short bursts at 43 % of its peak) is then the limit. No controller IP change; one more data FIFO, an
+  owner FIFO, a port per fetcher.
+- Packed 10-bit: 31 % (4thTT) and 39 % (a-KV) fewer beats on 10-bit pictures, nothing on 8-bit ones.
+
+Recommendation: the channel per fetcher first, since it applies to every clip and its bench bridge already passes the
+data check; then the packed 10-bit format if the 10-bit clips still sit on the controller. A what-if of the decoder
+with two channels needs `tb/axi_mem.py` to model the controller's rate (not done here), so the frame-level effect is
+not measured. Not done: the twin with packed patterns; the twin with `rows_akv12` on two channels; any decoder RTL.
