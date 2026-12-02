@@ -50,6 +50,9 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   local step_rc=0 t1
   tok_get "$(expect "$name" -)"; t1=$(date +%s)
   timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "$@" > "$log" 2>&1 || step_rc=$?
+  # a bench of several tests exits 0 and prints an OK line for each test that passed: cocotb's summary line is what
+  # says none failed (BUG-43, 2026-12-02: TESTS=3 PASS=2 FAIL=1 with two OK lines was counted PASS)
+  grep -qE "TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9]" "$log" && step_rc=1
   local rec_rc=$step_rc; grep -q "OK:" "$log" || rec_rc=1
   tok_put; record "$name" - $(( $(date +%s) - t1 )) $rec_rc
   if [[ $step_rc -eq 0 ]] && grep -q "OK:" "$log"; then
@@ -57,7 +60,7 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   else
     local why
     if [[ $step_rc -eq 124 || $step_rc -eq 137 ]]; then why="TIMEOUT after ${NIGHTLY_STEP_TIMEOUT:-14400}s: $(grep -E '^\[rc\]' "$log" | tail -1 | cut -c1-120)"
-    else why=$(grep -m1 'AssertionError\|%Error' "$log" | cut -c1-160); fi
+    else why=$(grep -m1 'AssertionError\|%Error' "$log" | cut -c1-160); [[ -n "$why" ]] || why=$(grep -oE 'TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9][0-9]*' "$log" | tail -1); fi
     printf "FAIL %-22s %5ss  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$why" >> "$out"
     rc=1
   fi

@@ -55,12 +55,14 @@ done
 # (the size word follows the worktree path; a post-route image's line reads "[postroute of <image>: <path> 4k ...":
 # until 2026-12-01 the pattern wanted the path right after the bracket and such an image got no 4K clips)
 if grep " $img rc=" ~/logs/u200-builds.log | tail -1 | grep -qE "\[([^]]*: )?[^ ]+ 4k "; then
-    C=~/measure4k/clips4k_$img.txt; n4=$#; [ $n4 -gt 0 ] || n4=5
+    C=~/measure4k/clips4k_$img.txt
     echo "== 4K clips (bin/clips4k.sh, $C)" >> $L
     $W/bin/clips4k.sh --host $H "$@" > /dev/null 2>&1
     grep -E "^== |^unchecked|^checked|^card busy|^CLIPS4K" $C | cut -c1-200 >> $L
-    # every clip ran checked, pictures were compared and none differs
-    grep -q CLIPS4K_DONE $C && [ "$(grep -cE "^checked rc=0 identical [1-9][0-9]* other 0 " $C)" = $n4 ] || good=0
+    # every clip ran checked, pictures were compared and none differs. The count is of the clips the file names, not
+    # of a default written here (BUG-44, 2026-12-02: the set grew to six, this said five, a bit-exact image was put back)
+    n4=$(grep -c "^== " $C)
+    grep -q CLIPS4K_DONE $C && [ "$n4" -gt 0 ] && [ "$(grep -cE "^checked rc=0 identical [1-9][0-9]* other 0 " $C)" = $n4 ] || good=0
 fi
 wns=$(grep " $img rc=0 WNS " ~/logs/u200-builds.log | tail -1 | sed -E "s/.* WNS ([-0-9.]+) .*/\1/")
 case "$wns" in "") why="no rc=0 build line for it in u200-builds.log";; -*) why="timing not met (WNS $wns)";; *) why="";; esac
