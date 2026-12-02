@@ -1589,16 +1589,19 @@ module blk_syntax
                     blk_rec.interintra <= interintra; blk_rec.interintra_mode <= ii_mode; blk_rec.wedge_interintra <= wedge_ii; blk_rec.wedge_index <= wedge_idx;
                     blk_rec.wedge_sign <= wedge_sign; blk_rec.mask_type <= mask_type; blk_rec.comp_group_idx <= comp_group_idx; blk_rec.compound_idx <= compound_idx;
                     blk_rec.interp0 <= interp[0]; blk_rec.interp1 <= interp[1];
-                    blk_rec.cmv_intra <= cmv_intra; blk_rec.cmv <= cmv_intra ? 304'd0 : cmv;   // someUseIntra: one unit with the block's own motion
-                    blk_rec.obmc <= (is_inter_b && motion_mode == 2'd1) ? obmc : 408'd0;
-                    blk_rec.ls <= (is_inter_b && motion_mode == 2'd2) ? ls_rec : 224'd0;
+                    blk_rec.cmv_intra <= cmv_intra;
+                    // the shared space (syn_pkg rec_sh_t): the one group this block uses, else zero
+                    blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'(obmc)
+                                : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({184'd0, ls_rec})
+                                : is_inter_b ? rec_sh_t'({104'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
+                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({120'd0, col_y, col_u, col_v}) : '0;
                     blk_rec.r <= br; blk_rec.c <= bc; blk_rec.bsize <= bs; blk_rec.skip <= skip; blk_rec.seg <= seg;
                     blk_rec.lossless <= lossless; blk_rec.has_chroma <= hc; blk_rec.ymode <= is_inter_b ? imode : {1'b0, ymode}; blk_rec.uvmode <= uvmode;
                     blk_rec.angle_y <= ang_y; blk_rec.angle_uv <= ang_uv; blk_rec.cfl_u <= cfl_u; blk_rec.cfl_v <= cfl_v;
                     blk_rec.use_fi <= use_fi; blk_rec.fi_mode <= fi_mode; blk_rec.txsz <= txsz; blk_rec.qidx <= cur_qidx;
                     blk_rec.delta_lf <= {dlf[3], dlf[2], dlf[1], dlf[0]};
                     blk_rec.cdef_valid <= cdef_valid; blk_rec.cdef_idx <= cdef_val; blk_rec.cdef_units <= cdef_units;
-                    blk_rec.pal_y <= pal_y; blk_rec.pal_uv <= pal_uv; blk_rec.col_y <= col_y; blk_rec.col_u <= col_u; blk_rec.col_v <= col_v;
+                    blk_rec.pal_y <= pal_y; blk_rec.pal_uv <= pal_uv;
                     blk_info <= 1'b1;
                     if (skip) rbc_we <= 1'b1;
                     // residual init

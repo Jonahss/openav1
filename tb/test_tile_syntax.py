@@ -36,14 +36,23 @@ BLK_FIELDS = [
     ("r", MIW), ("c", MIW), ("bsize", 5), ("skip", 1), ("seg", 3), ("lossless", 1), ("has_chroma", 1), ("ymode", 5), ("uvmode", 4),
     ("angle_y", 3), ("angle_uv", 3), ("cfl_u", 6), ("cfl_v", 6), ("use_fi", 1), ("fi_mode", 3), ("txsz", 5), ("qidx", 8),
     ("delta_lf", 28), ("cdef_valid", 1), ("cdef_idx", 3), ("cdef_units", 4),
-    ("pal_y", 4), ("pal_uv", 4), ("col_y", 96), ("col_u", 96), ("col_v", 96),
+    ("pal_y", 4), ("pal_uv", 4),
     ("is_inter", 1), ("intrabc", 1), ("mv_row", 18), ("mv_col", 18),
     ("skip_mode", 1), ("ref0", 4), ("ref1", 4), ("mv1_row", 18), ("mv1_col", 18), ("motion_mode", 2), ("compound_type", 3),
     ("interintra", 1), ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1),
-    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("cmv", 304), ("obmc", 408), ("ls", 224)]
+    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 408)]
 TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("eob", 11), ("skip", 1), ("lossless", 1), ("slot", 3)]
 LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2), ("wiener", 42), ("sgr_set", 4), ("xqd", 16)]
 
+
+
+def blk_views(d):
+    """The views of the record's shared space (syn_pkg rec_sh_t) added to an unpacked record: palette colours, chroma
+    unit motion, OBMC neighbours, warp sums. Which one holds data follows from the record (see syn_pkg)."""
+    sh, m96 = d["sh"], (1 << 96) - 1
+    d.update(col_y=(sh >> 192) & m96, col_u=(sh >> 96) & m96, col_v=sh & m96, cmv=sh & ((1 << 304) - 1), obmc=sh,
+             ls=sh & ((1 << 224) - 1))
+    return d
 
 
 rep7 = lambda v: sum(v << (16 * i) for i in range(7))     # mf_band: the same vector for every reference's memory
@@ -567,7 +576,7 @@ async def collect(dut, dec, tag0, stats):
                     continue
                 if int(dut.blk_done.value):
                     idle = 0
-                    got = unpack(BLK_FIELDS, int(dut.blk_rec.value))
+                    got = blk_views(unpack(BLK_FIELDS, int(dut.blk_rec.value)))
                     assert blk_i < len(dec.blocks), f"{tag0}: RTL produced extra block {got}"
                     m = dec.blocks[blk_i]
                     exp = dict(r=m["r"], c=m["c"], bsize=m["size"], skip=m["skip"], seg=m["seg"], lossless=m["lossless"],
@@ -587,12 +596,21 @@ async def collect(dut, dec, tag0, stats):
                                    wedge_index=m.get("wedge_index", 0), wedge_sign=m.get("wedge_sign", 0), mask_type=m.get("mask_type", 0),
                                    comp_group_idx=m.get("comp_group_idx", 0), compound_idx=m.get("compound_idx", 1),
                                    interp0=m["interp"][0], interp1=m["interp"][1],
-                                   cmv_intra=(m["cmv"]["intra"] if m.get("cmv") else 0), cmv=pack_cmv(m.get("cmv")),
-                                   obmc=pack_obmc(m.get("obmc")), ls=pack_ls(m.get("ls")))
+                                   cmv_intra=(m["cmv"]["intra"] if m.get("cmv") else 0))
                     elif "skip_mode" in m:                      # an intra block of an inter frame: the inter fields at their defaults
                         exp.update(skip_mode=0, ref0=0, ref1=15, mv1_row=0, mv1_col=0, motion_mode=0, compound_type=2, interintra=0,
                                    interintra_mode=0, wedge_interintra=0, wedge_index=0, wedge_sign=0, mask_type=0, comp_group_idx=0,
-                                   compound_idx=1, interp0=0, interp1=0, cmv_intra=0, cmv=0, obmc=0, ls=0)
+                                   compound_idx=1, interp0=0, interp1=0, cmv_intra=0)
+                    # the shared space: at most one of the four groups per block (the exclusion the union rests on, checked
+                    # on the model's values); a palette block's colours are compared below up to the palette size, every
+                    # other block's whole space (zero when the block uses none of the four)
+                    sh_groups = [(k, v) for k, v in (("cmv", pack_cmv(m.get("cmv")) if m.get("inter") else 0),
+                                                     ("obmc", pack_obmc(m.get("obmc")) if m.get("inter") else 0),
+                                                     ("ls", pack_ls(m.get("ls")) if m.get("inter") else 0),
+                                                     ("pal", m["pal"][0] or m["pal"][1])) if v]
+                    assert len(sh_groups) <= 1, f"{tag0} block {blk_i} at ({m['r']},{m['c']}): the model uses {[k for k, _ in sh_groups]} together"
+                    if not (m["pal"][0] or m["pal"][1]):
+                        exp["sh"] = sh_groups[0][1] if sh_groups else 0
 
                     def cols(v, n):
                         return [(v >> (12 * k)) & 0xFFF for k in range(n)]

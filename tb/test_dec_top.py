@@ -174,7 +174,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
         if int(dut.blk_done.value):
             blocks += 1
             idle = 0
-            got = TT.unpack(TT.BLK_FIELDS, int(dut.blk_rec.value))
+            got = TT.blk_views(TT.unpack(TT.BLK_FIELDS, int(dut.blk_rec.value)))
             if got["pal_y"] or got["pal_uv"]:
                 rtl_pal[(got["r"], got["c"])] = ([(got["col_y"] >> (12 * k)) & 0xFFF for k in range(got["pal_y"])],
                                                  [(got["col_u"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])],

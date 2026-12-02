@@ -142,6 +142,42 @@ package syn_pkg;
         logic [15:0] xqd;                      // 2 x signed 8 bits, xqd[1] in the upper byte
     } lr_rec_t;
 
+    // The block record's shared space (K60-146, docs/block-record.md): four field groups that no block uses together
+    // share 408 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
+    // read from intra_frame_mode_info / intra_block_mode_info only, not with use_intrabc); cmv to an inter block 4 samples
+    // wide (4:2:x) or high (x:2:0); obmc and ls to motion_mode OBMC and LOCALWARP, which read_motion_mode (5.11.27)
+    // allows only when Min(Block_Width, Block_Height) >= 8, so never with cmv. Which view holds data is decided by
+    // fields of the record itself (blk_syntax S_RBC writes one view or zero): read a view only under its condition.
+    typedef struct packed {                    // pal_y != 0 || pal_uv != 0 (intra, not block copy)
+        logic [119:0] unused;
+        logic [95:0] col_y;                    // sorted palette colours, colour k at [12k +: 12]
+        logic [95:0] col_u;
+        logic [95:0] col_v;                    // (not sorted)
+    } rec_pal_t;
+    typedef struct packed {                    // inter (not block copy), motion_mode SIMPLE, cmv_intra clear
+        logic [103:0] unused;
+        // chroma of a sub-8x8 luma block (7.11.3.1 / compute_prediction: a 4-wide block with 4:2:x or a 4-high block
+        // with x:2:0): the motion of the luma 4x4 each chroma prediction unit takes (unit k at [76k +: 76]: ref0[3:0],
+        // ref1[7:4], mv0 row[23:8] col[39:24], mv1 row[55:40] col[71:56] (signed 16), interp0[73:72], interp1[75:74]);
+        // units in row-major order, unused zero; all zero for any other inter block with motion_mode SIMPLE
+        logic [303:0] units;
+    } rec_cmv_t;
+    typedef struct packed {                    // inter (not block copy), motion_mode LOCALWARP
+        logic [183:0] unused;
+        // the least-squares sums of 7.11.3.8 over the warp samples (A00, A01, A11, Bx0, Bx1, By0, By1, signed 32 bits
+        // each, A00 at [31:0])
+        logic [223:0] sums;
+    } rec_ls_t;
+    typedef union packed {
+        rec_pal_t     pal;
+        rec_cmv_t     cmv;
+        // inter (not block copy), motion_mode OBMC (7.11.3.10): the overlap neighbours, above entries 0 .. 3 then left
+        // 4 .. 7, entry k at [51k +: 51]: valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row
+        // [30:15] col[46:31] (signed 16), interp0[48:47], interp1[50:49]
+        logic [407:0] obmc;
+        rec_ls_t      ls;
+    } rec_sh_t;                                // zero for a block that uses none of the four
+
     // Per-block record emitted by the syntax decoder.
     typedef struct packed {
         logic [MIW-1:0] r;
@@ -166,10 +202,7 @@ package syn_pkg;
         logic [2:0]  cdef_idx;
         logic [3:0]  cdef_units;               // 64x64 units of the superblock this cdef_idx applies to
         logic [3:0]  pal_y;                    // palette sizes (0 = no palette)
-        logic [3:0]  pal_uv;
-        logic [95:0] col_y;                    // sorted palette colours, colour k at [12k +: 12]
-        logic [95:0] col_u;
-        logic [95:0] col_v;                    // (not sorted)
+        logic [3:0]  pal_uv;                   // (colours: sh.pal)
         logic        is_inter;                 // inter block or intra block copy (use_intrabc)
         logic        intrabc;                  // use_intrabc
         logic signed [17:0] mv_row;            // Mv[0] in 1/8 luma samples (integer for intrabc)
@@ -192,19 +225,9 @@ package syn_pkg;
         logic        compound_idx;
         logic [1:0]  interp0;                  // interp_filter[dir]
         logic [1:0]  interp1;
-        // chroma of a sub-8x8 luma block (7.11.3.1 / compute_prediction: a 4-wide block with 4:2:x or a 4-high block
-        // with x:2:0): someUseIntra over the covered luma 4x4s, and when it is clear the motion of the luma 4x4 each
-        // chroma prediction unit takes (unit k at [76k +: 76]: ref0[3:0], ref1[7:4], mv0 row[23:8] col[39:24],
-        // mv1 row[55:40] col[71:56] (signed 16), interp0[73:72], interp1[75:74]); units in row-major order, unused zero
+        // chroma of a sub-8x8 luma block (7.11.3.1 / compute_prediction): someUseIntra over the covered luma 4x4s
         logic        cmv_intra;
-        logic [303:0] cmv;
-        // OBMC (7.11.3.10): the overlap neighbours, above entries 0 .. 3 then left 4 .. 7, entry k at [51k +: 51]:
-        // valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row[30:15] col[46:31] (signed 16),
-        // interp0[48:47], interp1[50:49]; zero unless motion_mode == OBMC
-        logic [407:0] obmc;
-        // LOCALWARP blocks (stage 2c.2): the least-squares sums of 7.11.3.8 over the warp samples (A00, A01, A11,
-        // Bx0, Bx1, By0, By1, signed 32 bits each, A00 at [31:0]); zero for every other block
-        logic [223:0] ls;
+        rec_sh_t     sh;                       // palette colours / chroma unit motion / OBMC neighbours / warp sums
     } blk_rec_t;
 
     // Per-4x4 motion information of the current frame (spec IsInters / RefFrames / Mvs / MiSizes as the MV

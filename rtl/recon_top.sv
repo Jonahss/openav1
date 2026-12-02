@@ -881,7 +881,7 @@ module recon_top
                     int k;
                     logic [75:0] u;
                     k = int'(mc_ui) * int'(mc_uc) + int'(mc_uj);
-                    u = b.cmv[76 * k +: 76];
+                    u = b.sh.cmv.units[76 * k[1:0] +: 76];
                     if (mc_cmv) begin
                         u_ref0 <= u[3:0]; u_ref1 <= u[7:4]; u_mv0r <= u[23:8]; u_mv0c <= u[39:24]; u_mv1r <= u[55:40]; u_mv1c <= u[71:56];
                         u_i0 <= u[73:72]; u_i1 <= u[75:74];
@@ -1114,7 +1114,7 @@ module recon_top
                     // the next overlap neighbour of this pass (above: entries 0 .. 3, needs the plane block >= BLOCK_8X8; left: 4 .. 7)
                     logic [50:0] e;
                     logic [7:0] pw, ph, sw4;
-                    e = b.obmc[51 * (int'(ob_pass) * 4 + int'(ob_k)) +: 51];
+                    e = b.sh.obmc[51 * (int'(ob_pass) * 4 + int'(ob_k)) +: 51];
                     ob_active <= 1'b1;
                     if (ob_k == 3'd4 || !e[0] || (!ob_pass && mc_psz < 5'd3)) begin
                         if (!ob_pass) begin ob_pass <= 1'b1; ob_k <= 3'd0; end
@@ -1189,8 +1189,8 @@ module recon_top
     generate if (1) begin : g_ws
     warp_setup u_ws (
         .clk, .rst, .start(ws_start), .mode(ws_mode),
-        .ls_a00(b.ls[0 +: 32]), .ls_a01(b.ls[32 +: 32]), .ls_a11(b.ls[64 +: 32]), .ls_bx0(b.ls[96 +: 32]),
-        .ls_bx1(b.ls[128 +: 32]), .ls_by0(b.ls[160 +: 32]), .ls_by1(b.ls[192 +: 32]),
+        .ls_a00(b.sh.ls.sums[0 +: 32]), .ls_a01(b.sh.ls.sums[32 +: 32]), .ls_a11(b.sh.ls.sums[64 +: 32]), .ls_bx0(b.sh.ls.sums[96 +: 32]),
+        .ls_bx1(b.sh.ls.sums[128 +: 32]), .ls_by0(b.sh.ls.sums[160 +: 32]), .ls_by1(b.sh.ls.sums[192 +: 32]),
         .mv_row(16'(b.mv_row)), .mv_col(16'(b.mv_col)), .mid_x(ws_midx), .mid_y(ws_midy), .gm_p(ws_gm),
         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
         .alpha(ws_alpha), .beta(ws_beta), .gamma(ws_gamma), .delta(ws_delta));
@@ -1464,7 +1464,7 @@ module recon_top
         have_a = ((t.plane == 2'd0) ? tav_u : tav_uc) || (t.y > base_y);
         above_px = (PXW'(tw_px) < max_x - t.x + PXW'(1)) ? tw_px : 7'(max_x - t.x + PXW'(1));
         left_px  = (PXW'(th_px) < max_y - t.y + PXW'(1)) ? th_px : 7'(max_y - t.y + PXW'(1));
-        pal_cols = (t.plane == 2'd0) ? bt.col_y : (t.plane == 2'd1) ? bt.col_u : bt.col_v;
+        pal_cols = (t.plane == 2'd0) ? bt.sh.pal.col_y : (t.plane == 2'd1) ? bt.sh.pal.col_u : bt.sh.pal.col_v;
     end
 
     // ---------------------------------------------------------------- dequant parameters (per tx block)
