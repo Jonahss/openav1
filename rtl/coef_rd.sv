@@ -124,6 +124,7 @@ module coef_rd
     // (address c) and L_POS2 / P_POS2. sidx_q is the index the ROM output belongs to (the
     // arithmetic Mrow / Mcol scans are computed from it).
     logic        in_l, pz, p_last;
+    logic [3:0]  lv;                         // the level at pos, read with it (sign pass: every position there is written)
     logic [10:0] c_nx, sidx, sidx_q;
     always_comb begin
         in_l   = (st == L_SCAN || st == L_POS || st == L_POS2 || st == L_CTX || st == L_BASE_W || st == L_BR ||
@@ -273,7 +274,7 @@ module coef_rd
     logic [3:0] base_lv;                     // level after the base symbol (the eob coefficient's symbol is level - 1)
     always_comb base_lv = (c == eob - 11'd1) ? 4'(sq_sym) + 4'd1 : 4'(sq_sym);
     logic [19:0] val20;
-    always_comb val20 = (levv(pos) == 4'd15) ? 20'(gx + 32'd14) : 20'(levv(pos));
+    always_comb val20 = (lv == 4'd15) ? 20'(gx + 32'd14) : 20'(lv);
     logic [6:0] cul_sum;
     always_comb cul_sum = 7'(cul) + 7'(val20 > 20'd63 ? 20'd63 : val20);
 
@@ -357,7 +358,7 @@ module coef_rd
                 end
                 P_SIGN_W: if (sq_done) begin
                     sign <= sq_sym[0];
-                    st <= (levv(pos) == 4'd15) ? P_GLEN : P_STORE;
+                    st <= (lv == 4'd15) ? P_GLEN : P_STORE;
                 end
                 P_GLEN: begin glen <= glen + 6'd1; st <= P_GLEN_W; end
                 P_GLEN_W: if (sq_done) begin
@@ -376,7 +377,7 @@ module coef_rd
                     else begin gi <= gi - 6'd1; st <= P_GDATA; end
                 end
                 P_STORE: begin
-                    if (levv(pos) != 4'd0) begin
+                    if (lv != 4'd0) begin
                         quant_mem[{w_slot, pos}] <= sign ? -21'(val20) : 21'(val20);
                         nz_row_ok[w_slot][pos[9:5]] <= 1'b1;        // the word itself is written through nz_we below
                         cul <= cul_sum > 7'd63 ? 6'd63 : cul_sum[5:0];
@@ -392,15 +393,18 @@ module coef_rd
     end
 
     // pos/row/col: capture the scan result when leaving L_POS2 / P_POS2 (first coefficient of a pass) and whenever
-    // the pass moves to its next coefficient. pz: that coefficient's level is zero (the level map is complete and
-    // unchanged during the sign pass, so the flag read at capture holds for the whole visit).
+    // the pass moves to its next coefficient. lv / pz: that coefficient's level and whether it is zero (the level map is
+    // complete and unchanged during the sign pass, so the values read at capture hold for the whole visit). Read from
+    // lev without the lev_ok mask: every sign-pass position (scan index 0 .. eob - 1) was written in the level pass of
+    // this block; the values captured during the level pass are never used (P_POS2 captures again before P_CHK).
     always_ff @(posedge clk)
         if (st == L_POS2 || st == P_POS2 || st == L_STORE || (st == L_BASE_W && sq_done && base_lv <= 4'd2) ||
             ((st == P_STORE || (st == P_CHK && pz)) && !p_last)) begin
             pos <= pos_now;
             row <= 5'(pos_now >> bwl);
             col <= 5'(pos_now & ((10'd1 << bwl) - 10'd1));
-            pz  <= (levv(pos_now) == 4'd0);
+            lv  <= lev[pos_now];
+            pz  <= (lev[pos_now] == 4'd0);
         end
 
     assign eob_o = eob;
@@ -410,7 +414,7 @@ module coef_rd
     // nz row-word write port: mirrors the P_STORE condition above
     always_comb begin
         nz_wcur  = nz_mem[{w_slot, pos[9:5]}];
-        nz_we    = !rst && (st == P_STORE) && (levv(pos) != 4'd0);
+        nz_we    = !rst && (st == P_STORE) && (lv != 4'd0);
         nz_waddr = {w_slot, pos[9:5]};
         nz_wdata = (nz_row_ok[w_slot][pos[9:5]] ? nz_wcur : 32'd0) | (32'd1 << pos[4:0]);
     end
