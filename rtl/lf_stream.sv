@@ -91,6 +91,13 @@ module lf_stream #(
     logic ex3, ex2, ex1;
     assign ex3 = (a_col >= (CW+3)'(3)); assign ex2 = (a_col >= (CW+3)'(2));
     assign ex1 = (a_col >= (CW+3)'(1)) && (a_col <= (CW+3)'(n_col));
+    // The unit's block three columns back (b3: p6 .. p4 of its lines) is read and written back only where a filter can
+    // reach it: the 14-tap luma filter. A chroma-only stage (LUMA = 0: lf_filt's narrow and 6-tap filters read p2 .. q2
+    // and change p1 .. q1, its mod bits for p5 / p4 are constant 0) would write the block back unchanged, to the entry it
+    // was read from two clocks before, which nothing writes in between; so it neither reads nor writes it
+    // (K60-146 run 19).
+    logic ex3r;
+    assign ex3r = ex3 && (LUMA != 0);
     // ---------------------------------------------------------------- pass A: stage 1 (blocks read), stage 2 (decided)
     logic [RW-1:0]   row1, row2;
     logic [2:0]      t3_1, t2_1, t1_1, t0_1, t3_2, t2_2, t1_2, t0_2;      // the buffers the unit's four blocks go back to
@@ -223,8 +230,8 @@ module lf_stream #(
             v1 <= a_step && !a_short;
             if (a_step && !a_short) begin
                 row1 <= a_row; t3_1 <= s3; t2_1 <= s2; t1_1 <= s1; t0_1 <= s0;
-                w_1 <= {ex3, ex2, ex1, a_real};
-                b3_1 <= ex3 ? cb_rd[s3] : '0; b2_1 <= ex2 ? cb_rd[s2] : '0; b1_1 <= ex1 ? cb_rd[s1] : '0;
+                w_1 <= {ex3r, ex2, ex1, a_real};
+                b3_1 <= ex3r ? cb_rd[s3] : '0; b2_1 <= ex2 ? cb_rd[s2] : '0; b1_1 <= ex1 ? cb_rd[s1] : '0;
                 b0_1 <= a_real ? in_blk : '0;
                 vp_1 <= vp_rd; ap_1 <= vp_rd[29] && ex1 && ex2;
             end
