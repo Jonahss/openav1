@@ -1,0 +1,1 @@
+{"name": "rtl/itx2d.sv", "desc": "the inverse transform block as it is in this tree: tb/test_itx2d.py holds every block's clocks to these rules", "include": ["../T_landed.json"], "rules": {}}

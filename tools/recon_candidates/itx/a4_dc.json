@@ -1,0 +1,1 @@
+{"name": "D dc", "desc": "eob = 1 and DCT both ways: one scalar chain for the whole block (6 clocks for both passes)", "include": ["../T_landed.json"], "rules": {"itx_dc": 6}}

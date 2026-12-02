@@ -1,0 +1,1 @@
+{"name": "U + ADST unrolled", "desc": "U with ADST8 / ADST16 networks too", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": true}}}
