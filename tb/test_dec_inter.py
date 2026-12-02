@@ -103,7 +103,7 @@ async def mc_timeline(dut, rc, path):
     tools/mc_timeline.py reads it: what each strip's fetch, write, horizontal and vertical pass waited for
     (2026-11-21: totals said 'ring full half the frame', a four times deeper ring changed nothing)."""
     rf, mc = rc.g_inter.u_rf, rc.g_inter.u_mc
-    q = dut.u_ts.g_e[0].u_q
+    q = (dut.u_dec if hasattr(dut, "u_dec") else dut).u_ts.g_e[0].u_q     # dec_host (the card form) wraps dec_top
     sig = [rc.bst, rc.rs, rc.pq_n, rc.rf_req_valid, rf.ast, rf.wr_busy, rf.rows_alloc, rf.rows_ready, rc.g_inter.mc_buf_busy, mc.hst, mc.vst, mc.pend,
            mc.alive, mc.f_stall, mc.f_empty, rc.run_v, rc.rec_held, rc.out_drained, rc.mc_start, rc.rf_done, rc.mc_done, rc.blk_take,
            rc.ev_valid, rc.ev_kind, rc.nb_valid, rc.blk_ready_q[0], rc.blk_ready_q[1], q.count, q.tx_inflight, q.tx_done, q.tx_ack, q.blk_info]

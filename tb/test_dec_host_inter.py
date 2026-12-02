@@ -392,6 +392,8 @@ async def dec_host_inter_vs_model(dut):
         cocotb.start_soon(TI.ar_trace(dut))
     if os.environ.get("TD_WINTRACE"):
         cocotb.start_soon(win_trace(dut, dut.u_dec.u_rc, os.environ["TD_WINTRACE"]))
+    if os.environ.get("TD_MCTL"):                            # the MC pipeline clock by clock (tools/mc_timeline.py), as in test_dec_inter
+        cocotb.start_soon(TI.mc_timeline(dut, dut.u_dec.u_rc, os.environ["TD_MCTL"]))
     if os.environ.get("TD_FBTRACE"):
         _pl = os.environ["TD_FBTRACE"]; cocotb.start_soon(TI.fb_trace(dut, dut.u_dec.u_rc, int(_pl) if _pl.isdigit() else None))
     if os.environ.get("TS_ILA_LOG"):
