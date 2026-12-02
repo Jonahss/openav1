@@ -299,15 +299,15 @@ module itx2d #(
     // store: groups leave the engine in the order they were read
     logic       s_on;                   // a vector of pk_out is stored this cycle
     logic [4:0] s_g, s_gsz;             // vectors stored so far / size of the group in pk_out
-    logic [6:0] s_idx;                  // first vector of the group in pk_out
+    logic [5:0] s_idx;                  // first vector of the group in pk_out
     logic       s_fin;                  // ... and it is the pass's last group
     logic [6:0] s_nidx;                 // first vector of the next group to arrive
     logic [6:0] s_rem;
     logic [4:0] s_ngsz;
     assign s_rem  = r_cnt - s_nidx;
     assign s_ngsz = (s_rem < r_gmax) ? 5'(s_rem) : 5'(r_gmax);
-    logic [6:0] st_cur;                 // the vector stored this cycle: the top slot of pk_out, the group's last first
-    assign st_cur = s_idx + 7'(s_gsz) - 7'd1 - 7'(s_g);
+    logic [5:0] st_cur;                 // the vector stored this cycle: the top slot of pk_out, the group's last first
+    assign st_cur = s_idx + 6'(s_gsz) - 6'd1 - 6'(s_g);
     // the shortcuts
     logic [2:0] fcnt;                   // step of S_FLAT / S_DC
     logic       vflat;                  // every row of the Residual equals row 0 (set by S_FLAT / S_DC, until the next start)
@@ -425,8 +425,8 @@ module itx2d #(
     logic [TW-1:0] st_vec [64];
     always_comb begin
         for (int j = 0; j < 64; j++) st_vec[j] = '0;
-        if (state == S_STRM || fl) begin
-            for (int j = 0; j < 32; j++) st_vec[j] = st_row[j*TW +: TW];
+        if (state == S_STRM || fl) begin                                    // S_FLAT stores straight from ld_row
+            for (int j = 0; j < 32; j++) st_vec[j] = fl ? ld_row[j*TW +: TW] : st_row[j*TW +: TW];
         end else begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];
@@ -469,7 +469,7 @@ module itx2d #(
     // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM) ? st_i[5:0] : st_cur[5:0]; wr_en = '0;
+        wr_col = col; wr_s = (state == S_STRM) ? st_i[5:0] : st_cur; wr_en = '0;
         if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
@@ -611,7 +611,7 @@ module itx2d #(
                         pk_out <= e_out;
                         s_on   <= 1'b1;
                         s_g    <= '0;
-                        s_idx  <= s_nidx;
+                        s_idx  <= s_nidx[5:0];
                         s_gsz  <= s_ngsz;
                         s_nidx <= s_nidx + 7'(s_ngsz);
                         s_fin  <= (s_rem <= r_gmax);
@@ -620,7 +620,7 @@ module itx2d #(
                 // ---- the column pass of a block with nothing below row 0: read row 0, x 2896, write row 0
                 S_FLAT: begin
                     fcnt <= fcnt + 3'd1;
-                    if (fcnt == 3'd1) st_row <= ld_vec_f[32*TW-1:0];
+                    if (fcnt == 3'd1) ld_row <= ld_vec_f[32*TW-1:0];
                     if (fcnt == 3'd2) begin vflat <= 1'b1; state <= S_DONE; end
                 end
                 // ---- the block of one coefficient (the chain above)
