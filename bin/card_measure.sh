@@ -52,7 +52,9 @@ for clip in in_to_tree-aom in_to_tree_1080p50_20; do
     timeout 1800 python $H/tools/host/decode.py $ivf > ${raw%.log}_unchecked.log 2>&1
     echo "UNCHECKED $clip: $(grep -oE "in [0-9.]+s \([0-9.]+ fps\)" ${raw%.log}_unchecked.log | tail -1)" >> $L
 done
-if grep " $img rc=" ~/logs/u200-builds.log | tail -1 | grep -qE "\[[^ ]+ 4k "; then
+# (the size word follows the worktree path; a post-route image's line reads "[postroute of <image>: <path> 4k ...":
+# until 2026-12-01 the pattern wanted the path right after the bracket and such an image got no 4K clips)
+if grep " $img rc=" ~/logs/u200-builds.log | tail -1 | grep -qE "\[([^]]*: )?[^ ]+ 4k "; then
     C=~/measure4k/clips4k_$img.txt; n4=$#; [ $n4 -gt 0 ] || n4=5
     echo "== 4K clips (bin/clips4k.sh, $C)" >> $L
     $W/bin/clips4k.sh --host $H "$@" > /dev/null 2>&1
