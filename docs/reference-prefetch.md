@@ -373,8 +373,8 @@ three tests 116370 / 85374 / 21782 clocks, `ref_fetch`'s two 26824 / 73703 (and 
 `mc_lane` 131032 (106500 with `TS_AXI_LAT=32 TS_AXI_OUT=16`): the same clock counts and the same digests. (2) `ref_fetch`
 out of context: 12440 LUTs and 1006 registers before; 12469 and 1033 after, the 27 registers being copies of `slot_wr`
 that Vivado makes for fan-out (36 where it made 9), no register of ours. (3) `recon_top` out of context (below): the two
-filters and two fetchers have the cell counts of the tree before within what untouched blocks moved between the two
-runs (`u_itx` +2181 LUTs, `u_ip` -328).
+fetchers have the cell counts of the tree before, and the two filters differ from it by less than the same filter
+source differs between two runs of this tree (and than untouched blocks moved: `u_itx` +2181 LUTs, `u_ip` -328).
 `mc_filt` alone out of context reads 22586 LUTs at `HW8 = 0` against 20178 for 0821935: all of it in the input
 selects of lane set 0's products (6796 against 4503 LUTs named `hp_reg[0]*`, the other lane sets within 50), with 11
 fewer DSPs. The same source inside `recon_top` gives 19807 against 20671, so this is how Vivado split and mapped the
@@ -392,12 +392,18 @@ module alone, not logic that was added.
 | `ref_fetch` HW8 = 0 | 12469 | 1033 | 0 | 2 | 7.242 |
 | `ref_fetch` HW8 = 1 | 8582 | 1020 | 0 | 2 | 7.496 |
 | `recon_top` 0821935 (FBX / FBY 12, ML2R 7, ML2C 10, ITX_LANES 2, FRAME_WIN 5, REF_RING 16) | 156540 | 37102 | 140 | 1000 | 2.514 |
-| `recon_top` HW8 = 0 | 157248 | 37055 | 141 | 1018 | 2.103 |
-| `recon_top` HW8 = 1 | 154535 | 38147 | 141 | 1234 | 2.467 |
+| `recon_top` HW8 = 0, 74bfc93 | 157248 | 37055 | 141 | 1018 | 2.103 |
+| `recon_top` HW8 = 1, 74bfc93 | 154535 | 38147 | 141 | 1234 | 2.467 |
+| `recon_top` HW8 = 0, 2a30efd | 160203 | 37074 | 140 | 976 | 2.545 |
+| `recon_top` HW8 = 1, 2a30efd | 154540 | 38149 | 141 | 1234 | 2.467 |
 
-(The `recon_top` runs are of 74bfc93, before `ref_fetch`'s four-word state moved into its generate branch.)
-Inside `recon_top`, HW8 = 0 -> 1: `u_mc` 19807 -> 22082 LUTs, 359 -> 467 DSPs; `u_lb.u_mc` 19716 -> 22005, 359 -> 467;
-`u_rf` 12458 -> 8920; `u_lb.u_rf` 12422 -> 8905. A filter is 1.11 times its LUTs and 108 DSPs more (128 more
+(74bfc93 is the tree before `ref_fetch`'s four-word state moved into its generate branch, 2a30efd after; `mc_filt.sv`
+is the same file in both.) At HW8 = 0 that same `mc_filt.sv` came out as 19807 LUTs and 359 DSPs in one `recon_top`
+run and 22479 LUTs and 338 DSPs in the other (0821935's: 20671 and 350): Vivado moves some twenty of the filter's
+products between DSP blocks and LUTs from run to run, about 2,700 LUTs a filter, so a difference of that size
+between two HW8 = 0 runs is not a difference in the design. At HW8 = 1 both runs agree to 5 LUTs.
+Inside `recon_top` (74bfc93), HW8 = 0 -> 1: `u_mc` 19807 -> 22082 LUTs, 359 -> 467 DSPs; `u_lb.u_mc` 19716 -> 22005, 359 -> 467;
+`u_rf` 12458 -> 8920; `u_lb.u_rf` 12422 -> 8905. A filter is 1.11 times its LUTs (0.98 times against the other HW8 = 0 run) and 108 to 129 DSPs more (128 more
 products; the warp taps of two lane sets instead of four pay part of it); a fetcher loses 28 % (one shifter
 instead of 16 selects of 192). The worst paths of the three `recon_top` runs are outside the three modules (the mask
 blend, `warp_setup`). Into the patch memories: 5.742 ns of slack and 13 levels from `u_rf/w_x0` at HW8 = 0, 6.271 ns and
