@@ -4,11 +4,14 @@
 #   whatif_frame.sh --card <clip> <frame> <tag> [--image <image>] [VAR=value ...]
 #     The card's configuration and the card's counters: dec_host (tb/test_dec_host_inter.py, the card's register path,
 #     frame-state loader, fb2 ring and row flush) built with the decoder line of the image's build log
-#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .."), frame <frame> of ~/measure4k/<clip>.ivf on the RTL and
+#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .. [HW8 ..]"; HW8=1 as a VAR=value builds the wide patch path
+#     against an image without it: a what-if, K60-153), frame <frame> of ~/measure4k/<clip>.ivf on the RTL and
 #     every earlier frame by the model only; the counters read after each tile row as the card reads them
 #     (TS_PERF_CSV), then tools/perf_compare.py against the card's ~/measure4k/recon_<clip>_<image>.csv for the same
 #     frame. Memory model: TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=16 unless given (rf_ddr_bridge on the memory twin:
-#     30.6-41.3 decoder clocks a read under 16 outstanding, ~/memtwin/br_all.txt, 2026-11-27). Default image
+#     30.6-41.3 decoder clocks a read under 16 outstanding, ~/memtwin/br_all.txt, 2026-11-27; on 4thTTlsnjFo frame 12
+#     against u200-k4b280-111a216, TS_AXI_OUT=32 read 71 of 73 judged counters within 15 % where 16 read 62: the
+#     ring-full and address-wait counters of the fetch, 2026-12-02, docs/reference-prefetch.md section 9). Default image
 #     u200-k4rb80-3bc7c9a. A frame is fit for a what-if only when the VERDICT line says its counters match
 #     (2026-11-28: a crop frame gave 9.4 %, the card 0.7 %). Output: logs/whatif-<tag>.log, the comparison at its end.
 #
@@ -46,8 +49,8 @@ if [ "${1:-}" = "--card" ]; then
     # perf_compare.py reads the card's row of this frame at the end: check it is there before hours of simulation
     grep -q "^[^,]* frame $f\(,\| tile row\)" "$card" || { echo "whatif_frame: no row for frame $f in $card" >&2; exit 2; }
     dl=$(grep -m1 "^decoder: FBX" "$blog") || { echo "whatif_frame: no 'decoder:' line in $blog" >&2; exit 2; }
-    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16
-    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15}') "$@"
+    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1]
+    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15, ($16 == "HW8" ? "HW8="$17 : "")}') "$@"
     mhz=$(grep -m1 "^MMCM: .* clk = VCO" "$blog" | sed -E 's/.*clk = VCO\/[0-9.]+ = ([0-9]+) Hz.*/\1/')
     mhz=$(( ${mhz:-80000000} / 1000000 ))
     out=/tmp/whatif_$tag; rm -rf $out; mkdir -p $out && touch $out/.w || { echo "whatif_frame: cannot write $out" >&2; exit 2; }
