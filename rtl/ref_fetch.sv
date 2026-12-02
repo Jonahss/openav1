@@ -124,8 +124,7 @@ module ref_fetch #(
     logic        q_lst, q_fmt16, q_buf;
     logic [39:0] q_base;
     logic [31:0] q_stride;
-    logic [15:0] q_lastx, q_lasty;
-    logic signed [16:0] q_x0;
+    logic [15:0] q_lasty;
     logic [4:0]  q_nw;                                    // patch words per row = ngrp + 2
     logic [6:0]  q_nrow;                                  // last row + 1
     logic [15:0] cx_lo, cx_hi;                            // clamped column range of the region
@@ -164,9 +163,7 @@ module ref_fetch #(
     logic [2:0]  s_seq   [0:RING-1];
     logic [2:0]  q_seq, w_seq;
     logic        s_last  [0:RING-1];                      // the request's last row: its last word pulses done
-    logic [7:0]  s_cxlo  [0:RING-1];                      // low byte of the row's first column: all the lane select reads
-    logic [15:0] s_lastx [0:RING-1];
-    logic signed [16:0] s_x0 [0:RING-1];
+    // (the lanes' own geometry, per request, per slot and for the writer's row, is with the lane select: g_w4 / g_w8)
     logic [4:0]  s_nw    [0:RING-1];
     logic [6:0]  s_row   [0:RING-1];
 
@@ -179,9 +176,7 @@ module ref_fetch #(
     logic [SW-1:0] slot_wr;
     logic [4:0]  w4;                                      // patch word being written
     logic        w_lst, w_buf, w_last;                    // the row's geometry, copied from its slot when the writer takes it
-    logic [7:0]  w_cxlo; logic [15:0] w_lastx;
     logic [5:0]  w_lead;                                  // samples before the first wanted one in the row's line buffer
-    logic signed [16:0] w_x0;
     logic [4:0]  w_nw;
     logic [6:0]  w_row;                                   // patch row being written
 
@@ -250,6 +245,19 @@ module ref_fetch #(
     logic [5:0] w_left;                                   // words of the row from w4 on
     assign w_left = 6'(w_nw) - 6'(w4);
     if (HW8 == 0) begin : g_w4
+        // the request's position and plane width, per request, per slot and for the row the writer is on
+        logic [15:0] q_lastx;
+        logic signed [16:0] q_x0;
+        logic [7:0]  s_cxlo  [0:RING-1];                  // low byte of the row's first column: all the lane select reads
+        logic [15:0] s_lastx [0:RING-1];
+        logic signed [16:0] s_x0 [0:RING-1];
+        logic [7:0]  w_cxlo; logic [15:0] w_lastx;
+        logic signed [16:0] w_x0;
+        always_ff @(posedge clk) begin
+            if (!rst && accept) begin q_lastx <= req_lastx; q_x0 <= req_x0; end
+            if (!rst && alloc) begin s_cxlo[slot_ar] <= cx_lo[7:0]; s_x0[slot_ar] <= q_x0; s_lastx[slot_ar] <= q_lastx; end
+            if (!rst && wr_take) begin w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; end
+        end
         always_comb begin
             for (int l = 0; l < 16; l++) begin
                 logic signed [17:0] col;
@@ -273,16 +281,16 @@ module ref_fetch #(
         logic [6:0] w_nl;
         logic [7:0] w_nr;                                 // nl + nsamp: the first lane right of the picture
         logic [7:0] w_li;                                 // the row's last sample in the line buffer: lead + nsamp - 1
+        logic [5:0] tk_lead;                              // samples before the first wanted one in the row being taken (w_lead's next value)
+        assign tk_lead = s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
         always_ff @(posedge clk) begin
-            if (accept) q_nl <= (req_x0 >= 17'sd3) ? 7'd0 : (req_x0 < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_x0);
-            if (alloc) begin s_nl[slot_ar] <= q_nl; s_ns1[slot_ar] <= 7'(nsamp - 16'd1); end
-            if (wr_take) begin
-                logic [5:0] ld;
-                ld = s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
-                w_shb <= 8'(ld) + 8'd32 - 8'(s_nl[slot_tk]);
+            if (!rst && accept) q_nl <= (req_x0 >= 17'sd3) ? 7'd0 : (req_x0 < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_x0);
+            if (!rst && alloc) begin s_nl[slot_ar] <= q_nl; s_ns1[slot_ar] <= 7'(nsamp - 16'd1); end
+            if (!rst && wr_take) begin
+                w_shb <= 8'(tk_lead) + 8'd32 - 8'(s_nl[slot_tk]);
                 w_nl <= s_nl[slot_tk];
                 w_nr <= 8'(s_nl[slot_tk]) + 8'(s_ns1[slot_tk]) + 8'd1;
-                w_li <= 8'(ld) + 8'(s_ns1[slot_tk]);
+                w_li <= 8'(tk_lead) + 8'(s_ns1[slot_tk]);
             end
         end
         // The octet's 32 lanes that do not clamp are consecutive samples: lane l is sample shb + l of the line buffer
@@ -369,7 +377,7 @@ module ref_fetch #(
                 nrow = (req_r_hi == 7'd0) ? req_h + 7'd7 : req_r_hi;
                 yy = 18'(req_y0) - 18'sd3 + 18'(signed'({11'd0, req_r_lo}));
                 q_lst <= req_lst; q_fmt16 <= req_fmt16; q_buf <= req_buf; q_seq <= req_seq; q_base <= req_base; q_stride <= req_stride;
-                q_lastx <= req_lastx; q_lasty <= req_lasty; q_x0 <= req_x0;
+                q_lasty <= req_lasty;
                 q_nw <= nw; q_nrow <= nrow;
                 cx_lo <= clip_col(18'(req_x0) - 18'sd3, req_lastx);
                 cx_hi <= clip_col(18'(req_x0) - 18'sd3 + 18'(signed'({13'd0, nw})) * 18'sd4 - 18'sd1, req_lastx);
@@ -393,8 +401,8 @@ module ref_fetch #(
                 beats_left <= beats_c;
                 row_lead[slot_ar] <= lead_c;
                 row_beats[slot_ar] <= beats_c;
-                s_fmt16[slot_ar] <= q_fmt16; s_cxlo[slot_ar] <= cx_lo[7:0]; s_x0[slot_ar] <= q_x0;
-                s_lastx[slot_ar] <= q_lastx; s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
+                s_fmt16[slot_ar] <= q_fmt16;
+                s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
                 s_row[slot_ar] <= r_ar; s_last[slot_ar] <= (r_ar == q_nrow - 7'd1);
                 ast <= A_AR;
             end
@@ -458,7 +466,7 @@ module ref_fetch #(
             if (wr_take) begin
                 wr_busy <= 1'b1; w4 <= 5'd0; slot_wr <= slot_tk;
                 w_lst <= s_lst[slot_tk]; w_buf <= s_buf[slot_tk]; w_seq <= s_seq[slot_tk]; w_last <= s_last[slot_tk]; w_row <= s_row[slot_tk];
-                w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; w_nw <= s_nw[slot_tk];
+                w_nw <= s_nw[slot_tk];
                 w_lead <= s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
                 w_fmt16 <= s_fmt16[slot_tk];
             end else if (wr_busy) begin
