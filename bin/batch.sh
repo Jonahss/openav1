@@ -12,7 +12,7 @@
 #                                      batch that grew; the reason goes on the ticket)
 #   batch.sh images <tag> [CHG-n,..]   the image pair u200-<tag>80-<commit> / u200-<tag>90-<commit> with the standing
 #                                      image's options (STANDING below), through bin/image.sh; not held for the nightly
-#   batch.sh land                      main := next (fast-forward) and push, only when the nightly of next's commit reads
+#   batch.sh land                      main := next (fast-forward; the push is the Pi's), only when the nightly of next's commit reads
 #                                      DONE rc=0 with no FAIL line
 #
 # Every verb prints what it read or did. Nothing here touches the card: measuring a built image is bin/card_measure.sh.
@@ -98,6 +98,7 @@ case "$verb" in
         git -C "$N" merge -q --ff-only "$(git -C "$R" rev-parse main)" && echo "next fast-forwarded to the merge"
     fi
     echo "main is $(git -C "$R" rev-parse --short main)"
-    git -C "$R" push -q origin main && echo "pushed to origin" || echo "batch.sh: push to origin failed: push by hand";;
+    # atium holds no credentials for origin (2026-12-01, three batches): the push is the Pi's, from its mirror
+    echo "not pushed: from the Pi, cd ~/openav1-pi && git fetch <atium>:openav1 main && git push origin FETCH_HEAD:main";;
   *) sed -n 2,19p "$0"; exit 2;;
 esac
