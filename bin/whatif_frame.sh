@@ -57,8 +57,10 @@ if [ "${1:-}" = "--card" ]; then
     echo "launch $(date -Is) $tag: card form, $clip frame $f, image $image ($dl, clk $mhz MHz), $* $(git log --oneline -1 | cut -c1-50)" > logs/whatif-$tag.log
     wall=${TS_WALL:-86400}                    # TS_WALL as an argument (VAR=value) too: the shell's timeout needs it
     for a in "$@"; do case $a in TS_WALL=*) wall=${a#TS_WALL=} ;; esac; done
-    env ITX_LANES=2 FRAME_URAM=1 TS_POOL=10 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=16 "$@" \
-        TS_FRAMES=$f TS_IVF=$ivf TS_PERF_CSV=$out/ TS_TEST_DIR=$out/run TS_BUILD_TAG=${TS_BUILD_TAG:-whatif-card} \
+    # TS_BUILD_TAG before "$@": one given as VAR=value wins (it came after and was overridden until 2026-12-02, K60-162:
+    # 18 runs launched together built in four directories and seven died of each other's builds)
+    env ITX_LANES=2 FRAME_URAM=1 TS_POOL=10 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=16 TS_BUILD_TAG=${TS_BUILD_TAG:-whatif-card} "$@" \
+        TS_FRAMES=$f TS_IVF=$ivf TS_PERF_CSV=$out/ TS_TEST_DIR=$out/run \
         timeout $wall python tb/runner.py dec_host test_dec_host_inter >> logs/whatif-$tag.log 2>&1
     rc=$?
     echo "whatif_frame: simulation rc=$rc" >> logs/whatif-$tag.log
