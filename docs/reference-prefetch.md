@@ -522,3 +522,66 @@ Recommendation: the channel per fetcher first, since it applies to every clip an
 data check; then the packed 10-bit format if the 10-bit clips still sit on the controller. A what-if of the decoder
 with two channels needs `tb/axi_mem.py` to model the controller's rate (not done here), so the frame-level effect is
 not measured. Not done: the twin with packed patterns; the twin with `rows_akv12` on two channels; any decoder RTL.
+
+## 11. A read channel per fetcher: the frame, and the shell (2026-12-02 / 03, K60-162)
+
+**Who shares the read master.** Not the tile engines: `tile_engines` is TE copies of tile_syntax in front of one
+recon_top ("one recon_top consumes their events in raster order", rtl/tile_engines.sv), so TE = 4 changes nothing on
+the reference read channel. The two masters are recon_top's two prediction lanes: its own fetch (`u_rf`: luma, and
+whatever the chroma lane does not take) and the chroma lane's (`u_lb`), joined by `rf_axi_mux` into `m_rf_axi`.
+
+**RCH2 = 1** (recon_top / dec_top / dec_host / dec_host_v; default 0 = as before, the mux built and `m_rf2_axi_*`
+idle): no mux; `u_rf` reads on `m_rf_axi_*`, `u_lb` on `m_rf2_axi_*`. `M_rf_reads`, `M_rf_beats` and
+`T_ref_fetch_ar_waits_memory` then count clocks with a read / a beat / a waiting address on either channel (so
+`M_rf_beats` is below the beat count; the bench prints the beats a channel, "[rch]").
+
+**The bench memory.** `tb/axi_mem.py` `ReadRate` (`TS_AXI_RATE=<beats a clock>`): the controller as a rate behind the
+64-byte read channel(s). Bursts of both channels are served in the order their addresses were accepted (one AXI ID),
+at most `rate` beats a clock together; a channel still hands over one beat a clock at most. Rates from section 10.2:
+1.23 (two channels at 90 MHz), 1.38 (80 MHz); 2.0 = no controller limit. Check of the model with one channel:
+4thTTlsnjFo frame 12 with RCH2 = 0 is 2,736,607 frame clocks without the model (`whatif-rc2-t12-r0.log`, and again
+`whatif-rc2m-t12-r0.log`), with `TS_AXI_RATE=1.23` (`whatif-rc2-t12-r0c123.log`, "rate_waits 0"), and on the tree
+before the change (28ca2bb, `~/rc2-run/base-logs/whatif-rc2m-t12-base.log`): the same number and the same
+counters four times.
+
+**The what-if** (`bin/whatif_frame.sh --card <clip> <frame> <tag> --image u200-k4b490-5e4978b TS_AXI_OUT=32 ...`,
+branch rc2 = next 2fdcb8e + this; every run "identical" and TESTS=1 PASS=1; figures = the "frame clocks (sum B_)"
+line of `logs/whatif-<tag>.log` on atium `~/openav1-wt-rc2`; tags `rc2-` / `rc2m-` + `t12` / `a17` + `-r0[h]`,
+`-r1c123[h]`, `-r1c138[h]`, `-r1c20[h]`):
+
+| frame clocks | 4thTT f12 | HW8=1 | a-KV f17 | HW8=1 |
+|---|---:|---:|---:|---:|
+| card (image k4b490, 90 MHz) | 2,788,645 | | 2,262,640 | |
+| RCH2=0 (VERDICT "total within": 66 of 73, 62 of 73, 52 of 56, 47 of 56 counters) | 2,736,607 | 2,707,081 | 2,229,992 | 2,207,200 |
+| RCH2=1, rate 1.23 | 2,518,529 (-8.0 %) | 2,470,614 (-8.7 %) | 1,933,437 (-13.3 %) | 1,900,026 (-13.9 %) |
+| RCH2=1, rate 1.38 | 2,429,433 (-11.2 %) | 2,372,712 (-12.4 %) | 1,793,836 (-19.6 %) | 1,755,763 (-20.5 %) |
+| RCH2=1, rate 2.0 | 2,386,957 (-12.8 %) | 2,220,679 (-18.0 %) | 1,730,899 (-22.4 %) | 1,511,526 (-31.5 %) |
+
+(percentages against the RCH2=0 run of the same column.) Beats: 2,058,020 a frame on 4thTT f12 (channel 0
+1,121,844, channel 1 936,176) and 2,062,622 on a-KV f17 (1,132,342 / 930,280) in every run, the card's `M_rf_beats`.
+
+What moved, a-KV f17 at HW8=0, RCH2=0 -> rate 1.23 -> 2.0: `B_MC_FETCH` 1,038,728 -> 879,583 -> 753,561;
+`M_rf_ring_full` 1,210,582 -> 982,340 -> 776,522; `M_rf_waits_data` 346,005 -> 126,568 -> 25,016; `R_IDLE`
+2,135,588 -> 1,839,033 -> 1,636,495; `PERF_SYN` 1,554,717 -> 1,260,418 -> 1,058,171; `M_rf_writer_busy` stays
+1,426,566 (the four-word writer: 64 % of the frame at RCH2=0, 82 % at rate 2.0, which is why HW8 adds 9 points
+there and under 1 at rate 1.23, where its 856,188 leaves `M_rf_waits_data` at 499,375). 4thTT f12, same order:
+`B_MC_FETCH` 884,292 -> 758,047 -> 657,792; `M_rf_ring_full` 995,724 -> 807,162 -> 641,666; `M_rf_waits_data`
+394,510 -> 209,813 -> 135,720. At rate 1.23 the model held beats back for 486,730 + 710,404 clocks on a-KV f17 and
+407,816 + 584,305 on 4thTT f12 (`rate_waits` a channel): the controller, not the channels, is then the limit, as
+on the twin.
+
+Not card numbers: the rate model is one figure for the controller (measured on 6,000 bursts of one frame), and the
+RCH2=0 runs are 1.9 % and 1.4 % under the card's frames to begin with.
+
+**The shell.** `fpga/u200/rf_ddr_bridge.sv` RCH2 (default 0: the bridge as it was, in its own generate branch): the
+read side section 10.2 measured as the bench bridge, which is retired (`memtwin.sh bridge2` now builds the shell's
+bridge with RCH2 = 1). `build.sh --rch2 1`; the block design connects `host/m_rf2_axi` to `rfb/s_rf1_axi` in every
+build. Checks (atium `~/rc2-run/s2/`): `memtwin.sh check` on the shell's bridge, "bridge: 2 of 2 players read back
+clean; mutant: 5 bad beats reported; write-side mutant: 10; RCH2 = 1: 3 of 3 players clean, its mutant: 10",
+MEMTWIN_CHECK PASS (7,624 + 3,000 + 5,703 beats checked with RCH2 = 1); the twin's rates through it equal section
+10.2's to the clock (`twin-2ch-4tt-o16-80.res`: 10,733 beats in 13,625 clocks = 0.788, 9,126 in 14,346 = 0.636; at
+90 MHz 0.699 / 0.567; one channel 0.999). Out of context for the U200 part: the bridge 910 LUT / 1,656 registers /
+16 block RAM tiles at RCH2 = 0 (the same as before the change) and 1,229 / 2,085 / 23.5 at 1 (WNS 0.718 -> 0.527 ns
+at 300 MHz); recon_top (FB 11) 161,952 LUT / 36,635 registers at 0 (the same as before) and 161,896 / 36,528 at 1.
+`build.sh --bd-only` validates at both values with the standing image's block-design warnings. No image was built:
+the next step is an image pair with `--rch2 1` (and `--hw8 1`), and the card's own frames.
