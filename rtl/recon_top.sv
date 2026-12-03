@@ -261,17 +261,26 @@ module recon_top
     logic        ft_y, ft_uv;                              // the transform FSM's view: its block's
     assign ft_y = ftq_y[tx_par]; assign ft_uv = ftq_uv[tx_par];
     // the transform FSM's neighbour availability, from its block (the block FSM may already hold the next block)
-    logic        tav_u, tav_l, tav_uc, tav_lc; logic [5:0] tbw4, tbh4;
+    // Computed for both parities' records and selected by tx_par last (timing, K60-163 run 23): bt = bq[tx_par] at the
+    // front put the select bit (tx_par, fan-out 349) at the head of a 22-level path cur_par -> is_inside -> have_l /
+    // have_a -> the frame memory's request address, within 0.1 ns at 90 MHz in u200-sfq90-9b791f3 (0.079 ns). The
+    // same values: tav_* of bq[p] for p = 0, 1, then the tx_par select.
+    logic        tav_u, tav_l, tav_uc, tav_lc;
+    logic        tavp_u [0:1], tavp_l [0:1], tavp_uc [0:1], tavp_lc [0:1];
     always_comb begin
-        tbw4 = num4x4w(bt.bsize); tbh4 = num4x4h(bt.bsize);
-        tav_u = is_inside(bt.r - MIW'(1), bt.c);
-        tav_l = is_inside(bt.r, bt.c - MIW'(1));
-        tav_uc = 1'b0; tav_lc = 1'b0;
-        if (bt.has_chroma) begin
-            tav_uc = tav_u; tav_lc = tav_l;
-            if (hdr.ssy && tbh4 == 6'd1) tav_uc = is_inside(bt.r - MIW'(2), bt.c);
-            if (hdr.ssx && tbw4 == 6'd1) tav_lc = is_inside(bt.r, bt.c - MIW'(2));
+        for (int p = 0; p < 2; p++) begin
+            logic [5:0] w4, h4;
+            w4 = num4x4w(bq[p].bsize); h4 = num4x4h(bq[p].bsize);
+            tavp_u[p] = is_inside(bq[p].r - MIW'(1), bq[p].c);
+            tavp_l[p] = is_inside(bq[p].r, bq[p].c - MIW'(1));
+            tavp_uc[p] = 1'b0; tavp_lc[p] = 1'b0;
+            if (bq[p].has_chroma) begin
+                tavp_uc[p] = tavp_u[p]; tavp_lc[p] = tavp_l[p];
+                if (hdr.ssy && h4 == 6'd1) tavp_uc[p] = is_inside(bq[p].r - MIW'(2), bq[p].c);
+                if (hdr.ssx && w4 == 6'd1) tavp_lc[p] = is_inside(bq[p].r, bq[p].c - MIW'(2));
+            end
         end
+        tav_u = tavp_u[tx_par]; tav_l = tavp_l[tx_par]; tav_uc = tavp_uc[tx_par]; tav_lc = tavp_lc[tx_par];
     end
     always_comb begin
         bw4 = num4x4w(b.bsize); bh4 = num4x4h(b.bsize);
