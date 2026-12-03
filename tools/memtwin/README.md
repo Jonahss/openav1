@@ -47,7 +47,7 @@ reported. `MEMTWIN_CHECK PASS` needs both.
 - `+B2B=1` on the reference players: the next address (gap 0) is offered in the clock after the previous one was
   taken, so the path sees an address whenever it can take one (without it the player offers one every second clock).
   A `RESULT ... throughput` line gives the beats a clock from the first address taken to the last beat.
-- `memtwin.sh bridge2 <pattern>`: `rf_ddr_bridge2.sv` (bench only) in place of the bridge: a read channel per fetcher,
+- `memtwin.sh bridge2 <pattern>`: the bridge with `RCH2 = 1` (the shell's own `fpga/u200/rf_ddr_bridge.sv` since 2026-12-02): a read channel per fetcher,
   each with its own address and data FIFO and credit, a third player (tag C, `<pattern>.readsC`, `+OUTC=`) on the
   second one. `memtwin.sh bridge2 chk` with `TWIN_ARGS="CHECK=1 CHECKB=1 CHECKC=1"` is its data check.
 - `readch_patterns.py`: synthetic 4K 10-bit patch rows (`rl10`, `rc10`, `rlc10`, `two10`), and patterns cut from
@@ -64,7 +64,6 @@ reads leaves a log of about 200 MB. The run is not wrong for it, only slower.
 - `run.tcl`, `trace.tcl`, `probe_br.tcl`: runs; the handshake trace; a stepped run that prints the second player's state.
 - `mk_sc.tcl`: the interconnect made again as a block design of its own, with interface parameters overridden.
 - `synth_patterns.py`, `bridge_patterns.py`, `readch_patterns.py`: the traffic files.
-- `rf_ddr_bridge2.sv`: the bridge with a second reference read channel (bench only, K60-162).
 - `ooc_bridge.tcl`: out-of-context synthesis of the bridge. `mk_bridge_v.py`: writes `fpga/u200/rf_ddr_bridge_v.v`.
 
 The decoder's own simulations got one thing from this: `TS_AXI_ARGAP=4` makes `tb/axi_mem.py` take a reference read

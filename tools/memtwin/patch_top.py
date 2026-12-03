@@ -10,7 +10,7 @@ from there).
   bridge     the proposed path: the player (decoder clock) goes through rf_ddr_bridge to the controller; the
              interconnect's master port goes through the same bridge; a second player (tag B, XDMA's clock) drives
              the interconnect's S00 so that the two kinds of reads and the writes mix (+READSB= +WRITESB= +CHECKB=).
-  bridge2    (K60-162) as bridge, through tools/memtwin/rf_ddr_bridge2.sv: a second reference player (tag C, decoder
+  bridge2    (K60-162) as bridge, with the bridge's RCH2 = 1: a second reference player (tag C, decoder
              clock, +READSC= +OUTC=) on the bridge's second read channel.
 
 <module>: the interconnect's module name when it is one made again by mk_sc.tcl (<name>_wrapper, same ports)."""
@@ -140,7 +140,7 @@ if mode == "bridge2":
         global inst
         assert inst.count(old) == 1, old
         inst = inst.replace(old, new)
-    swap("rf_ddr_bridge u_bridge (", "rf_ddr_bridge2 u_bridge (")
+    swap("rf_ddr_bridge u_bridge (", "rf_ddr_bridge #(.RCH2(1)) u_bridge (")
     swap("  .s_rf_bresp(), .s_rf_bvalid(tw_bvalid), .s_rf_bready(tw_bready),",
          "  .s_rf_bresp(), .s_rf_bvalid(tw_bvalid), .s_rf_bready(tw_bready),\n"
          "  .s_rf1_araddr(tc_araddr), .s_rf1_arlen(tc_arlen), .s_rf1_arvalid(tc_arvalid), .s_rf1_arready(tc_arready),\n"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mk_bridge_v.py <out.v> (K60-108, write channel K60-142): writes fpga/u200/rf_ddr_bridge_v.v, the Verilog-2001 shell around
 rf_ddr_bridge.sv for the block design's module-reference flow, with an X_INTERFACE_INFO attribute on every port so
-that the block design sees three AXI interfaces. Signals a master offers that the bridge does not use (reference
+that the block design sees four AXI interfaces (s_rf1_axi: the second reference read channel, RCH2, K60-162). Signals a master offers that the bridge does not use (reference
 fetch's size / burst / cache / protection and its address bits above 34; the smartconnect's read protection) are
 ports of the shell only."""
 import sys
@@ -28,21 +28,26 @@ def chan(bus, master, chans, idw=0, addr_w=AW):
                 dr = "o" if dr == "i" else "i"
             out.append((dr, bus + "_" + n, w, bus, n))
     return out
-ports = chan("s_rf_axi", False, ["aw", "w", "b", "ar", "r"], addr_w=40) + chan("s_sc_axi", False, ["aw", "w", "b", "ar", "r"]) + chan("m_axi", True, ["aw", "w", "b", "ar", "r"], idw=1)
+ports = chan("s_rf_axi", False, ["aw", "w", "b", "ar", "r"], addr_w=40) + chan("s_rf1_axi", False, ["ar", "r"], addr_w=40) + chan("s_sc_axi", False, ["aw", "w", "b", "ar", "r"]) + chan("m_axi", True, ["aw", "w", "b", "ar", "r"], idw=1)
 ports = [p for p in ports if p[1] != "m_axi_arprot"]            # the controller ties its own default
 SHELL_ONLY = {"s_rf_axi_arsize", "s_rf_axi_arburst", "s_rf_axi_arcache", "s_rf_axi_arprot", "s_sc_axi_arprot",
-              "s_rf_axi_awsize", "s_rf_axi_awburst", "s_rf_axi_awcache", "s_rf_axi_awprot"}
+              "s_rf_axi_awsize", "s_rf_axi_awburst", "s_rf_axi_awcache", "s_rf_axi_awprot",
+              "s_rf1_axi_arsize", "s_rf1_axi_arburst", "s_rf1_axi_arcache", "s_rf1_axi_arprot"}
 PAR = {"s_rf_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 8, MAX_BURST_LENGTH 64, SUPPORTS_NARROW_BURST 0",
+       "s_rf1_axi": "NUM_READ_OUTSTANDING 32, MAX_BURST_LENGTH 64, SUPPORTS_NARROW_BURST 0, READ_WRITE_MODE READ_ONLY",
        "s_sc_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 16, SUPPORTS_NARROW_BURST 0",
        "m_axi": "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 16, SUPPORTS_NARROW_BURST 0"}
 L = ["""// Verilog-2001 shell around rf_ddr_bridge.sv for the block design's module-reference flow (which refuses a
-// SystemVerilog top file), with the interface attributes that let the block design see three AXI interfaces:
-// s_rf_axi (reference fetch's reads and the picture flush's writes, decoder clock), s_sc_axi (the smartconnect's master port) and m_axi
+// SystemVerilog top file), with the interface attributes that let the block design see four AXI interfaces:
+// s_rf_axi (reference fetch's reads and the picture flush's writes, decoder clock), s_rf1_axi (the chroma lane's reference
+// reads with RCH2 = 1, decoder clock; idle with 0: K60-162), s_sc_axi (the smartconnect's master port) and m_axi
 // (the DDR4 controller's slave port), the last two in the controller's clock. Written by tools/memtwin/mk_bridge_v.py:
 // change that, not this file.
-module rf_ddr_bridge_v (
+module rf_ddr_bridge_v #(
+    parameter RCH2 = 0
+) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 dclk CLK" *)
-    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_rf_axi" *)
+    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_rf_axi:s_rf1_axi" *)
     input  wire         dclk,
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 uclk CLK" *)
     (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_sc_axi:m_axi, ASSOCIATED_RESET urst" *)
@@ -59,14 +64,14 @@ for i, (dr, n, w, bus, sig) in enumerate(ports):
     L.append('    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 %s %s" *) %s %s%s' % (bus, sig.upper(), decl, n, "," if i < len(ports) - 1 else ""))
 L.append(");")
 def inner(n):
-    return ("s_rf_" + n[9:]) if n.startswith("s_rf_axi_") else ("s_sc_" + n[9:]) if n.startswith("s_sc_axi_") else ("m_" + n[6:])
-L.append("    rf_ddr_bridge u (")
+    return ("s_rf_" + n[9:]) if n.startswith("s_rf_axi_") else ("s_rf1_" + n[10:]) if n.startswith("s_rf1_axi_") else ("s_sc_" + n[9:]) if n.startswith("s_sc_axi_") else ("m_" + n[6:])
+L.append("    rf_ddr_bridge #(.RCH2(RCH2)) u (")
 L.append("        .dclk(dclk), .uclk(uclk), .urst(urst),")
 conns = []
 for dr, n, w, bus, sig in ports:
     if n in SHELL_ONLY:
         continue
-    conns.append("        .%s(%s)" % (inner(n), n + ("[%d:0]" % (AW - 1) if n in ("s_rf_axi_araddr", "s_rf_axi_awaddr") else "")))
+    conns.append("        .%s(%s)" % (inner(n), n + ("[%d:0]" % (AW - 1) if n in ("s_rf_axi_araddr", "s_rf_axi_awaddr", "s_rf1_axi_araddr") else "")))
 L.append(",\n".join(conns) + ");")
 L.append("endmodule")
 open(sys.argv[1], "w").write("\n".join(L) + "\n")

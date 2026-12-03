@@ -51,8 +51,8 @@ if [ "${1:-}" = "--card" ]; then
     # perf_compare.py reads the card's row of this frame at the end: check it is there before hours of simulation
     grep -q "^[^,]* frame $f\(,\| tile row\)" "$card" || { echo "whatif_frame: no row for frame $f in $card" >&2; exit 2; }
     dl=$(grep -m1 "^decoder: FBX" "$blog") || { echo "whatif_frame: no 'decoder:' line in $blog" >&2; exit 2; }
-    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1]
-    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15, ($16 == "HW8" ? "HW8="$17 : "")}') "$@"
+    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1 [RCH2 1]]
+    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15, ($16 == "HW8" ? "HW8="$17 : ""), ($18 == "RCH2" ? "RCH2="$19 : "")}') "$@"
     mhz=$(grep -m1 "^MMCM: .* clk = VCO" "$blog" | sed -E 's/.*clk = VCO\/[0-9.]+ = ([0-9]+) Hz.*/\1/')
     mhz=$(( ${mhz:-80000000} / 1000000 ))
     out=/tmp/whatif_$tag; rm -rf $out; mkdir -p $out && touch $out/.w || { echo "whatif_frame: cannot write $out" >&2; exit 2; }

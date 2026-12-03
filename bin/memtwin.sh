@@ -8,11 +8,11 @@
 #   memtwin.sh direct <pattern> ...          the player on the controller's AXI port (controller clock)
 #   memtwin.sh sc     <pattern> ...          the player behind the image's interconnect, as reference fetch is on the card
 #   memtwin.sh bridge <pattern> ...          the player behind rf_ddr_bridge; a second player on the interconnect (XDMA's place)
-#   memtwin.sh bridge2 <pattern> ...         as bridge, through tools/memtwin/rf_ddr_bridge2.sv (a read channel per fetcher,
+#   memtwin.sh bridge2 <pattern> ...         as bridge, with the bridge's RCH2 = 1 (a read channel per fetcher,
 #                                            K60-162): a third player (C, <pattern>.readsC) on the second channel
 #   memtwin.sh check                         the bridge's data test: both players write and check every beat, then two mutant
 #                                            bridges (a read burst misrouted; a flush burst written to the wrong page) that the
-#                                            check must catch
+#                                            check must catch; then the same with RCH2 = 1 (three players) and its mutant
 #   memtwin.sh mksc <name> [<if>.<PARAM>=<v> ...]   the interconnect made again with changed interface parameters
 #   memtwin.sh scx <name> <pattern> ...      the player behind such an interconnect
 #   memtwin.sh trace <start> <clocks>        handshakes per decoder clock on the interconnect's S02 entry path (after `sc` or `scx`)
@@ -74,8 +74,24 @@ PY
     echo "== the mutant bridge, write side"
     TWIN_ARGS="CHECK=1 CHECKB=1" viv mutantw -source $src/run.tcl -tclargs $xpr $m $T/pat $T/sys_sc_mem_0_sim_netlist.v chk > $T/mutantw.log 2>&1 || true; show $T/mutantw.log
     badw=$(grep -c "BAD beat" $T/mutantw.log || true); rm -rf $m
-    echo "bridge: $good of 2 players read back clean; mutant: $bad bad beats reported; write-side mutant: $badw"
-    [ "$good" = 2 ] && [ "$bad" -gt 0 ] && [ "$badw" -gt 0 ] && echo "MEMTWIN_CHECK PASS" || { echo "MEMTWIN_CHECK FAIL"; exit 1; };;
+    # a read channel per fetcher (RCH2 = 1, K60-162): three players check every beat, then the mutant that sends one
+    # burst's beats to the other channel
+    echo "== the bridge with RCH2 = 1"; TWIN_ARGS="CHECK=1 CHECKB=1 CHECKC=1" "$here/bin/memtwin.sh" bridge2 chk
+    good2=$(grep -c "read check: 0 bad beats" $T/bridge2.log || true)
+    rm -rf $m; cp -r $src $m; cp $here/fpga/u200/rf_ddr_bridge.sv $m/
+    python3 - $m/rf_ddr_bridge.sv <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "assign df_wr = {rf_beat && own_head, rf_beat && !own_head};"
+assert s.count(old) == 1
+s = s.replace(old, "reg [9:0] mut_n = 0; always @(posedge uclk) if (rf_beat && m_rlast) mut_n <= mut_n + 1;\n        wire mut_h = own_head ^ (mut_n == 10'd500);   // MUTANT\n        assign df_wr = {rf_beat && mut_h, rf_beat && !mut_h};")
+open(p, "w").write(s)
+PY
+    echo "== the mutant bridge, RCH2 = 1"; cd $T
+    TWIN_ARGS="CHECK=1 CHECKB=1 CHECKC=1" viv mutant2 -source $src/run.tcl -tclargs $xpr $m $T/pat $T/sys_sc_mem_0_sim_netlist.v chk > $T/mutant2.log 2>&1 || true; show $T/mutant2.log
+    bad2=$(grep -c "BAD beat" $T/mutant2.log || true); rm -rf $m
+    echo "bridge: $good of 2 players read back clean; mutant: $bad bad beats reported; write-side mutant: $badw; RCH2 = 1: $good2 of 3 players clean, its mutant: $bad2"
+    [ "$good" = 2 ] && [ "$bad" -gt 0 ] && [ "$badw" -gt 0 ] && [ "$good2" = 3 ] && [ "$bad2" -gt 0 ] && echo "MEMTWIN_CHECK PASS" || { echo "MEMTWIN_CHECK FAIL"; exit 1; };;
   mksc)   n=${1:?name}; shift; cd $T; viv mksc -source $src/mk_sc.tcl -tclargs $T/sc $n $T/sys_sc_mem_0_stub.v "$@" > $T/mksc_$n.log 2>&1; grep -E "^OVERRIDE|MK_SC_DONE|^ERROR" $T/mksc_$n.log | cut -c1-200;;
   scx)    n=${1:?name}; shift; python3 $src/patch_top.py $T/ex/sys_ddr_0_ex/imports sc $T/sys_sc_mem_0_stub.v ${n}_wrapper; run scx_$n $T/sc/$n/files.f "$@";;
   trace)  cd $T; viv trace -source $src/trace.tcl -tclargs $xpr $T/pat short "${1:?start, e.g. 50us}" "${2:?clocks}" > $T/trace.log 2>&1 || true; grep -E "^SCOPE|^STAGE|^TRACE|^T |^ERROR" $T/trace.log | cut -c1-400;;

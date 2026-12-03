@@ -4,7 +4,7 @@
 # the Vivado hardware manager through a JTAG-to-AXI master. The decoder's AXI write/read master (picture flush,
 # reference fetch) and XDMA's AXI memory-mapped master (the host reading pictures, loading streams) share the
 # DDR4 bank. Driven by build.sh, which sets U200_ROOT (repo), U200_OUT (work dir), U200_SOURCES (the rtl list),
-# U200_BOARD_REPO (AMD's au200 board files) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8,
+# U200_BOARD_REPO (AMD's au200 board files) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8, U200_RCH2,
 # U200_STRATEGY (empty: Vivado's default), U200_THREADS. The decoder's geometry is written below (one configuration).
 #
 # Address maps (docs/u200-bringup.md):
@@ -160,10 +160,10 @@ if {$twin} {
     # the one configuration: fb0 a window of 5 superblock rows, fb2 a ring of 3, both superblock sizes; the picture size
     # (U200_FB: 11 = 1080p, 12 = 4K) is build.sh's --size
     set fbx $::env(U200_FB); set fby $fbx; set win 5; set win2 3; set sb128 1
-    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8)
+    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2)
     set_property -dict [list CONFIG.FBX $fbx CONFIG.FBY $fby CONFIG.ITX_LANES {2} CONFIG.FRAME_URAM {1} CONFIG.FRAME_WIN $win \
-                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8] $host
-    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8"
+                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2] $host
+    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2"
     set pg [create_bd_cell -type module -reference phase_gen_v pg]
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins host/clk] [get_bd_pins pg/clk]
     connect_bd_net [get_bd_pins clkgen/clk_out2] [get_bd_pins host/clk2x] [get_bd_pins pg/clk2x]
@@ -186,6 +186,8 @@ connect_bd_net [get_bd_pins xdma/axi_aresetn] [get_bd_pins jtag/aresetn]
 # a short burst per patch row. rf_ddr_bridge takes its addresses across to ui_clk in a FIFO of its own, shares the
 # controller's read channel with the smartconnect by the controller's 1-bit ID, and brings the data back; the
 # flush's write bursts cross whole in FIFOs of their own and share the write channel one burst at a time (K60-142).
+# The decoder's second 512-bit read master (host/m_rf2_axi: the chroma lane's reference fetch with RCH2 = 1, K60-162)
+# goes to the bridge's second read channel (rfb/s_rf1_axi) in every build; with RCH2 = 0 neither side drives it.
 # The smartconnects do the width and clock conversions (every clock they see is listed on their aclk pins).
 # (the ECC controller's AXI-Lite control port, which the IP insists is connected, is the second register target:
 # ECC status / injection registers at 0x1_0000, PG150 "AXI4-Lite Slave Control/Status Register Interface")
@@ -216,7 +218,9 @@ if {!$twin} {
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins rfb/dclk]
     connect_bd_net [get_bd_pins ddr/c0_ddr4_ui_clk] [get_bd_pins rfb/uclk]
     connect_bd_net [get_bd_pins ddr/c0_ddr4_ui_clk_sync_rst] [get_bd_pins rfb/urst]
+    set_property CONFIG.RCH2 $rch2 $rfb
     connect_bd_intf_net [get_bd_intf_pins host/m_rf_axi] [get_bd_intf_pins rfb/s_rf_axi]
+    connect_bd_intf_net [get_bd_intf_pins host/m_rf2_axi] [get_bd_intf_pins rfb/s_rf1_axi]
     connect_bd_intf_net [get_bd_intf_pins sc_mem/M00_AXI] [get_bd_intf_pins rfb/s_sc_axi]
     connect_bd_intf_net [get_bd_intf_pins rfb/m_axi] [get_bd_intf_pins ddr/C0_DDR4_S_AXI]
 } else {
@@ -241,8 +245,9 @@ if {$twin} {
         assign_bd_address -offset 0x00000000 -range 16G -target_address_space [get_bd_addr_spaces $as] [get_bd_addr_segs rfb/s_sc_axi/reg0]
     }
     assign_bd_address -offset 0x00000000 -range 16G -target_address_space [get_bd_addr_spaces host/m_rf_axi] [get_bd_addr_segs rfb/s_rf_axi/reg0]
+    assign_bd_address -offset 0x00000000 -range 16G -target_address_space [get_bd_addr_spaces host/m_rf2_axi] [get_bd_addr_segs rfb/s_rf1_axi/reg0]
     assign_bd_address -offset 0x00000000 -range 16G -target_address_space [get_bd_addr_spaces rfb/m_axi] [get_bd_addr_segs ddr/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK]
-    foreach sg [get_bd_addr_segs -of_objects [get_bd_addr_spaces {xdma/M_AXI host/m_axi host/m_rf_axi rfb/m_axi}]] {
+    foreach sg [get_bd_addr_segs -of_objects [get_bd_addr_spaces {xdma/M_AXI host/m_axi host/m_rf_axi host/m_rf2_axi rfb/m_axi}]] {
         puts "memory map: $sg [get_property OFFSET $sg] [get_property RANGE $sg]"
     }
 }

@@ -1,11 +1,14 @@
 // Verilog-2001 shell around rf_ddr_bridge.sv for the block design's module-reference flow (which refuses a
-// SystemVerilog top file), with the interface attributes that let the block design see three AXI interfaces:
-// s_rf_axi (reference fetch's reads and the picture flush's writes, decoder clock), s_sc_axi (the smartconnect's master port) and m_axi
+// SystemVerilog top file), with the interface attributes that let the block design see four AXI interfaces:
+// s_rf_axi (reference fetch's reads and the picture flush's writes, decoder clock), s_rf1_axi (the chroma lane's reference
+// reads with RCH2 = 1, decoder clock; idle with 0: K60-162), s_sc_axi (the smartconnect's master port) and m_axi
 // (the DDR4 controller's slave port), the last two in the controller's clock. Written by tools/memtwin/mk_bridge_v.py:
 // change that, not this file.
-module rf_ddr_bridge_v (
+module rf_ddr_bridge_v #(
+    parameter RCH2 = 0
+) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 dclk CLK" *)
-    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_rf_axi" *)
+    (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_rf_axi:s_rf1_axi" *)
     input  wire         dclk,
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 uclk CLK" *)
     (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_sc_axi:m_axi, ASSOCIATED_RESET urst" *)
@@ -43,6 +46,20 @@ module rf_ddr_bridge_v (
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf_axi RLAST" *) output wire s_rf_axi_rlast,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf_axi RVALID" *) output wire [0:0] s_rf_axi_rvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf_axi RREADY" *) input  wire s_rf_axi_rready,
+    (* X_INTERFACE_PARAMETER = "NUM_READ_OUTSTANDING 32, MAX_BURST_LENGTH 64, SUPPORTS_NARROW_BURST 0, READ_WRITE_MODE READ_ONLY" *)
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARADDR" *) input  wire [39:0] s_rf1_axi_araddr,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARLEN" *) input  wire [7:0] s_rf1_axi_arlen,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARSIZE" *) input  wire [2:0] s_rf1_axi_arsize,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARBURST" *) input  wire [1:0] s_rf1_axi_arburst,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARCACHE" *) input  wire [3:0] s_rf1_axi_arcache,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARPROT" *) input  wire [2:0] s_rf1_axi_arprot,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARVALID" *) input  wire [0:0] s_rf1_axi_arvalid,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi ARREADY" *) output wire s_rf1_axi_arready,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi RDATA" *) output wire [511:0] s_rf1_axi_rdata,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi RRESP" *) output wire [1:0] s_rf1_axi_rresp,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi RLAST" *) output wire s_rf1_axi_rlast,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi RVALID" *) output wire [0:0] s_rf1_axi_rvalid,
+    (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_rf1_axi RREADY" *) input  wire s_rf1_axi_rready,
     (* X_INTERFACE_PARAMETER = "NUM_READ_OUTSTANDING 32, NUM_WRITE_OUTSTANDING 16, SUPPORTS_NARROW_BURST 0" *)
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_sc_axi AWADDR" *) input  wire [33:0] s_sc_axi_awaddr,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_sc_axi AWLEN" *) input  wire [7:0] s_sc_axi_awlen,
@@ -107,7 +124,7 @@ module rf_ddr_bridge_v (
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi RVALID" *) input  wire [0:0] m_axi_rvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi RREADY" *) output wire m_axi_rready
 );
-    rf_ddr_bridge u (
+    rf_ddr_bridge #(.RCH2(RCH2)) u (
         .dclk(dclk), .uclk(uclk), .urst(urst),
         .s_rf_awaddr(s_rf_axi_awaddr[33:0]),
         .s_rf_awlen(s_rf_axi_awlen),
@@ -130,6 +147,15 @@ module rf_ddr_bridge_v (
         .s_rf_rlast(s_rf_axi_rlast),
         .s_rf_rvalid(s_rf_axi_rvalid),
         .s_rf_rready(s_rf_axi_rready),
+        .s_rf1_araddr(s_rf1_axi_araddr[33:0]),
+        .s_rf1_arlen(s_rf1_axi_arlen),
+        .s_rf1_arvalid(s_rf1_axi_arvalid),
+        .s_rf1_arready(s_rf1_axi_arready),
+        .s_rf1_rdata(s_rf1_axi_rdata),
+        .s_rf1_rresp(s_rf1_axi_rresp),
+        .s_rf1_rlast(s_rf1_axi_rlast),
+        .s_rf1_rvalid(s_rf1_axi_rvalid),
+        .s_rf1_rready(s_rf1_axi_rready),
         .s_sc_awaddr(s_sc_axi_awaddr),
         .s_sc_awlen(s_sc_axi_awlen),
         .s_sc_awsize(s_sc_axi_awsize),

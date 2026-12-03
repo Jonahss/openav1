@@ -8,7 +8,8 @@ set xpr [lindex $argv 0]; set src [lindex $argv 1]; set dir [file normalize [lin
 open_project $xpr
 # the player and the bridge are taken from <src dir> on every run (a mutant copy of the directory can be named)
 # (the bridge is fpga/u200/rf_ddr_bridge.sv of the repo <src dir> belongs to, unless <src dir> holds a copy of its own)
-foreach f {twin_player.sv rf_ddr_bridge.sv rf_ddr_bridge2.sv} {
+if {[llength [get_files -quiet rf_ddr_bridge2.sv]] > 0} { remove_files -fileset sim_1 [get_files rf_ddr_bridge2.sv] }   ;# the bench copy, retired (K60-162)
+foreach f {twin_player.sv rf_ddr_bridge.sv} {
     if {[llength [get_files -quiet $f]] > 0} { remove_files -fileset sim_1 [get_files $f] }
     foreach cand [list $src/$f $src/../../fpga/u200/$f] {
         if {[file exists $cand]} { add_files -fileset sim_1 -norecurse [file normalize $cand]; puts "SOURCE [file normalize $cand]"; break }
