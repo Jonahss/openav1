@@ -113,24 +113,42 @@ module frame_state_w
     logic push_blk, push_end;
     assign push_blk = ev_pop && (ev_kind == 2'd1);
     assign push_end = (push_blk && cur_valid && blk_row != cur_row) || (tile_done && cur_valid);
+    // The queue's entries are written one clock after the push (timing, K60-163 run 23): the push decides from the
+    // popped event (u_ts/cur -> the engines' event select -> reconstruction's pop), and as the clock enable of every
+    // field of every entry it was a 21-level path of fan-out 127 within 0.1 ns at 80 MHz (u200-sfq80-9b791f3). The push
+    // itself (q_w, the row state) still counts in its own clock, so fs_hold and every clock count are unchanged; the
+    // entries pushed last clock (pw_*) are written now, and a read of one of their slots in this clock takes the
+    // register instead (rd_ent).
+    logic           pw_end, pw_blk;                // the marker / the block pushed last clock, to be written now
+    logic [3:0]     pw_w;                          // q_w when they were pushed (the marker's slot; the block's is +1 with a marker)
+    logic [SBW-1:0] pw_row;                        // the marker's row
+    qent_t          pw_ent;                        // the block's entry (loaded every clock: only read with pw_blk)
     always_ff @(posedge clk) begin
+        pw_ent <= '{row_end: 1'b0, row: blk_row, r: ev_blk.r, c: ev_blk.c, bw4: num4x4w(ev_blk.bsize), bh4: num4x4h(ev_blk.bsize),
+                    seg: ev_blk.seg, mv: mv_word(ev_blk, ihdr.ref_dist_neg)};
         if (rst || frame_start) begin
-            q_w <= '0; cur_valid <= 1'b0; cur_row <= '0;
+            q_w <= '0; cur_valid <= 1'b0; cur_row <= '0; pw_end <= 1'b0; pw_blk <= 1'b0;
         end else begin
+            pw_end <= push_end; pw_blk <= push_blk; pw_w <= q_w; pw_row <= cur_row;
             // a block of a later row (or the frame's end) completes the current row: the marker goes in ahead of the block
             if (push_end) begin
-                q[q_w[2:0]] <= '{row_end: 1'b1, row: cur_row, r: '0, c: '0, bw4: '0, bh4: '0, seg: '0, mv: '0};
                 q_w <= q_w + 4'd1;
                 cur_valid <= 1'b0;
             end
             if (push_blk) begin
-                q[3'(push_end ? q_w + 4'd1 : q_w)] <= '{row_end: 1'b0, row: blk_row, r: ev_blk.r, c: ev_blk.c,
-                                                                  bw4: num4x4w(ev_blk.bsize), bh4: num4x4h(ev_blk.bsize),
-                                                                  seg: ev_blk.seg, mv: mv_word(ev_blk, ihdr.ref_dist_neg)};
                 q_w <= (push_end ? q_w + 4'd1 : q_w) + 4'd1;
                 cur_valid <= 1'b1; cur_row <= blk_row;
             end
+            if (pw_end) q[pw_w[2:0]] <= '{row_end: 1'b1, row: pw_row, r: '0, c: '0, bw4: '0, bh4: '0, seg: '0, mv: '0};
+            if (pw_blk) q[3'(pw_end ? pw_w + 4'd1 : pw_w)] <= pw_ent;
         end
+    end
+    // the entry at the read pointer, with the writes of this clock forwarded
+    qent_t rd_ent;
+    always_comb begin
+        rd_ent = q[q_r[2:0]];
+        if (pw_end && q_r[2:0] == pw_w[2:0]) rd_ent = '{row_end: 1'b1, row: pw_row, r: '0, c: '0, bw4: '0, bh4: '0, seg: '0, mv: '0};
+        if (pw_blk && q_r[2:0] == 3'(pw_end ? pw_w + 4'd1 : pw_w)) rd_ent = pw_ent;
     end
     // (the marker and a block in one cycle: the index arithmetic above keeps the marker first; q_w wraps mod 16 with
     // 8 entries, the usual full/empty trick, so `& 7` is the slot of q_w + 1)
@@ -178,8 +196,8 @@ module frame_state_w
             if (fs_done) pend[dma_buf] <= 1'b0;
             case (fs)
                 F_IDLE: if (!q_empty) begin
-                    cur <= q[q_r[2:0]]; q_r <= q_r + 4'd1;
-                    fs <= q[q_r[2:0]].row_end ? F_END : F_WAIT;
+                    cur <= rd_ent; q_r <= q_r + 4'd1;
+                    fs <= rd_ent.row_end ? F_END : F_WAIT;
                 end
                 F_WAIT: begin                                   // the row's buffer must be free of the DMA
                     f_c <= cur.c;
