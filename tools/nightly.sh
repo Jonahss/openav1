@@ -220,6 +220,24 @@ run dec_host_inter_rch2 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=
 run dec_host_inter_rch2_rate RCH2=1 HW8=1 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 TS_AXI_RATE=1.23 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_bd10      FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter   # 16-bit samples through the flush (2026-11-24: no host suite had them)
 run dec_host_bd10_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# 10-bit inter through the card's form (K60-164): until 2026-12-03 no host suite fetched references of 16-bit samples
+# (inter_10bit.ivf: eight 384x256 frames, seven inter)
+run dec_host_inter_bd10 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# PK10 = 1 (K60-164, docs/packed-ref.md): 10-bit pictures packed in DDR, 51 samples a 64-byte beat. The fetch alone
+# (packed planes, the beats of every packed request counted) at four and eight words; the lane; then the card's form:
+# _bd10_pk10 the packed flush read back by the host (intra), _inter_bd10_pk10 flushed packed and fetched back as
+# references, _pk10_rate the same with a channel per fetcher, HW8 and the controller's packed rate (1.16 beats a clock
+# at 90 MHz), _gen_pk10 one-frame streams of 8 / 10 / 12 bits in a PK10 build (seed 7: 10-bit, 17: 12-bit, which stays
+# 16-bit samples), _inter_pk10 the 8-bit inter streams in a PK10 build (nothing packed)
+run ref_fetch_pk10     PK10=1 RF_ITERS=600 python tb/runner.py ref_fetch
+run ref_fetch_pk10_hw8 PK10=1 HW8=1 RF_ITERS=600 python tb/runner.py ref_fetch
+run mc_lane_pk10       PK10=1 python tb/runner.py mc_lane
+run mc_lane_pk10_hw8   PK10=1 HW8=1 python tb/runner.py mc_lane
+run dec_host_bd10_pk10 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_bd10_pk10 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_bd10_pk10_rate PK10=1 RCH2=1 HW8=1 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 TS_AXI_RATE=1.16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen_pk10  PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_pk10 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 IVFS=$(ls "$PWD"/streams/synth/*.ivf "$PWD"/streams/synth2/*.ivf | paste -sd,)
 # the corpus, model-free: the RTL alone decodes every stream and its final picture (fb2) is compared with dav1d's
 runsh corpus_full_rtl  SHARDS=8 TS_NOMODEL=1 TS_IVF="$IVFS" python tb/runner.py dec_top
