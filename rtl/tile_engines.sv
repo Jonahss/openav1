@@ -234,17 +234,25 @@ module tile_engines
     // (rec_fifo's tx_inflight counts the transform records still queued, the next row's included, so it must not gate
     // the switch: reconstruction idle, and no pop last cycle, is what protects the coefficient slots being read)
     assign advance = (TE > 1) && (new_row || (exhausted[cur] && !all_done)) && !rc_busy && !pop_q && found;
+    // cur's next value (also the column bounds' register below)
+    logic [EW-1:0]  cur_nx;
+    always_comb begin
+        cur_nx = cur;
+        if (rst) cur_nx = '0;
+        else if (tile_start) begin
+            cur_nx = '0;
+            for (int c = TE - 1; c >= 0; c--) if (mask[c]) cur_nx = EW'(c);    // the lowest engine of the mask
+        end else if (advance) cur_nx = nxt;
+    end
     always_ff @(posedge clk) begin
-        if (rst) begin cur <= '0; done_lvl <= '0; row_valid <= 1'b0; cur_row <= '0; end
+        cur <= cur_nx;
+        if (rst) begin done_lvl <= '0; row_valid <= 1'b0; cur_row <= '0; end
         else begin
             if (tile_start) begin
                 done_lvl <= '0; row_valid <= 1'b0;
-                cur <= '0;
-                for (int c = TE - 1; c >= 0; c--) if (mask[c]) cur <= EW'(c);      // the lowest engine of the mask
             end else begin
                 done_lvl <= done_lvl | e_done;
                 if (advance) begin
-                    cur <= nxt;
                     if (wrap) row_valid <= 1'b0;                                 // the next head's superblock start sets the row
                 end else if (ev_valid && ev_pop && (ev_kind == 2'd2) && !row_valid) begin
                     row_valid <= 1'b1; cur_row <= ev_sb_r;
@@ -318,8 +326,15 @@ module tile_engines
         for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && !h_valid[e] && !rc_busy && !pop_q;
     end
     assign q_data   = e_q_data[cur];
-    assign rc_col_start = hdr_e[cur].mi_col_start;
-    assign rc_col_end   = hdr_e[cur].mi_col_end;
+    // The column bounds of the engine feeding reconstruction, registered from cur's next value (timing, K60-163,
+    // 2026-12-03): cur (fan-out 194) -> the 4:1 select of hdr_e -> recon_top's is_inside -> fb_x -> u_rs wx_r was
+    // 13 to 14 levels with a 4.1 ns wire, -0.055 ns in u200-sfp100-a2b2789 and 0.090 in sfp90. Equal to
+    // hdr_e[cur] in every cycle in which cur changes; after a host write of the header or of the engine columns it
+    // follows one clock later, and the tile start comes at least three clocks after such a write (see g_e above).
+    always_ff @(posedge clk) begin
+        rc_col_start <= hdr_e[cur_nx].mi_col_start;
+        rc_col_end   <= hdr_e[cur_nx].mi_col_end;
+    end
     assign pm_idx   = e_pm_idx[cur];
     assign blk_done = e_blk_done[cur];
     assign blk_rec  = e_blk_rec[cur];
