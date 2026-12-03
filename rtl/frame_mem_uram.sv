@@ -175,12 +175,26 @@ module frame_mem_uram #(
         (* KEEP = "true" *) logic [3:0]       wq_be_g [2];
         (* KEEP = "true" *) logic [AW-1:0]    wq_addr_g [2];
         (* KEEP = "true" *) logic [4*PW-1:0]  wq_d_g [2];
-        (* KEEP = "true" *) logic             rq_en_g [2];
-        (* KEEP = "true" *) logic [AW-1:0]    rq_addr_g [2];
+        // The port request of the cycle to come, per group (area, K60-163, 2026-12-03): the read captured at E_b is
+        // what the UltraRAMs see in the cycle after (E_a), the write captured at the E_b before is what they see in the
+        // cycle after E_a; so at E_b this register loads the read and at E_a the write, and an UltraRAM's EN / ADDR /
+        // BWE / RDB_WR are this register (EN through its own address decode) instead of a two-way select of both at
+        // every UltraRAM (12 address, 9 enable and the write-enable bits a port, 67 LUTs an UltraRAM in u_fb2's OOC).
+        (* KEEP = "true" *) logic             pr_en [2], pr_wr [2];
+        (* KEEP = "true" *) logic [3:0]       pr_be [2];
+        (* KEEP = "true" *) logic [AW-1:0]    pr_addr [2];
         always_ff @(posedge clk2x) if (!gph2) begin
             for (int p = 0; p < 2; p++) begin
                 wq_we_g[p] <= we[p]; wq_be_g[p] <= w_be[4*p +: 4]; wq_addr_g[p] <= wq_addr_nx[p]; wq_d_g[p] <= w_data[4*PW*p +: 4*PW];
-                rq_en_g[p] <= rq_en_nx[p]; rq_addr_g[p] <= rq_addr_nx[p];
+            end
+        end
+        always_ff @(posedge clk2x) begin
+            for (int p = 0; p < 2; p++) begin
+                if (!gph2) begin                             // E_b: the read, presented at E_a
+                    pr_en[p] <= rq_en_nx[p]; pr_wr[p] <= 1'b0; pr_be[p] <= '0; pr_addr[p] <= rq_addr_nx[p];
+                end else begin                               // E_a: the write captured at the E_b before, presented at E_b
+                    pr_en[p] <= wq_we_g[p] && (|wq_be_g[p]); pr_wr[p] <= |wq_be_g[p]; pr_be[p] <= wq_be_g[p]; pr_addr[p] <= wq_addr_g[p];
+                end
             end
         end
     end
@@ -198,22 +212,14 @@ module frame_mem_uram #(
         // zeroing it at E_a only cost a gate per written data bit (48 a port) at every UltraRAM (until 2026-12-01;
         // docs/footprint.md, K60-146).
         logic [71:0]    ka_d, kb_d;
-        logic [8:0]     kw_bwe [2];
         always_comb begin
-            ka_d = '0; kb_d = '0; kw_bwe[0] = '0; kw_bwe[1] = '0;
+            ka_d = '0; kb_d = '0; ka_bwe = '0; kb_bwe = '0;
             for (int l = 0; l < 4; l++) begin
-                ka_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[0][l*PW +: PW]); kw_bwe[0][2*l +: 2] = {2{g_grp[k / GS].wq_be_g[0][l]}};
-                kb_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[1][l*PW +: PW]); kw_bwe[1][2*l +: 2] = {2{g_grp[k / GS].wq_be_g[1][l]}};
+                ka_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[0][l*PW +: PW]); ka_bwe[2*l +: 2] = {2{g_grp[k / GS].pr_be[0][l]}};
+                kb_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[1][l*PW +: PW]); kb_bwe[2*l +: 2] = {2{g_grp[k / GS].pr_be[1][l]}};
             end
-        end
-        always_comb begin
-            if (ph2) begin                                   // E_a: the captured reads (no byte enabled)
-                ka_en = g_grp[k / GS].rq_en_g[0] && (((NU > 1) ? SW'(g_grp[k / GS].rq_addr_g[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].rq_addr_g[0][11:0]; ka_bwe = '0;
-                kb_en = g_grp[k / GS].rq_en_g[1] && (((NU > 1) ? SW'(g_grp[k / GS].rq_addr_g[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].rq_addr_g[1][11:0]; kb_bwe = '0;
-            end else begin                                   // E_b: the writes captured a cycle ago
-                ka_en = g_grp[k / GS].wq_we_g[0] && (|kw_bwe[0]) && (((NU > 1) ? SW'(g_grp[k / GS].wq_addr_g[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].wq_addr_g[0][11:0]; ka_bwe = kw_bwe[0];
-                kb_en = g_grp[k / GS].wq_we_g[1] && (|kw_bwe[1]) && (((NU > 1) ? SW'(g_grp[k / GS].wq_addr_g[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].wq_addr_g[1][11:0]; kb_bwe = kw_bwe[1];
-            end
+            ka_en = g_grp[k / GS].pr_en[0] && (((NU > 1) ? SW'(g_grp[k / GS].pr_addr[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].pr_addr[0][11:0];
+            kb_en = g_grp[k / GS].pr_en[1] && (((NU > 1) ? SW'(g_grp[k / GS].pr_addr[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].pr_addr[1][11:0];
         end
         URAM288 #(
             .CASCADE_ORDER_A("NONE"), .CASCADE_ORDER_B("NONE"), .OREG_A("TRUE"), .OREG_B("TRUE"), .REG_CAS_A("FALSE"), .REG_CAS_B("FALSE"),
@@ -221,8 +227,8 @@ module frame_mem_uram #(
             .IREG_PRE_A("FALSE"), .IREG_PRE_B("FALSE"), .RST_MODE_A("SYNC"), .RST_MODE_B("SYNC"), .USE_EXT_CE_A("FALSE"), .USE_EXT_CE_B("FALSE")
         ) u (
             .CLK(clk2x), .SLEEP(1'b0), .RST_A(1'b0), .RST_B(1'b0),
-            .EN_A(ka_en), .RDB_WR_A(|ka_bwe), .ADDR_A({11'd0, ka_addr}), .BWE_A(ka_bwe), .DIN_A(ka_d), .DOUT_A(a_dout[k]),
-            .EN_B(kb_en), .RDB_WR_B(|kb_bwe), .ADDR_B({11'd0, kb_addr}), .BWE_B(kb_bwe), .DIN_B(kb_d), .DOUT_B(b_dout[k]),
+            .EN_A(ka_en), .RDB_WR_A(g_grp[k / GS].pr_wr[0]), .ADDR_A({11'd0, ka_addr}), .BWE_A(ka_bwe), .DIN_A(ka_d), .DOUT_A(a_dout[k]),
+            .EN_B(kb_en), .RDB_WR_B(g_grp[k / GS].pr_wr[1]), .ADDR_B({11'd0, kb_addr}), .BWE_B(kb_bwe), .DIN_B(kb_d), .DOUT_B(b_dout[k]),
             .OREG_CE_A(!ph2), .OREG_CE_B(!ph2), .OREG_ECC_CE_A(1'b0), .OREG_ECC_CE_B(1'b0),
             .INJECT_SBITERR_A(1'b0), .INJECT_DBITERR_A(1'b0), .INJECT_SBITERR_B(1'b0), .INJECT_DBITERR_B(1'b0),
             .CAS_IN_ADDR_A(23'd0), .CAS_IN_ADDR_B(23'd0), .CAS_IN_BWE_A(9'd0), .CAS_IN_BWE_B(9'd0), .CAS_IN_DBITERR_A(1'b0), .CAS_IN_DBITERR_B(1'b0),
