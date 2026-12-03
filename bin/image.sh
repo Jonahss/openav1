@@ -15,7 +15,12 @@ BLD=$($(dirname "$0")/vk build-open image "image $P-$tag-$(git -C $W rev-parse -
 cd $W && h=$(git rev-parse --short HEAD)
 source /opt/Xilinx/2025.2.1/Vivado/settings64.sh >/dev/null && source env.sh
 N=$tag-$h; [ $P = u200 ] || N=$P-$tag-$h       # the job's name in ramq: as before for the U200, the card in front otherwise
-$HOME/ramq/bin/ramq run u200-image --name $N -- fpga/u200/build.sh $tag-$h "$@" > ~/logs/$P-$tag-$h.log 2>&1
+# The job's size in ramq. A decoder image is the kind u200-image (about 49 GB). The test image (--design memtest) is a
+# small design and reserves less: 30 GB, a guess until `ramq log` has a run of it (ramq raises a ceiling that proves
+# too low while the machine has room). Protected like any image. (2026-12-03: queued as u200-image, the first test
+# image sat at the head of the queue waiting for 49 GB and held every job behind it.)
+K=u200-image; prev=; for a in "$@"; do [ "$prev" = --design ] && [ "$a" = memtest ] && K="- --label memtest-image --base-gb 30 --max-width 1 --protected"; prev=$a; done
+$HOME/ramq/bin/ramq run $K --name $N -- fpga/u200/build.sh $tag-$h "$@" > ~/logs/$P-$tag-$h.log 2>&1
 rc=$?
 echo "$(date -Is) $P-$tag-$h rc=$rc $(grep -A6 "Design Timing Summary" ~/openav1-synth/$P-$tag-$h/impl_timing.rpt 2>/dev/null | tail -1 | awk "{print \"WNS\",\$1,\"TNS\",\$2,\"failing\",\$3,\"WHS\",\$5,\"WPWS\",\$9}") $(grep -q "All user specified timing constraints are met" ~/openav1-synth/$P-$tag-$h/impl_timing.rpt 2>/dev/null && echo MET || echo NOT-MET) [$W $cfg]" >> ~/logs/u200-builds.log
 line=$(tail -1 ~/logs/u200-builds.log); built=$(grep -hE "^decoder: FBX|^memtest: " ~/logs/$P-$tag-$h.log | tail -1)
