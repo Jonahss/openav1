@@ -159,11 +159,25 @@ module tile_engines
     end
     assign band_lim = mf_low + (MIW-3)'(4);
     for (genvar e = 0; e < TE; e++) begin : g_e
+        // The engine's column range from the host registers, through a register of its own (timing, K60-163,
+        // 2026-12-03): eng_mask_r (dec_host, fan-out 156 over four engines) -> the mux -> u_ctx's availability ->
+        // the CDF address was a 23-level path that missed 90 MHz by 0.006 ns in k4b590 and is near-critical in
+        // the other 90 MHz images; the 1.4 ns net from dec_host was its largest wire. eng_mask and col_start / col_end
+        // are AXI-Lite registers: two writes are at least two clocks apart (do_write needs bvalid low and a fresh
+        // aw), so the tile start that follows them comes at least two clocks after the last one, and a one-clock copy
+        // has the new value before any engine starts. KEEP: one copy per engine, placed by its engine.
+        (* KEEP = "true" *) logic           use_cols_q;
+        logic [MIW-1:0] col_start_q, col_end_q;
+        always_ff @(posedge clk) begin
+            use_cols_q  <= (TE > 1) && (eng_mask != '0);
+            col_start_q <= col_start[e * MIW +: MIW];
+            col_end_q   <= col_end[e * MIW +: MIW];
+        end
         always_comb begin
             hdr_e[e] = hdr;
-            if (TE > 1 && eng_mask != '0) begin
-                hdr_e[e].mi_col_start = col_start[e * MIW +: MIW];
-                hdr_e[e].mi_col_end   = col_end[e * MIW +: MIW];
+            if (use_cols_q) begin
+                hdr_e[e].mi_col_start = col_start_q;
+                hdr_e[e].mi_col_end   = col_end_q;
             end
         end
         assign e_start[e] = tile_start && mask[e];
