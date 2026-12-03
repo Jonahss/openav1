@@ -258,7 +258,10 @@ module frame_mem_uram #(
     // read, so a suite proves that no consumer uses a port's data without a request.
     logic a_rd, b_rd;
     bit   fm_poison;
-    initial fm_poison = $test$plusargs("fm_poison");
+    initial begin
+        fm_poison = $test$plusargs("fm_poison");
+        if (fm_poison) $display("frame_mem_uram %m: +fm_poison, idle read ports return random data");
+    end
     always_ff @(posedge clk2x) if (phase) begin a_rd <= a_en; b_rd <= b_en; end
     always_ff @(posedge clk2x) if (!phase) begin                                 // the OREG: captured at E_b, held
         a_q <= (fm_poison && !a_rd) ? 72'({$urandom, $urandom, $urandom}) : a_q_i;

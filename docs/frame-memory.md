@@ -71,7 +71,14 @@ exist (the read data -> recon add -> write-request capture round trip is a clk c
 core build at 512 x 512 the memory adds no path worse than the decoder's own: the URAM output cascade
 (8 deep: 1.8 + 7 x 0.26 ns) to the ipred LUTRAMs is the only one near the edge (-0.4 ns at 100 MHz). The fuzz
 (`tb/test_frame_mem_uram.py`) checks the model's contract on random traffic; the gate-level replay checks the
-XPM build against it (block level and the whole core decoder, `tb/gate/replay_frame_mem_uram.sv`).
+XPM build against it (block level and the whole core decoder, `tb/gate/replay_frame_mem_uram.sv`). The block
+replay compares a read port's data only in the cycle two after that port's request (`tools/gen_replay.py --gate-in
+'re[0]@2:rdata[11:0],rdata4[47:0]'`, likewise port 1; clk2x / phase generated with `--gen2x clk2x --genphase phase`):
+an idle port holds its last read in the simulation model but shows, in the UltraRAM build, the output register of
+whichever UltraRAM the idle address selects (that UltraRAM's own last read). Compared every cycle, every netlist of
+2026-12-03 read 1,151 mismatches in 20,001 cycles, all read port 0 in idle cycles, and the synthesis-branch RTL under
+xsim the same 1,151. `+fm_poison` (simulation only) makes the model's idle ports return random data, so a suite run
+with it shows that no consumer uses a port's data without a request.
 
 ## DDR version (full-size pictures, all stages)
 
