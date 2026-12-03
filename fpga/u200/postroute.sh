@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# postroute.sh <source image> <tag>: a new image u200-<tag>-<sha> from the ROUTED CHECKPOINT of <source image>
-# (u200-<x>-<sha> in ~/openav1-synth), repaired by Vivado's post-route phys_opt_design (postroute.tcl). For an image
+# postroute.sh <source image> <tag>: a new image <card>-<tag>-<sha> from the ROUTED CHECKPOINT of <source image>
+# (<card>-<x>-<sha> in ~/openav1-synth; the new image is for the source's card), repaired by Vivado's post-route phys_opt_design (postroute.tcl). For an image
 # that missed timing by a few hundredths of a ns outside the decoder; anything more wants a new build. Same output
 # layout as build.sh (impl_*.rpt, sys_wrapper.bit, proj/u200.runs/impl_1/sys_wrapper.bit for bin/card_measure.sh) and
 # the same line in ~/logs/u200-builds.log, its configuration marked "postroute of <source image>".
@@ -10,7 +10,7 @@
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: postroute.sh <source image> <tag>" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
-src=$1; sha=${src##*-}; img=u200-$2-$sha; out=$HOME/openav1-synth/$img
+src=$1; sha=${src##*-}; img=${src%%-*}-$2-$sha; out=$HOME/openav1-synth/$img
 dcp=$HOME/openav1-synth/$src/proj/u200.runs/impl_1/sys_wrapper_routed.dcp
 # a post-route image as the source (a repair that needs another pass): its checkpoint is postroute.dcp
 [ -f "$dcp" ] || dcp=$HOME/openav1-synth/$src/postroute.dcp

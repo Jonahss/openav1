@@ -1,0 +1,6 @@
+# The Alveo cards of this flow, one a line (read by card_project.tcl, build.sh, card.sh):
+#   card  part  board-files  JTAG-IDCODE(28 bits, Vivado's part database)  PCIe-subsystem-id: decoder, memtest  placement-boxes
+# Every image is PCIe 10ee:a710; the subsystem id says which card and which design a function is (the U200's decoder
+# has been 0001 since October). The placement file is the card's own clock regions, - for none.
+u200 xcu200-fsgd2104-2-e  au200 4b37093 0001 0002 pcie_pblock.xdc
+u250 xcu250-figd2104-2L-e au250 4b57093 0250 0252 -

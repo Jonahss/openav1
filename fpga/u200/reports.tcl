@@ -21,6 +21,7 @@ puts "HOLD_ANCHOR clk<->clk2x: $hn hold endpoints, $hbad with a requirement othe
 if {$hbad > 0 || $t29 > 0} { puts "HOLD_ANCHOR_FAILED: a clk <-> clk2x hold check is not at the launch edge"; exit 1 }
 report_utilization -file $out/impl_util.rpt
 report_utilization -hierarchical -hierarchical_depth 3 -file $out/impl_util_hier.rpt
+report_utilization -slr -file $out/impl_util_slr.rpt
 report_route_status -file $out/impl_route_status.rpt
 # the board pins the IP constraints chose, for checking against the board file / UG1289
 foreach p [get_ports -filter {NAME =~ *refclk* || NAME =~ *perstn* || NAME =~ *300mhz* || NAME =~ *ddr4*_act_n || NAME =~ *ddr4*_reset_n}] {

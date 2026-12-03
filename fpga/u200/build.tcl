@@ -4,7 +4,7 @@
 # the Vivado hardware manager through a JTAG-to-AXI master. The decoder's AXI write/read master (picture flush,
 # reference fetch) and XDMA's AXI memory-mapped master (the host reading pictures, loading streams) share the
 # DDR4 bank. Driven by build.sh, which sets U200_ROOT (repo), U200_OUT (work dir), U200_SOURCES (the rtl list),
-# U200_BOARD_REPO (AMD's au200 board files) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8, U200_RCH2, U200_PK10, U200_ITXU,
+# U200_BOARD_REPO (AMD's board files), U200_CARD (u200 or u250: a line of cards.txt) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8, U200_RCH2, U200_PK10, U200_ITXU,
 # U200_STRATEGY (empty: Vivado's default), U200_THREADS. The decoder's geometry is written below (one configuration).
 #
 # Address maps (docs/u200-bringup.md):
@@ -16,14 +16,8 @@ set out  $::env(U200_OUT)
 set mhz  $::env(U200_MHZ)
 # U200_TWIN=1: the Tiny Tapeout twin (tt_twin_v behind an AXI GPIO) in place of the decoder; tt-msac fpga/u200/build.sh
 set twin [expr {[info exists ::env(U200_TWIN)] && $::env(U200_TWIN) eq "1"}]
-set part xcu200-fsgd2104-2-e
-set_param general.maxThreads [expr {[info exists ::env(U200_THREADS)] ? $::env(U200_THREADS) : 8}]   ;# Vivado caps most phases at 8; 16 helps synthesis
-set_param board.repoPaths [list $::env(U200_BOARD_REPO)]
-create_project -force u200 $out/proj -part $part
-set bp [lindex [lsort -dictionary [get_board_parts xilinx.com:au200:part0:*]] end]
-if {$bp eq ""} { error "no au200 board part found under $::env(U200_BOARD_REPO)" }
-puts "board part: $bp"
-set_property board_part $bp [current_project]
+set design decoder
+source $root/fpga/u200/card_project.tcl   ;# the card (U200_CARD): its part and board files, the project, $subsys, $place
 set_property target_language Verilog [current_project]
 add_files -norecurse $::env(U200_SOURCES)
 set_property file_type SystemVerilog [get_files -filter {NAME =~ *.sv}]
@@ -32,44 +26,24 @@ add_files -fileset constrs_1 -norecurse $root/fpga/u200/sys.xdc
 # sys.xdc names the MMCM's clocks, which exist only once the block design is linked: read at synthesis it failed
 # evaluation (Vivado 12-1008, Project 1-498) and was read again afterwards. Implementation only (2026-11-16).
 set_property USED_IN {implementation} [get_files $root/fpga/u200/sys.xdc]
-# XDMA kept in the PCIe clock regions: the 100 MHz builds' only misses without it were the PCIe core's 500 MHz paths
-add_files -fileset constrs_1 -norecurse $root/fpga/u200/pcie_pblock.xdc
-set_property USED_IN {implementation} [get_files $root/fpga/u200/pcie_pblock.xdc]
-puts "placement: XDMA kept in the PCIe clock regions (pcie_pblock.xdc)"
+# XDMA kept in the PCIe clock regions: the 100 MHz builds' only misses without it were the PCIe core's 500 MHz paths.
+# The boxes are a card's own (its clock regions): the file is named in the card's line of cards.txt, "-" for none.
+if {$place ne "-"} {
+    add_files -fileset constrs_1 -norecurse $root/fpga/u200/$place
+    set_property USED_IN {implementation} [get_files $root/fpga/u200/$place]
+    puts "placement: XDMA kept in the PCIe clock regions ($place)"
+} else {
+    puts "placement: no boxes on the $card (cards.txt)"
+}
 update_compile_order -fileset sources_1
 
 # ---------------------------------------------------------------- the block design
 create_bd_design sys
 
-# PCIe: XDMA, Gen3 x16, 512-bit AXI at 250 MHz, one H2C and one C2H channel, AXI-Lite master for BAR0 (the
-# register file), no interrupts. The GT quad / PCIe block location, the reference clock and PERST pins come from
-# the board interfaces (pci_express_x16, pcie_refclk, pcie_perstn: the IP's own constraints carry the LOCs).
-set xdma [create_bd_cell -type ip -vlnv xilinx.com:ip:xdma:4.2 xdma]
-set_property -dict [list \
-    CONFIG.PCIE_BOARD_INTERFACE {pci_express_x16} CONFIG.SYS_RST_N_BOARD_INTERFACE {pcie_perstn} \
-    CONFIG.pl_link_cap_max_link_width {X16} CONFIG.pl_link_cap_max_link_speed {8.0_GT/s} \
-    CONFIG.axi_data_width {512_bit} CONFIG.axisten_freq {250} \
-    CONFIG.xdma_axi_intf_mm {AXI_Memory_Mapped} CONFIG.xdma_rnum_chnl {1} CONFIG.xdma_wnum_chnl {1} \
-    CONFIG.axilite_master_en {true} CONFIG.axilite_master_size {1} CONFIG.axilite_master_scale {Megabytes} \
-    CONFIG.pf0_msix_enabled {false} CONFIG.xdma_num_usr_irq {1} \
-    CONFIG.pf0_device_id {A710} CONFIG.pf0_subsystem_id {0001} CONFIG.pf0_class_code_base {04} CONFIG.pf0_class_code_sub {00}] $xdma
-set pcie_mgt [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:pcie_7x_mgt_rtl:1.0 pci_express_x16]
-set pcie_refclk [create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 pcie_refclk]
-set_property CONFIG.FREQ_HZ 100000000 $pcie_refclk
-set pcie_perstn [create_bd_port -dir I -type rst pcie_perstn]
-set_property CONFIG.POLARITY ACTIVE_LOW $pcie_perstn
-set refbuf [create_bd_cell -type ip -vlnv xilinx.com:ip:util_ds_buf:2.2 refbuf]
-set_property -dict [list CONFIG.C_BUF_TYPE {IBUFDSGTE} CONFIG.DIFF_CLK_IN_BOARD_INTERFACE {pcie_refclk} CONFIG.USE_BOARD_FLOW {true}] $refbuf
-connect_bd_intf_net $pcie_mgt [get_bd_intf_pins xdma/pcie_mgt]
-connect_bd_intf_net $pcie_refclk [get_bd_intf_pins refbuf/CLK_IN_D]
-connect_bd_net [get_bd_pins refbuf/IBUF_DS_ODIV2] [get_bd_pins xdma/sys_clk]
-connect_bd_net [get_bd_pins refbuf/IBUF_OUT] [get_bd_pins xdma/sys_clk_gt]
-connect_bd_net [get_bd_ports pcie_perstn] [get_bd_pins xdma/sys_rst_n]
-set irq0 [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 irq0]
-set_property -dict [list CONFIG.CONST_VAL {0} CONFIG.CONST_WIDTH {1}] $irq0
-connect_bd_net [get_bd_pins irq0/dout] [get_bd_pins xdma/usr_irq_req]
+source $root/fpga/u200/bd_pcie.tcl      ;# XDMA (xdma), its reference clock buffer and ports
 
-# DDR4: bank 1 (the bank whose pins and 300 MHz clock sit in the PCIe SLR), the board preset
+# DDR4: bank 1 (the bank whose pins and 300 MHz clock sit in the PCIe SLR: on the U200 and on the U250 alike, SLR1,
+# read from both devices 2026-12-03, docs/u250-arrival.md), the board preset
 # (MTA18ASF2G72PZ-2G3 RDIMM, 72-bit with ECC, DDR4-2400, 512-bit AXI at 300 MHz), plus a 100 MHz user clock
 # (addn_ui_clkout1) that feeds the decoder's MMCM exactly as pl_clk0 does on the Kria.
 set bank 1                        ;# the DDR4 bank in the PCIe SLR

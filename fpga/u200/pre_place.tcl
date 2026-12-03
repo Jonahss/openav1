@@ -5,7 +5,8 @@
 #   (Place 30-1100, u200-sfx90-21728ac, 2026-11-29);
 # - a BUFG driven by a clock-capable input in a clock region of the box (rule_gclkio_bufg: same region): the DDR4
 #   controller's sys clock comes in at IOB_X1Y281 (Place 30-675 in the smoke on the same opt checkpoint).
-if {[get_property EXCLUDE_PLACEMENT [get_pblocks pb_pcie]]} {
+# (a card without boxes, cards.txt, has no pb_pcie: nothing to do)
+if {[llength [get_pblocks -quiet pb_pcie]] && [get_property EXCLUDE_PLACEMENT [get_pblocks pb_pcie]]} {
     set box {}
     foreach r [get_property GRID_RANGES [get_pblocks pb_pcie]] {
         if {![regexp {CLOCKREGION_X(\d+)Y(\d+):CLOCKREGION_X(\d+)Y(\d+)} $r - x0 y0 x1 y1]} continue
