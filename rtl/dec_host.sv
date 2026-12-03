@@ -52,6 +52,8 @@
 //   Picture DMA (the decoded frame into DDR through the write channel of m_rf_axi, 512-bit data, 40-bit address;
 //   until 2026-12-01 it used m_axi's 64-bit one, which now carries the frame state alone: K60-101):
 //   0x180 DMA_CFG   RW  bit 0 fmt16 (16-bit little-endian samples; else one byte per sample, 8-bit pictures),
+//                       bit 1 with bit 0 in a PK10 build (CFG bit 3): the picture is written packed, 51 10-bit samples a
+//                       64-byte beat, every row on whole beats (docs/packed-ref.md; for 10-bit pictures only),
 //                       [5:4] number of planes - 1, bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
 //                       row the decoder releases is written to the plane bases / strides as it becomes final; program
 //                       the planes before START.frame and wait for DMA_STATUS bit 3 to clear after frame_done)
@@ -300,6 +302,7 @@ module dec_host
     logic [55:0]    mf_dst_dist;
     logic [215:0]   cur_planes;                              // the current picture's flush layout for intra block copy
     logic           fmt16;                                  // DMA_CFG bit 0, declared ahead of the core instance that takes it (cur_fmt16)
+    logic           pk10;                                   // DMA_CFG bit 1 with bit 0 in a PK10 build: the flush is packed (cur_pk10)
     dec_top #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_dec (
         .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
@@ -309,7 +312,7 @@ module dec_host
         // the motion-field and segment-map write ports are the dec_top testbenches' (builds without the loader); here the card loads both
         .mf_we(7'd0), .mf_wy8('0), .mf_wx8('0), .mf_wvalid(1'b0), .mf_wrow('0), .mf_wcol('0),
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
-        .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(1'b0),
+        .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(pk10),
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .m_rf_axi_araddr, .m_rf_axi_arlen, .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid, .m_rf_axi_arready,
@@ -457,6 +460,7 @@ module dec_host
     logic [4:0]     b_out;                                   // write responses owed
     logic [1:0]     n_planes;
     assign fmt16 = dma_cfg[0];
+    assign pk10 = (PK10 != 0) && dma_cfg[1] && dma_cfg[0];
     assign n_planes = dma_cfg[5:4];
     logic [15:0]    d_y1;                                    // the run's last line + 1 in this plane
     logic [15:0]    row_bytes;                               // W * bytes per sample
@@ -472,12 +476,13 @@ module dec_host
         if (to4k < 10'(burst_len)) burst_len = 8'(to4k);
     end
     logic [63:0]    beat_strb;
-    always_comb beat_strb = (rem_bytes >= 16'd64) ? '1 : 64'((65'd1 << rem_bytes[5:0]) - 65'd1);
+    always_comb beat_strb = (pk10 || rem_bytes >= 16'd64) ? '1 : 64'((65'd1 << rem_bytes[5:0]) - 65'd1);   // packed: whole beats
     assign frd_plane = d_plane;
     assign frd_y     = d_y;
     assign frd_x     = r_x;
     assign frd_re    = r_issue;
-    assign line_beats = (row_bytes + 16'd63) >> 6;           // 64-byte beats of a line
+    // 64-byte beats of a line; packed: ceil(W / 51) = floor((W + 50) x 41,121 / 2^21), exact below 2^16 (ref_fetch's divide)
+    assign line_beats = pk10 ? 16'(((32'(dma_w[d_plane]) + 32'd50) * 32'd41121) >> 21) : (row_bytes + 16'd63) >> 6;
     assign line_pairs = (dma_w[d_plane] + 16'd7) >> 3;       // pairs of 4-sample groups of a line
     // a request goes out while the FIFO has room for everything in flight (two requests and this one)
     assign r_issue  = dma_busy && (r_issue_left != 16'd0) && (bf_cnt <= (BFA+1)'((1 << BFA) - 4));
@@ -491,10 +496,29 @@ module dec_host
         if (fmt16) asm_ins[128 * asm_n[1:0] +: 128] = pair16;
         else       asm_ins[64 * asm_n[2:0] +: 64] = pair8;
     end
+    // Packed (pk10, docs/packed-ref.md section 4): asm holds pk_n samples of 10 bits from bit 0 (0 .. 50; the bits above
+    // them are zero) and the head pair's eight go in behind them. With 51 or more the first 51 are a beat and the rest
+    // (0 .. 7) stay as the next beat's first samples; the line's last pair always ends a beat, and what it leaves over
+    // goes out as one more beat (pk_tail) when the line has a beat left to fill (pk_beats: the samples left over are
+    // then inside the width). Samples of the last pair past the width are written as zeros.
+    logic [5:0]     pk_n;
+    logic           pk_tail;
+    logic [15:0]    pk_beats;                                // packed: beats of the line not yet gathered
+    logic [3:0]     pk_nv;                                   // samples of the line's last pair inside the width: 1 .. 8
+    logic [79:0]    pair10;
+    logic [589:0]   pk_ext;                                  // asm's samples and the pair's behind them: up to 58
+    logic           pk_full;
+    assign pk_nv = 4'({1'b0, dma_w[d_plane][2:0] - 3'd1}) + 4'd1;
+    always_comb begin
+        for (int s = 0; s < 8; s++)
+            pair10[10 * s +: 10] = (a_left == 16'd1 && 4'(s) >= pk_nv) ? 10'd0 : (s < 4) ? h_g0[12 * s +: 10] : h_g1[12 * (s - 4) +: 10];
+        pk_ext = 590'(asm[509:0]) | (590'(pair10) << (10 * 32'(pk_n)));
+    end
+    assign pk_full = (pk_n >= 6'd43);
     // a beat is complete with its eighth (16-bit: fourth) pair or with the line's last one; the pair that completes
     // it waits while the write register still holds the beat before
-    assign asm_last = (asm_n + 4'd1 == (fmt16 ? 4'd4 : 4'd8)) || (a_left == 16'd1);
-    assign asm_take = (bf_cnt != '0) && !(asm_last && wq_v && !w_fire);
+    assign asm_last = pk10 ? (pk_full || a_left == 16'd1) : (asm_n + 4'd1 == (fmt16 ? 4'd4 : 4'd8)) || (a_left == 16'd1);
+    assign asm_take = (bf_cnt != '0) && !(asm_last && wq_v && !w_fire) && !pk_tail;
     // the 64-bit master's write channel: the frame-state sideband and the CDF save alone
     assign m_axi_awaddr  = fs_addr;
     assign m_axi_awlen   = 8'(fs_len - 5'd1);
@@ -530,6 +554,7 @@ module dec_host
             ds <= D_IDLE; dma_busy <= 1'b0; dma_err <= 1'b0; dma_beats <= '0;
             d_plane <= '0; d_y <= '0; d_x <= '0; d_row_addr <= '0; d_addr <= '0; d_row_beats <= '0; d_len <= '0; d_cnt <= '0;
             asm <= '0; wq <= '0; asm_n <= '0; a_left <= '0; wq_v <= 1'b0; d_y1 <= '0;
+            pk_n <= '0; pk_tail <= 1'b0; pk_beats <= '0;
             r_x <= '0; r_issue_left <= '0; r_v1 <= 1'b0; r_v2 <= 1'b0;
             bf_w <= '0; bf_r <= '0; b_out <= '0;
             fq_w <= '0; fq_r <= '0; fl_rows <= '0;
@@ -558,6 +583,7 @@ module dec_host
                     // the read side starts on the line now (the pair FIFO and the request pipe are empty between lines)
                     r_x <= '0; asm_n <= '0;
                     r_issue_left <= line_pairs; a_left <= line_pairs;
+                    if (pk10) begin asm <= '0; pk_n <= '0; pk_beats <= line_beats; end   // (pk_tail is clear: the line before wrote all its beats)
                 end
                 D_BURST: begin
                     if (d_row_beats == 16'd0) ds <= D_NEXT;
@@ -597,8 +623,21 @@ module dec_host
             if (w_fire) wq_v <= 1'b0;
             if (asm_take) begin
                 bf_r <= bf_r + 1'b1; a_left <= a_left - 16'd1;
-                if (asm_last) begin wq <= asm_ins; wq_v <= 1'b1; asm_n <= '0; end
+                if (pk10) begin
+                    if (asm_last) begin
+                        wq <= {2'b00, pk_ext[509:0]}; wq_v <= 1'b1; pk_beats <= pk_beats - 16'd1;
+                        if (pk_full && !(a_left == 16'd1 && pk_beats == 16'd1)) begin
+                            // the samples past the beat start the next one; after the line's last pair they are its last beat
+                            asm <= 512'(pk_ext[589:510]); pk_n <= pk_n - 6'd43; pk_tail <= (a_left == 16'd1);
+                        end else begin asm <= '0; pk_n <= '0; end
+                    end else begin asm <= {2'b00, pk_ext[509:0]}; pk_n <= pk_n + 6'd8; end
+                end
+                else if (asm_last) begin wq <= asm_ins; wq_v <= 1'b1; asm_n <= '0; end
                 else begin asm <= asm_ins; asm_n <= asm_n + 4'd1; end
+            end
+            // packed: the line's last beat, held in asm since the last pair, as soon as the write register is free
+            if (pk_tail && !(wq_v && !w_fire)) begin
+                wq <= asm; wq_v <= 1'b1; pk_tail <= 1'b0; asm <= '0; pk_n <= '0; pk_beats <= pk_beats - 16'd1;
             end
             // ---- write responses
             case ({m_rf_axi_awvalid && m_rf_axi_awready, m_rf_axi_bvalid && m_rf_axi_bready})

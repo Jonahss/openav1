@@ -239,10 +239,72 @@ def words(v, n):
 # frame, the frame 2,334,555 -> 2,299,863 clocks.
 STRIDE_ROT = 64
 
+# Packed 10-bit pictures (docs/packed-ref.md, K60-164): in a PK10 build (CFG bit 3) a 10-bit picture is flushed and
+# read as beats of 51 samples, sample k of a beat at bits [10 k +: 10] of its 64 bytes (little-endian), every row on
+# whole beats. PK10_BUILD says whether the decoder in front of this module is such a build: the benches take it from
+# the build's parameter (PK10=1 in the environment), HostDecoder.identify() from the card's CFG register.
+PK_SAMPLES = 51
+PK10_BUILD = bool(int(os.environ.get("PK10", "0")))
+CFG_PK10 = 1 << 3
+DMA_CFG_PK10 = 1 << 1
+REF_CFG_PK10 = 1 << 1
+
+
+def packed(hdr):
+    """The picture of this frame is stored packed: a PK10 build and 10 bits a sample (12-bit pictures keep 16-bit samples)."""
+    return PK10_BUILD and hdr.BitDepth == 10
+
+
+def pack_row(row):
+    """A picture row as packed beats (the last beat's missing samples zero)."""
+    out = bytearray()
+    for i in range(0, len(row), PK_SAMPLES):
+        v = 0
+        for k, smp in enumerate(row[i:i + PK_SAMPLES]):
+            v |= int(smp) << (10 * k)
+        out += v.to_bytes(64, "little")
+    return bytes(out)
+
+
+def unpack_rows(data, W, H, stride, off0=0):
+    """H packed rows of W samples from data (rows stride bytes apart from off0) as a list of array("H"). With numpy
+    (the card's host) a 3840 x 2160 plane is one vectorised pass; without it, row by row."""
+    nb = -(-W // PK_SAMPLES)
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    rows = []
+    if np is not None:
+        buf = np.frombuffer(data, dtype=np.uint8)
+        idx = (off0 + np.arange(H, dtype=np.int64)[:, None] * stride + np.arange(nb * 64, dtype=np.int64)[None, :])
+        q = buf[idx].reshape(H, nb, 8, 8).view("<u8").reshape(H, nb, 8)     # eight 64-bit words a beat
+        out = np.empty((H, nb, PK_SAMPLES), dtype=np.uint16)
+        for k in range(PK_SAMPLES):
+            w_, sh = (10 * k) >> 6, (10 * k) & 63
+            v = q[:, :, w_] >> np.uint64(sh)
+            if sh > 54:
+                v = v | (q[:, :, w_ + 1] << np.uint64(64 - sh))
+            out[:, :, k] = (v & np.uint64(0x3FF)).astype(np.uint16)
+        out = out.reshape(H, nb * PK_SAMPLES)[:, :W]
+        for y in range(H):
+            a = array.array("H"); a.frombytes(out[y].tobytes())
+            rows.append(a)
+        return rows
+    for y in range(H):
+        off = off0 + y * stride
+        a = array.array("H")
+        for b in range(nb):
+            v = int.from_bytes(data[off + 64 * b: off + 64 * b + 64], "little")
+            a.extend((v >> (10 * k)) & 0x3FF for k in range(min(PK_SAMPLES, W - PK_SAMPLES * b)))
+        rows.append(a)
+    return rows
+
 
 def dma_layout(hdr, base, visible=True):
     """Where the DMA engine puts the picture: per plane (base, stride, W, H) with the dav1d sample format
-    (bytes for 8-bit, 16-bit little-endian otherwise) and the stride rounded up to 8 bytes, then up to STRIDE_ROT
+    (bytes for 8-bit, 16-bit little-endian otherwise; packed(hdr): whole beats of 51 samples, see PK10_BUILD)
+    and the stride rounded up to 8 bytes, then up to STRIDE_ROT
     modulo 256, which makes it a multiple of 64; planes follow each other from a base that is one too. The bytes between the end of a row and the next row are never written
     by the card: the host zeroes the picture region once (XdmaStage.zero), because unwritten DDR4 has no valid
     ECC and answers a read-back with SLVERR. Returns (planes, total bytes)."""
@@ -250,7 +312,7 @@ def dma_layout(hdr, base, visible=True):
     planes, off = [], 0
     for p in range(hdr.NumPlanes):
         W, H = plane_size(hdr, p, visible)
-        stride = (W * bps + 7) & ~7
+        stride = -(-W // PK_SAMPLES) * 64 if packed(hdr) else (W * bps + 7) & ~7
         stride += (STRIDE_ROT - stride) % 256
         # the flush writes 64-byte beats (K60-101): every row starts on one
         if (base + off) % 64 or stride % 64:
@@ -278,14 +340,14 @@ def ref_seq(ph, store, fmt16, pk10=False):
         ysc = ((st["frame_height"] << 14) + ph.FrameHeight // 2) // ph.FrameHeight
         seq += [(R_SLOT + 0x40 * slot + 0x30, st["upscaled_width"] | (st["frame_height"] << 16)),
                 (R_SLOT + 0x40 * slot + 0x34, xsc | (ysc << 16))]
-    seq += [(R_REF_SLOT, ref_slot), (R_REF_CFG, (1 if fmt16 else 0) | (2 if pk10 else 0))]
+    seq += [(R_REF_SLOT, ref_slot), (R_REF_CFG, (1 if fmt16 else 0) | (REF_CFG_PK10 if pk10 else 0))]
     return seq
 
 
 def dma_regs(hdr, base, visible=True):
     """The (address, value) register writes that program the DMA engine for the picture at base."""
     planes, total = dma_layout(hdr, base, visible)
-    seq = [(R_DMA_CFG, (0 if hdr.BitDepth == 8 else 1) | ((hdr.NumPlanes - 1) << 4))]
+    seq = [(R_DMA_CFG, (0 if hdr.BitDepth == 8 else 1) | (DMA_CFG_PK10 if packed(hdr) else 0) | ((hdr.NumPlanes - 1) << 4))]
     for p, (b, stride, W, H) in enumerate(planes):
         r = R_DMA_PLANE + 0x10 * p
         seq += [(r, b & 0xFFFFFFFF), (r + 4, b >> 32), (r + 8, stride), (r + 12, (H << 16) | W)]
@@ -455,11 +517,16 @@ def unpack_dma(hdr, data, planes, raw=False):
     """The DMA image back into plane rows (data: the bytes from the first plane's base). Rows are lists of ints, or
     with raw=True the samples as they came: bytes (8-bit) or array("H") (16-bit little-endian, the host's order).
     Raw rows index and compare like lists but cost no conversion: turning a 1080p picture into lists took ~30 ms a
-    frame on the U200 host (2026-11-02), ten times the PCIe read itself."""
+    frame on the U200 host (2026-11-02), ten times the PCIe read itself. A packed picture (packed(hdr)) comes back as
+    the same array("H") rows."""
     bps = 1 if hdr.BitDepth == 8 else 2
     base0 = planes[0][0]
     out = []
     for b, stride, W, H in planes:
+        if packed(hdr):
+            rows = unpack_rows(data, W, H, stride, b - base0)
+            out.append(rows if raw else [a.tolist() for a in rows])
+            continue
         rows = []
         for y in range(H):
             off = b - base0 + y * stride
@@ -637,7 +704,9 @@ class HostDecoder:
             raise HostError(f"ID register reads 0x{ident:08x}, expected 0x{ID_VALUE:08x}: no decoder at this address?")
         cfg = self.rd(R_CFG)
         self.geom = dict(fbx=cfg >> 16 & 0xFF, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1), eos_per_engine=bool(cfg >> 2 & 1),
-                         te=max(1, cfg >> 24 & 0xF))
+                         te=max(1, cfg >> 24 & 0xF), pk10=bool(cfg & CFG_PK10))
+        global PK10_BUILD
+        PK10_BUILD = self.geom["pk10"]               # the layout, the DMA / REF format bits and the read-back follow the build
         return self.geom
 
     def reset(self):
@@ -925,7 +994,7 @@ class HostDecoder:
             self.reset()
             if not ph.FrameIsIntra:
                 self.write_seq(ref_seq(ph, {s_: dict(planes=e["mem"], upscaled_width=e["upscaled_width"], frame_height=e["frame_height"])
-                                           for s_, e in store.items()}, hdr0.BitDepth > 8))
+                                           for s_, e in store.items()}, hdr0.BitDepth > 8, pk10=packed(hdr0)))
             # the frame-state sideband areas follow the picture in the same frame buffer
             fs_seq, fsL = fs_regs(hdr0, target + ((total + 4095) & ~4095))
             if (fsL["mv_base"] - target) + fsL["total"] > stride:

@@ -41,25 +41,7 @@ def ref_planes_of(hdr, planes):
     return srm.upscale(hdr, planes)
 
 
-PK10 = int(os.environ.get("PK10", "0"))      # the build reads packed 10-bit references (ref_fetch PK10, docs/packed-ref.md)
-PK_SAMPLES = 51                              # 10-bit samples a 64-byte beat of a packed picture
-
-
-def packed(hdr):
-    """This picture is stored packed: a PK10 build and 10 bits a sample (8-bit pictures stay bytes, 12-bit ones 16-bit)."""
-    return bool(PK10) and hdr.BitDepth == 10
-
-
-def pack_row(row):
-    """A picture row as packed beats: sample k of a beat at bits [10 k +: 10] of its 64 bytes (little-endian), 51 a
-    beat, the last beat's missing samples zero."""
-    out = bytearray()
-    for i in range(0, len(row), PK_SAMPLES):
-        v = 0
-        for k, s in enumerate(row[i:i + PK_SAMPLES]):
-            v |= int(s) << (10 * k)
-        out += v.to_bytes(64, "little")
-    return bytes(out)
+from host_regs import packed, pack_row, PK_SAMPLES   # noqa: E402  packed 10-bit pictures (docs/packed-ref.md): one definition, the host's
 
 
 def plane_geometry(hdr, planes):

@@ -150,7 +150,7 @@ def main():
         except (OSError, ImportError) as e:
             print(f"--show: no screen ({e})")
     cfg = host.identify()
-    print(f"decoder at {regs.path} (libhostregs.so traffic): FBX {cfg['fbx']} FBY {cfg['fby']} lanes {cfg['lanes']} uram {cfg['uram']} sb128 {int(cfg['sb128'])}; "
+    print(f"decoder at {regs.path} (libhostregs.so traffic): FBX {cfg['fbx']} FBY {cfg['fby']} lanes {cfg['lanes']} uram {cfg['uram']} sb128 {int(cfg['sb128'])} pk10 {int(cfg['pk10'])}; "
           f"{len(d.frames)} coded frames, {len(shown)} shown")
     n_bad_frames = 0
     t_all = time.monotonic()
