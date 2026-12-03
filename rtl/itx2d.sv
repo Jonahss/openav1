@@ -361,24 +361,24 @@ module itx2d #(
     // of level j + 1, the index beside it.
     logic       netp;                   // this pass runs through the unrolled engine
     logic       sto_v;                  // a vector is stored this cycle
-    logic [6:0] sto_i;                  // ... this one
+    logic [5:0] sto_i;                  // ... this one
     logic       uq_busy;                // vectors are inside the engine beyond level 0
     assign netp = UNR && !stream;
     if (UNR) begin : g_uq
         logic [8:0] uq_v;
-        logic [6:0] uq_i [9];
+        logic [5:0] uq_i [9];
         always_ff @(posedge clk) begin
             if (rst || state != S_STRM) uq_v <= '0;        // S_GSZ comes before every pass
             else                        uq_v <= {uq_v[7:0], st_v};
-            uq_i[0] <= st_i;
+            uq_i[0] <= st_i[5:0];
             for (int k = 1; k < 9; k++) uq_i[k] <= uq_i[k-1];
         end
         assign sto_v   = netp ? uq_v[lv - 4'd2] : st_v;
-        assign sto_i   = netp ? uq_i[lv - 4'd2] : st_i;
+        assign sto_i   = netp ? uq_i[lv - 4'd2] : st_i[5:0];
         assign uq_busy = netp && ((uq_v & (9'h1FF >> (4'd10 - lv))) != 9'd0);   // levels 1 .. lv - 1
     end else begin : g_nuq
         assign sto_v   = st_v;
-        assign sto_i   = st_i;
+        assign sto_i   = st_i[5:0];
         assign uq_busy = 1'b0;
     end
     itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row), .out_vec(rw_out));
@@ -475,7 +475,7 @@ module itx2d #(
             for (int j = 0; j < 64; j++) st_vec[j] = u_out[j*TW +: TW];
         end else if (state == S_STRM || fl) begin                           // S_FLAT stores straight from ld_row
             for (int j = 0; j < 32; j++) st_vec[j] = fl ? ld_row[j*TW +: TW] : st_row[j*TW +: TW];
-        end else begin
+        end else if (!UNR) begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];
                 3'd3:    for (int j = 0; j < 8;  j++) st_vec[j] = pk_out[(56 + j)*TW +: TW];
@@ -517,7 +517,7 @@ module itx2d #(
     // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM) ? sto_i[5:0] : st_cur; wr_en = '0;
+        wr_col = col; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_en = '0;
         if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
@@ -697,7 +697,7 @@ module itx2d #(
     always_ff @(posedge clk) begin
         if (!rst && UNR && state == S_ENG)
             $fatal(1, "itx2d: ITX_UNROLL and an engine pass (S_ENG)");
-        if (!rst && UNR && state == S_STRM && sto_v && sto_i >= ri)
+        if (!rst && UNR && state == S_STRM && sto_v && {1'b0, sto_i} >= ri)
             $fatal(1, "itx2d: vector %0d stored while the read is at %0d", sto_i, ri);
     end
 `endif

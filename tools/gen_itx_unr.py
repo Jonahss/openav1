@@ -271,10 +271,13 @@ def emit():
     # ---- input registers
     zero = [dct_const0(k) for k in range(64)]
     w("    // input register. DCT lanes: the bit-reversed element of the program's size, zero where that element is 32 or")
-    w("    // above (a lane with no element in any program does not exist); the ADST networks read the elements in their")
-    w("    // own fixed order.")
+    w("    // above (a lane with no element in any program does not exist). The ADST networks read elements 0 .. 15 in their")
+    w("    // own fixed order: from the DCT lane that holds the element in every program where there is one (element 0 and the")
+    w("    // odd ones), from ax<e> otherwise.")
+    fixed = {dct_elems(k)[0]: k for k in range(64) if not zero[k] and len(dct_elems(k)) == 1}
+    ax = [e for e in range(16) if e not in fixed]
     w("    logic signed [TW-1:0] " + ", ".join(f"dx{k}" for k in range(64) if not zero[k]) + ";")
-    w("    logic signed [TW-1:0] ax [16];")
+    w("    logic signed [TW-1:0] " + ", ".join(f"ax{e}" for e in ax) + ";")
     w("    always_ff @(posedge clk) begin")
 
     def ev(e):
@@ -293,7 +296,8 @@ def emit():
                 w(f"            {', '.join(f'3{chr(39)}d{p}' for p in ps)}: dx{k} <= {ev(e)};")
             w(f"            default: dx{k} <= {ev(elems[0])};")
             w("        endcase")
-    w("        for (int i = 0; i < 16; i++) ax[i] <= in_e[i];")
+    for e in ax:
+        w(f"        ax{e} <= in_e[{e}];")
     w("    end")
     w("")
     # ---- the networks
@@ -305,17 +309,17 @@ def emit():
         ip = g.in_perm(net.n, 1) if net.cls else None
         w(f"    // ---------------------------------------------------------------- "
           f"{'DCT64 and its sub-networks' if net.cls == 0 else 'ADST' + str(N)}: {nl} levels")
-        w(f"    logic signed [TW-1:0] {nm} [{nl}][{N}];")
+        w("    logic signed [TW-1:0] " + ", ".join(f"{nm}_{L} [{N}]" for L in range(nl)) + ";   // the register after each level")
         decl, ffs = [], []
         for L, ops in enumerate(net.levels):
             final = net.cls == 1 and L == nl - 1
 
             def src(k):
                 if L > 0:
-                    return f"{nm}[{L - 1}][{k}]"
+                    return f"{nm}_{L - 1}[{k}]"
                 if net.cls == 0:
                     return None if zero[k] else f"dx{k}"
-                return f"ax[{ip[k]}]"
+                return f"dx{fixed[ip[k]]}" if ip[k] in fixed else f"ax{ip[k]}"
             ffs.append(f"        // level {L}")
             touched = set()
             for (op, a, b, ang, fl) in ops:
@@ -349,18 +353,18 @@ def emit():
                     decl.append(f"    logic signed [TW+15:0] {t}_x, {t}_y;")
                     decl.append(f"    assign {t}_x = " + (f"(TW+16)'(2047) - ({px});" if nx else f"{px} + (TW+16)'(2048);"))
                     decl.append(f"    assign {t}_y = " + (f"(TW+16)'(2047) - ({py});" if ny else f"{py} + (TW+16)'(2048);"))
-                    ffs.append(f"        {nm}[{L}][{la}] <= {t}_x[12 +: TW]; {nm}[{L}][{lb}] <= {t}_y[12 +: TW];")
+                    ffs.append(f"        {nm}_{L}[{la}] <= {t}_x[12 +: TW]; {nm}_{L}[{lb}] <= {t}_y[12 +: TW];")
                 else:
                     assert sa is not None and sb is not None
                     aa, bb = (b, a) if fl else (a, b)
                     sx, sy = src(aa), src(bb)
                     assert not (final and (neg_lane.get(aa, 0) or neg_lane.get(bb, 0)))
-                    ffs.append(f"        {nm}[{L}][{aa}] <= clp((TW+1)'({sx}) + (TW+1)'({sy})); "
-                               f"{nm}[{L}][{bb}] <= clp((TW+1)'({sx}) - (TW+1)'({sy}));")
+                    ffs.append(f"        {nm}_{L}[{aa}] <= clp((TW+1)'({sx}) + (TW+1)'({sy})); "
+                               f"{nm}_{L}[{bb}] <= clp((TW+1)'({sx}) - (TW+1)'({sy}));")
             for k in range(N):
                 if k not in touched:
                     assert L > 0
-                    ffs.append(f"        {nm}[{L}][{k}] <= {'-' if final and neg_lane.get(k, 0) else ''}{nm}[{L - 1}][{k}];")
+                    ffs.append(f"        {nm}_{L}[{k}] <= {'-' if final and neg_lane.get(k, 0) else ''}{nm}_{L - 1}[{k}];")
         o.extend(decl)
         w("    always_ff @(posedge clk) begin")
         o.extend(ffs)
@@ -379,7 +383,7 @@ def emit():
         L = DEPTH[prog] - 1
         w(f"            3'd{prog}: begin")
         for i in range(N):
-            w(f"                out_vec[{i}*TW +: TW] = {net.name}[{L}][{op_[i][0]}];")
+            w(f"                out_vec[{i}*TW +: TW] = {net.name}_{L}[{op_[i][0]}];")
         w("            end")
     w("            default: ;")
     w("        endcase")
