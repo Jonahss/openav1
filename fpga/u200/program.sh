@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Program an Alveo card over its JTAG (the micro-USB on the bracket) from the host it sits in, then make the host
 # see the new PCIe function without a reboot:
-#   fpga/u200/program.sh [--card u200|u250] <sys_wrapper.bit> [hw_server url, default localhost:3121]
+#   fpga/u200/program.sh [--card u200|u250] [--dry-run] <sys_wrapper.bit> [hw_server url, default localhost:3121]
 # The card (default u200) is found by NAME, never by position: on JTAG the device Vivado names after the card's part
 # (xcu250*), on whichever cable it is; on PCIe the function with the card's subsystem id (cards.txt, card.sh). A second
 # card in the machine is not touched: its device is not programmed and its PCIe function is not removed.
@@ -14,10 +14,12 @@
 # What is removed before the rescan: the functions 10ee:a710 with this card's subsystem ids, and, only when there is
 # none of those (a card fresh from its flash: the factory image or a previous owner's), the Xilinx functions that are
 # not another card's of cards.txt. Each removal is printed.
+# --dry-run: finds the card on JTAG and on PCIe and prints what would be programmed and which functions would be
+# removed; programs nothing, removes nothing, needs no root.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-card=u200
-while [ $# -gt 0 ]; do case "$1" in --card) card=$2; shift 2;; -*) echo "program.sh: unknown option $1" >&2; exit 2;; *) break;; esac; done
+card=u200; dry=0
+while [ $# -gt 0 ]; do case "$1" in --card) card=$2; shift 2;; --dry-run) dry=1; shift;; -*) echo "program.sh: unknown option $1" >&2; exit 2;; *) break;; esac; done
 bit=${1:?bitstream}; url=${2:-localhost:3121}
 part=$("$here/card.sh" "$card" field part); dev=${part%%-*}
 [ -f "$bit" ] || { echo "program.sh: no bitstream $bit" >&2; exit 1; }
@@ -42,6 +44,7 @@ if {\$found eq ""} { puts "no $dev on the JTAG chain: cables [get_hw_targets -qu
 open_hw_target \$found
 set dev [get_hw_devices $dev*]
 current_hw_device \$dev
+if {$dry} { puts "WOULD PROGRAM \$dev on [file tail \$found] with $bit"; close_hw_target; disconnect_hw_server; close_hw_manager; exit }
 set_property PROGRAM.FILE {$bit} \$dev
 program_hw_devices \$dev
 puts "PROGRAMMED [get_property PROGRAM.FILE \$dev]"
@@ -52,11 +55,12 @@ disconnect_hw_server
 close_hw_manager
 exit
 TCL
-log=$(vivado -mode batch -nojournal -nolog -source "$tcl" | grep -E "PROGRAMMED|ERROR|no $dev|more than one|cannot open" || true)
+# (Vivado echoes each line of the script before running it, with "# " in front: those are not results)
+log=$(vivado -mode batch -nojournal -nolog -source "$tcl" | grep -v "^#" | grep -E "PROGRAMMED|WOULD PROGRAM|ERROR|no $dev|more than one|cannot open" || true)
 rm -f "$tcl"
 echo "$log"
 # not programmed: the PCIe side is left as it is (until 2026-12-03 the function was removed and the bus rescanned whatever happened)
-case "$log" in *PROGRAMMED*) ;; *) echo "program.sh: the $card was not programmed" >&2; exit 1;; esac
+case "$log" in *PROGRAMMED*) ;; *"WOULD PROGRAM"*) ;; *) echo "program.sh: the $card was not programmed" >&2; exit 1;; esac
 # PCIe: drop the card's stale function and rescan
 mine=" $("$here/card.sh" "$card" field decoder) $("$here/card.sh" "$card" field memtest) "
 others=" "; for other in $(grep -v '^#' "$here/cards.txt" | cut -d' ' -f1); do
@@ -72,8 +76,10 @@ for d in /sys/bus/pci/devices/*; do
 done
 [ -n "$own" ] || { own=$unknown; [ -z "$unknown" ] || echo "no function with the $card's subsystem ids: taking the Xilinx function(s) that are no other card's"; }
 for d in $own; do
+    if [ $dry = 1 ]; then echo "would remove $(basename "$d") ($(cat "$d/device") subsystem $(cat "$d/subsystem_device")), then rescan"; continue; fi
     echo "removing $(basename "$d") ($(cat "$d/device") subsystem $(cat "$d/subsystem_device"))"; echo 1 | sudo tee "$d/remove" >/dev/null
 done
+[ $dry = 0 ] || exit 0
 sleep 1
 echo 1 | sudo tee /sys/bus/pci/rescan >/dev/null
 sleep 1
