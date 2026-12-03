@@ -81,7 +81,8 @@ if ptsm:                                                     # the newest line s
     (ta, va, _) = ptsm[0]
     o.append(f'<text x="{X(ta) + 4:.1f}" y="{Y(va) + 26:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="middle">{va}</text>')
     if len(ptsm) > 1:
-        o.append(f'<text x="{X(ptsm[-1][0]) - 12:.1f}" y="{Y(ptsm[-1][1]) + 22:.1f}" font-size="15" font-weight="700" fill="{ink}" text-anchor="end">{ptsm[-1][1]}</text>')
+        # the latest value right of its dot, under the line: left of the dot are the realistic clip's dots (K16)
+        o.append(f'<text x="{X(ptsm[-1][0]) + 6:.1f}" y="{Y(ptsm[-1][1]) + 22:.1f}" font-size="15" font-weight="700" fill="{ink}">{ptsm[-1][1]}</text>')
 for t, v, r in pts + pts4:
     if not r["label"]:
         continue
