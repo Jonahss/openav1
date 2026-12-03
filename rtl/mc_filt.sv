@@ -448,15 +448,10 @@ module mc_filt
 
     // warp filter row for lane l of group g (i2 = 4 g + l - 4) at row i1 (horizontal: patch row - 7; vertical:
     // output row - 4): Round2(base + a i2 + b i1, 10) + 64, in 0 .. 192 when the shear is valid
-    // The row term base + b i1 is the same for every lane of a pass row, so it is computed once a row (warp_row) and
-    // each lane adds its own a i2 (area, K60-146 run 23: it was one 16 x 8 product a lane, 32 a filter); 24-bit
-    // wrap-around sums, so the order of the additions does not change a bit.
-    function automatic logic signed [23:0] warp_row(input logic [15:0] base, input logic signed [15:0] b, input logic signed [7:0] i1);
-        return 24'(signed'({8'b0, base})) + 24'(b) * 24'(i1);
-    endfunction
-    function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
+    function automatic logic [7:0] warp_offs(input logic [15:0] base, input logic signed [15:0] a, input logic signed [15:0] b,
+                                             input logic [4:0] g, input int l, input logic signed [7:0] i1);
         logic signed [23:0] sx;
-        sx = row + 24'(a) * 24'(signed'(5'(g) * 5'd4 + 5'(l) - 5'd4));
+        sx = 24'(signed'({8'b0, base})) + 24'(a) * 24'(signed'(5'(g) * 5'd4 + 5'(l) - 5'd4)) + 24'(b) * 24'(i1);
         return 8'(((sx + 24'sd512) >>> 10) + 24'sd64);
     endfunction
 
@@ -470,9 +465,6 @@ module mc_filt
     // exists). The scaled path (one group a cycle) uses lane set 0.
     logic        v0_v, v0_c, v0_q;  logic [3:0] v0_gv;  logic [6:0] v0_i;  logic [4:0] v0_g;  logic [3:0] v0_ph;
     logic        v1_v, v1_c, v1_q;  logic [3:0] v1_gv;  logic [6:0] v1_i;  logic [4:0] v1_g;  logic [3:0] v1_ph;
-    logic signed [23:0] h_wrow, v_wrow;                  // the warp row terms of the horizontal row h1_r and the vertical row v1_i
-    assign h_wrow = warp_row(p_wsx, p_wb, 8'(signed'({1'b0, h1_r})) - 8'sd7);
-    assign v_wrow = warp_row(v_wsy, v_wd, 8'(signed'({1'b0, v1_i})) - 8'sd4);
     logic [63:0] vwin [0:3][0:6];                        // per lane set: the 7 strip words before the one just read ([0] = oldest)
     logic        v2_v, v2_q;  logic [3:0] v2_gv;  logic [6:0] v2_i;  logic [4:0] v2_g;  logic [67:0] v2_pred [0:3];
     logic signed [15:0] vsamp [0:3][0:3][0:7];           // [lane set][lane][tap]
@@ -661,9 +653,11 @@ module mc_filt
                             hsamp[j][l][t] <= hwin[(4 * j + l + t)*PW +: PW];
                             if (HW8 != 0)
                                 // a warp run is one octet a row, its two groups lane sets 2, 3 (the others never exist)
-                                htap[j][l][t]  <= (p_warp && (j == 2 || j == 3)) ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'(j - 2), l), 3'(t))) : tx[t];
+                                htap[j][l][t]  <= (p_warp && (j == 2 || j == 3)) ? 9'(warp_tap(warp_offs(p_wsx, p_wa, p_wb, 5'(j - 2), l,
+                                                                                 8'(signed'({1'b0, h1_r})) - 8'sd7), 3'(t))) : tx[t];
                             else
-                                htap[j][l][t]  <= p_warp ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'({h1_k[2:0], 2'b00}) + 5'(j) - 5'd2, l), 3'(t))) : tx[t];
+                                htap[j][l][t]  <= p_warp ? 9'(warp_tap(warp_offs(p_wsx, p_wa, p_wb, 5'({h1_k[2:0], 2'b00}) + 5'(j) - 5'd2, l,
+                                                                             8'(signed'({1'b0, h1_r})) - 8'sd7), 3'(t))) : tx[t];
                         end else if (j == 0) begin
                             // scaled: window words kw - 4 .. kw = {W1 .. W4, prd_q1} on a read cycle (kw = h1_k), else
                             // {W0 .. W4}; lane l's first tap is sample g_int - 4 (kw - 4) of it
@@ -721,7 +715,7 @@ module mc_filt
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++) begin
                         vsamp[j][l][t] <= signed'((t < 7) ? vwin[j][t][l*16 +: 16] : v1_q ? sl_q1[j][l*16 +: 16] : srd_q1[l*16 +: 16]);
-                        vtap[j][l][t]  <= v_warp ? 9'(warp_tap(warp_offs(v_wrow, v_wg, v1_g + 5'(j), l), 3'(t)))
+                        vtap[j][l][t]  <= v_warp ? 9'(warp_tap(warp_offs(v_wsy, v_wg, v_wd, v1_g + 5'(j), l, 8'(signed'({1'b0, v1_i})) - 8'sd4), 3'(t)))
                                         : v_scaled ? subpel_tap(v_fidy, v1_ph, 3'(t)) : vty[t];
                     end
             end
