@@ -122,6 +122,10 @@ module frame_mem_uram #(
     logic           rq_en [2];
     logic [AW-1:0]  rq_addr [2];
     logic [SW-1:0]  rq_sel [2];
+    // what the request registers load at E_b (the central ones above: the simulation model's; the per-group copies of
+    // the UltraRAM build, g_grp)
+    logic           rq_en_nx [2];
+    logic [AW-1:0]  rq_addr_nx [2], wq_addr_nx [2];
     // The module's own phase (timing rung 6): the request capture (rq_* / wq_*, both builds) and the read select of the UltraRAM build were enabled by
     // the clock generator's phase register directly, one clk2x period (5 ns) for a net from the shell to registers in
     // every frame memory: 187 of the 191 failing endpoints of the ring-16 100 MHz image of 6fbf579 (CE pins, one logic
@@ -142,7 +146,8 @@ module frame_mem_uram #(
     // BWE / DIN pins of up to 120 UltraRAMs spread over the die missed timing by ~1 ns at 100 MHz (97 % wire; the
     // earlier images closed the same path with +0.001 ns). phase alternates every clk2x cycle, so a two-stage copy
     // equals it exactly and gives the placer two hops; the mux sits next to its UltraRAM, the captured requests
-    // (rq_* / wq_*) fan out as registers, which the placer replicates. KEEP stops synthesis from merging the copies.
+    // (rq_* / wq_*) fan out as registers, one copy per group of 16 UltraRAMs since 2026-12-03 (g_grp below; the placer
+    // had not replicated them). KEEP stops synthesis from merging the copies.
     // The read data: each UltraRAM's own output register (OREG) captures its array output at E_b, the edge after the
     // mid-cycle read, and only there (OREG_CE = the E_b edge), so it holds the read through the write at that same
     // edge and for the whole clk cycle; the select of the RAM that was read (a_sel_q, loaded at the same E_b) and
@@ -152,9 +157,40 @@ module frame_mem_uram #(
     always_ff @(posedge clk2x) if (!phm2) begin a_sel_q <= rq_sel[0]; b_sel_q <= rq_sel[1]; end
     assign a_q = a_dout[a_sel_q];
     assign b_q = b_dout[b_sel_q];
+    // Per-group copies of the captured requests (timing, K60-163, 2026-12-03). One register a bit drove the DIN / ADDR /
+    // EN / BWE pins of every UltraRAM of the memory: in u_fb2 (144 UltraRAMs over two SLRs) wq_d -> DIN was one net of
+    // fan-out 144 and 10.06 ns of wire against the 11.107 ns of its two-cycle exception (k4b590-2fdcb8e: -0.074 ns,
+    // 0 logic levels), and the placer did not replicate it. The placer keeps the UltraRAMs of 16 consecutive indices
+    // together (one column, within about 20 rows, read from the sfp90 placement), so each group of GS = 16 has its own
+    // copy of every request register, loaded from the same next-value at the same edge (identical contents; KEEP stops
+    // synthesis from merging them back), and its own phase pair. Write data and byte enables are kept as the port's
+    // PW-bit samples and 4 lane enables and widened to the URAM's 72 / 9 bits at each UltraRAM, as wq_d / wq_bwe were.
+    // The group's wq_* names keep the wq_ prefix: pre_opt.tcl's two-cycle exception (wq -> UltraRAM) matches them.
+    localparam int GS = 16;
+    localparam int NG = (NU + GS - 1) / GS;
+    for (genvar g = 0; g < NG; g++) begin : g_grp
+        (* KEEP = "true" *) logic gph1, gph2;
+        always_ff @(posedge clk2x) begin gph1 <= phase; gph2 <= gph1; end
+        (* KEEP = "true" *) logic             wq_we_g [2];
+        (* KEEP = "true" *) logic [3:0]       wq_be_g [2];
+        (* KEEP = "true" *) logic [AW-1:0]    wq_addr_g [2];
+        (* KEEP = "true" *) logic [4*PW-1:0]  wq_d_g [2];
+        (* KEEP = "true" *) logic             rq_en_g [2];
+        (* KEEP = "true" *) logic [AW-1:0]    rq_addr_g [2];
+        always_ff @(posedge clk2x) if (!gph2) begin
+            for (int p = 0; p < 2; p++) begin
+                wq_we_g[p] <= we[p]; wq_be_g[p] <= w_be[4*p +: 4]; wq_addr_g[p] <= wq_addr_nx[p]; wq_d_g[p] <= w_data[4*PW*p +: 4*PW];
+                rq_en_g[p] <= rq_en_nx[p]; rq_addr_g[p] <= rq_addr_nx[p];
+            end
+        end
+    end
     for (genvar k = 0; k < NU; k++) begin : g_uram
-        (* KEEP = "true" *) logic ph1, ph2;                  // local phase: two clk2x stages = the same value
-        always_ff @(posedge clk2x) begin ph1 <= phase; ph2 <= ph1; end
+        // local phase: two clk2x stages after the group's two = four stages = the same value (phase alternates every
+        // clk2x cycle). From the group's copy since 2026-12-03 (K60-163): the clock generator's phase register drove the
+        // ph1 of every UltraRAM directly, a net of fan-out 117 to 296 at 0 logic levels and 99 % wire that was within
+        // 0.1 ns of failing at 90 MHz in three of six images (fb0's u_l banks, fb2).
+        (* KEEP = "true" *) logic ph1, ph2;
+        always_ff @(posedge clk2x) begin ph1 <= g_grp[k / GS].gph2; ph2 <= ph1; end
         logic           ka_en, kb_en;
         logic [8:0]     ka_bwe, kb_bwe;
         logic [11:0]    ka_addr, kb_addr;
@@ -162,15 +198,21 @@ module frame_mem_uram #(
         // zeroing it at E_a only cost a gate per written data bit (48 a port) at every UltraRAM (until 2026-12-01;
         // docs/footprint.md, K60-146).
         logic [71:0]    ka_d, kb_d;
-        assign ka_d = wq_d[0];
-        assign kb_d = wq_d[1];
+        logic [8:0]     kw_bwe [2];
+        always_comb begin
+            ka_d = '0; kb_d = '0; kw_bwe[0] = '0; kw_bwe[1] = '0;
+            for (int l = 0; l < 4; l++) begin
+                ka_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[0][l*PW +: PW]); kw_bwe[0][2*l +: 2] = {2{g_grp[k / GS].wq_be_g[0][l]}};
+                kb_d[l*16 +: 16] = 16'(g_grp[k / GS].wq_d_g[1][l*PW +: PW]); kw_bwe[1][2*l +: 2] = {2{g_grp[k / GS].wq_be_g[1][l]}};
+            end
+        end
         always_comb begin
             if (ph2) begin                                   // E_a: the captured reads (no byte enabled)
-                ka_en = rq_en[0] && (((NU > 1) ? SW'(rq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = rq_addr[0][11:0]; ka_bwe = '0;
-                kb_en = rq_en[1] && (((NU > 1) ? SW'(rq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = rq_addr[1][11:0]; kb_bwe = '0;
+                ka_en = g_grp[k / GS].rq_en_g[0] && (((NU > 1) ? SW'(g_grp[k / GS].rq_addr_g[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].rq_addr_g[0][11:0]; ka_bwe = '0;
+                kb_en = g_grp[k / GS].rq_en_g[1] && (((NU > 1) ? SW'(g_grp[k / GS].rq_addr_g[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].rq_addr_g[1][11:0]; kb_bwe = '0;
             end else begin                                   // E_b: the writes captured a cycle ago
-                ka_en = wq_we[0] && (|wq_bwe[0]) && (((NU > 1) ? SW'(wq_addr[0] >> 12) : '0) == SW'(k)); ka_addr = wq_addr[0][11:0]; ka_bwe = wq_bwe[0];
-                kb_en = wq_we[1] && (|wq_bwe[1]) && (((NU > 1) ? SW'(wq_addr[1] >> 12) : '0) == SW'(k)); kb_addr = wq_addr[1][11:0]; kb_bwe = wq_bwe[1];
+                ka_en = g_grp[k / GS].wq_we_g[0] && (|kw_bwe[0]) && (((NU > 1) ? SW'(g_grp[k / GS].wq_addr_g[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].wq_addr_g[0][11:0]; ka_bwe = kw_bwe[0];
+                kb_en = g_grp[k / GS].wq_we_g[1] && (|kw_bwe[1]) && (((NU > 1) ? SW'(g_grp[k / GS].wq_addr_g[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].wq_addr_g[1][11:0]; kb_bwe = kw_bwe[1];
             end
         end
         URAM288 #(
@@ -214,14 +256,24 @@ module frame_mem_uram #(
     logic host_slot;                                         // the host read takes read-port 1's slot when idle
     logic h_ok1;
     assign host_slot = !re[1];
+    always_comb begin
+        rq_en_nx[0] = re[0];               rq_addr_nx[0] = waddr(r_plane[1:0], rx0, ry0);
+        rq_en_nx[1] = re[1] || host_slot;  rq_addr_nx[1] = host_slot ? waddr(h_plane, h_x, h_y) : waddr(r_plane[3:2], rx1, ry1);
+        wq_addr_nx[0] = waddr(w_plane[1:0], wx0, wy0);
+        wq_addr_nx[1] = waddr(w_plane[3:2], wx1, wy1);
+    end
+    always_ff @(posedge clk2x) if (!phm2) begin
+        rq_sel[0] <= (NU > 1) ? SW'(rq_addr_nx[0] >> 12) : '0;
+        rq_sel[1] <= (NU > 1) ? SW'(rq_addr_nx[1] >> 12) : '0;
+    end
+`ifndef SYNTHESIS
+    // the central request registers and the port mux: the simulation model's (the UltraRAM build has the group copies)
     always_ff @(posedge clk2x) if (!phm2) begin
         wq_we[0] <= we[0]; wq_we[1] <= we[1];
-        rq_en[0] <= re[0];               rq_addr[0] <= waddr(r_plane[1:0], rx0, ry0);
-        rq_en[1] <= re[1] || host_slot;  rq_addr[1] <= host_slot ? waddr(h_plane, h_x, h_y) : waddr(r_plane[3:2], rx1, ry1);
-        rq_sel[0] <= (NU > 1) ? SW'(waddr(r_plane[1:0], rx0, ry0) >> 12) : '0;
-        rq_sel[1] <= (NU > 1) ? SW'((host_slot ? waddr(h_plane, h_x, h_y) : waddr(r_plane[3:2], rx1, ry1)) >> 12) : '0;
-        wq_addr[0] <= waddr(w_plane[1:0], wx0, wy0);
-        wq_addr[1] <= waddr(w_plane[3:2], wx1, wy1);
+        rq_en[0] <= rq_en_nx[0];  rq_addr[0] <= rq_addr_nx[0];
+        rq_en[1] <= rq_en_nx[1];  rq_addr[1] <= rq_addr_nx[1];
+        wq_addr[0] <= wq_addr_nx[0];
+        wq_addr[1] <= wq_addr_nx[1];
         wq_d[0][71:64] <= '0; wq_d[1][71:64] <= '0; wq_bwe[0][8] <= 1'b0; wq_bwe[1][8] <= 1'b0;
         for (int l = 0; l < 4; l++) begin
             wq_d[0][l*16 +: 16] <= 16'(w_data[l*PW +: PW]);       wq_bwe[0][2*l +: 2] <= {2{w_be[l]}};
@@ -237,6 +289,7 @@ module frame_mem_uram #(
             b_en = wq_we[1] && (|wq_bwe[1]); b_addr = wq_addr[1]; b_d = wq_d[1]; b_bwe = wq_bwe[1];
         end
     end
+`endif
 
     // ---------------------------------------------------------------- results into the clk domain
     // a_q / b_q are the output registers: loaded at E_b two cycles after the request (the mid-cycle read of the

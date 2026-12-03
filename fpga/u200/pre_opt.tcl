@@ -13,7 +13,9 @@ if {[llength $fmout]} {
     set_multicycle_path -setup 2 -start -from $fmout -to $c1
     set_multicycle_path -hold 1 -start -from $fmout -to $c1
 }
-set fmwq [get_cells -quiet -hier -filter {NAME =~ *u_fb*/wq_*_reg* && IS_SEQUENTIAL}]
+# (the per-group copies of frame_mem_uram's UltraRAM build, g_grp[*].wq_*_g, since 2026-12-03, K60-163, are the same
+# registers and get the same exception)
+set fmwq [get_cells -quiet -hier -filter {(NAME =~ *u_fb*/wq_*_reg* || NAME =~ *u_fb*/g_grp[*].wq_*_reg*) && IS_SEQUENTIAL}]
 set fmram [get_cells -quiet -hier -filter {NAME =~ *u_fb*/g_uram[*].u}]
 if {[llength $fmwq] && [llength $fmram]} {
     set_multicycle_path -setup 2 -from $fmwq -to $fmram
