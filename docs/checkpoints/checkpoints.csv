@@ -25,3 +25,4 @@ C23,2026-12-01 17:19,40.2,36.1,500/500,80,u200-k4wf80t-3578cb9,3578cb9,63.71,12.
 C24,2026-12-01 17:55,40.3,36.2,500/500,80,u200-k4b280-111a216,111a216,61.67,13.01,83.82,87.40,32.03,K14-layout.png,,"the same image as K14: the residual add 16 samples a clock and a smaller design (mode-info store, frame memories)"
 C25,2026-12-01 20:17,45.2,40.0,500/500,90,u200-k4b290q-111a216,111a216,61.69,13.02,83.82,87.40,32.03,K15-layout.png,,"the same image as K15: K14's design at 90 MHz"
 C26,2026-12-02 17:27,45.4,40.1,500/500,90,u200-k4b590q-2fdcb8e,2fdcb8e,56.83,12.19,69.33,86.67,31.92,K16-layout.png,,"the same image as K16: the inverse transform waits about half as long, and a smaller design"
+C27,2026-12-03 04:38,45.5,40.3,500/500,90,u200-k4r290q-574fe11,574fe11,56.89,12.25,69.68,86.67,31.96,K17-layout.png,,"the same image as K17: a read channel for each of the two reference fetchers"
