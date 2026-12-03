@@ -1,0 +1,1 @@
+{"name": "T+O1+E", "desc": "T+O1 with eob = 1 blocks at a fixed 4 clocks of R_ITX_W", "rules": {"itx_rows": "extent", "add_px": 16, "miw": "row", "itx_overlap": 1, "itx_dc_only": 4}}

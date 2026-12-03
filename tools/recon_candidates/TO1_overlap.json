@@ -1,0 +1,1 @@
+{"name": "T+O1 overlap", "desc": "T with itx2d's engine pass as a three-stage pipeline: a group loads while the one before is in the engine and the one before that is stored (one row a clock in and out)", "rules": {"itx_rows": "extent", "add_px": 16, "miw": "row", "itx_overlap": 1}}

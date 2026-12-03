@@ -259,3 +259,158 @@ references), then a gate rung with fresh recordings, since the `ref_fetch` ↔ `
 change. Risks, in order: the run-record queue (thirty fields; a missed one shows as a wrong blend on the first OBMC or
 masked block), the buffer-busy gate (a write into a buffer still being read shows as a one-strip-late reference), and
 the strip iteration advancing past a unit boundary before its run started (the `B_MC_PLEND` / plane change).
+
+## 9. Eight words a cycle (HW8, 2026-12-02, K60-153)
+
+**Measured before.** Frame 12 of `4thTTlsnjFo` (4K, compound) in the card's form (`bin/whatif_frame.sh --card`,
+`TD_MCTL`, `tools/mc_timeline.py`): 7,328 of 7,372 filter runs waited last for their patch; a patch took 308.8 clocks
+from accept to complete and the writer was writing in 209.5 of them (67.8 %), at its full rate of four words a
+clock. A row of a unit `w` wide is `ceil(w / 4) + 2` words: 2 writer clocks at 16, 3 at 32, 5 at 64, and 61 % of that
+clip's inter samples are in units 64 wide or more. The memory beat is 512 bits, 32 samples at 16 bits, so a beat
+already carries eight words.
+
+**The change** (`HW8 = 1` on `ref_fetch`, `mc_filt`, `mc_lane`, passed down `dec_host` / `dec_top` / `recon_top`,
+`HW8=1` in `tb/runner.py`, `--hw8 1` in `fpga/u200/build.sh`; the default 0 is the quad path, unchanged):
+
+- *`ref_fetch`'s writer* delivers eight words a clock (words `w4 .. w4 + patch_n`, `w4` a multiple of 8): 1, 2, 3
+  clocks a row at 16, 32, 64. The four-word writer picks each of its 16 lanes from the 192-sample line buffer by its
+  own clamped column. The eight-word writer does not do that 32 times: lane `L` of a row (0 .. 71) is sample
+  `lead + clamp(L - nl, 0, nsamp - 1)`, with `nl = max(0, 3 - x0)` the lanes left of the picture and `nsamp` the
+  samples read, both constant over a request. So the lanes of an octet that do not clamp are 32 consecutive samples:
+  one shifter of four 4:1 levels (64s, 16s, 4s, 1s; the shift is `lead + 32 - nl + 32 o` into the line buffer with 32
+  samples put before it, never negative where a lane uses it), and the lanes that clamp take the row's first or last
+  sample.
+- *`mc_filt`'s patch store* is word octets: eight lane memories, one address an octet, 3 octets a row (5 quads
+  before). The patch port takes one to eight words: a single word goes to the lane of its octet (the ring loader
+  `fb_fetch`, the bench), up to four from a multiple of 4, up to eight from a multiple of 8. The scaled pass reads
+  one word at a time from the same store, as before.
+- *`mc_filt`'s horizontal pass* of an unscaled or warp run reads an octet a clock on eight lane sets (256 products):
+  octet `k` completes groups `8k - 2 .. 8k + 5` from the 40-sample window {the last two words of the octet before,
+  the octet}. A chasing run follows the writer octet by octet (`nx_q` counts octets). A warp run is one octet a row,
+  its two groups on lane sets 2 and 3; only those two look up warp taps.
+- *The strip* is group octets in eight lane memories (2 addresses a row): lanes 0 .. 5 of octet `k` and lanes 6, 7 of
+  octet `k - 1` are written together, as lanes 0, 1 of quad `k` and 2, 3 of quad `k - 1` were. This is the only
+  change on the way to the vertical pass: it still reads a quad a clock, now the half of the octet at `vg[4:3]` that
+  `vg[2]` names (a 2:1 select between the memory and the `sl_q1` register). The windows, the products, the blend,
+  the parked prediction and the output FIFO are untouched.
+
+The horizontal side is now faster than the vertical one on wide units (a 64 x 64 unit: 213 clocks against 284), so
+the next wall inside the filter is the vertical pass and the one-word-a-clock output of runs that are not direct.
+
+**Simulation, HW8 = 1** (atium `~/openav1-wt-mc8/logs/mc8-*.log`; suites of `tools/nightly.sh` with `HW8=1` added to
+their line):
+
+| run | result as read |
+|---|---|
+| `mc_filt` (model fuzz, back-to-back runs, chasing runs incl. warp) | TESTS=3 PASS=3 FAIL=0; 52252 + 50936 + 32100 samples |
+| `ref_fetch` (regions, pipelined requests), and with `RF_FAR=1` | TESTS=2 PASS=2 FAIL=0 each; every write from a multiple of 8 with all the row has left |
+| `mc_lane` (new bench), and with `TS_AXI_LAT=32 TS_AXI_OUT=16` | TESTS=1 PASS=1 FAIL=0 each; 562 strips, 125348 samples; 103246 clocks against 106500 at HW8 = 0 with the late memory |
+| `dec_host` on `mf_small` in the gate's configuration (smoke) | PASS, 8 frames, 7 inter |
+| `dec_host_gen` | PASS, 4 frames |
+| `dec_host_inter` (`inter2a`, `inter_obmc`) | PASS, 10 frames, 8 inter |
+| `dec_host_bd10` | PASS, 2 frames (both intra: the suite has no 10-bit inter frame; the 4K frame below is one) |
+| `dec_top_small` | PASS, 12 frames |
+| `dec_host_census15` (TE = 2, ring 8, sb128; `test5530`, `test6687`) | PASS, 15 frames, 6 inter |
+| `dec_top` `test_dec_inter`, `inter_scaled`, `inter_scaled2`, `inter_warp` (scaled references; 368 LOCALWARP blocks, OBMC, compound, masks) | PASS, 24 frames, 21 inter, every frame identical |
+| Argon `test4592` model-free (intra block copy: the ring loader's single words into the octet store) | PASS |
+
+**The frame that produced the trace, again** (`bin/whatif_frame.sh --card 4thTTlsnjFo 12 .. --image u200-k4b280-111a216
+TD_MCTL=.. HW8=1`; the test passes, the frame is the model's sample for sample; `logs/whatif-mc8-4tt12.log`,
+`logs/mctl-mc8-4tt12.txt`). `tools/mc_timeline.py runs` / `patches` / `summary`, clocks a patch or a run:
+
+| | four words (0821935) | HW8 = 1 |
+|---|---:|---:|
+| request raised -> accepted | 133.2 | 126.4 |
+| accepted -> patch complete | 308.8 | 302.4 |
+| ... the writer writes | 209.5 (67.8 %) | 127.4 (42.1 %) |
+| ... rows ready, the writer has no buffer | 38.0 | 51.2 |
+| ... no row ready, address side in A_AR | 45.0 | 76.6 |
+| ... no row ready, address side in A_ROW | 9.7 | 36.4 |
+| run start -> run done | 503.5 | 498.9 |
+| start -> next start | 374.7 | 370.9 |
+| writer busy, clocks of the span | 1,363,676 (49.4 %) | 830,596 (30.4 %) |
+| span | 2,762,590 | 2,734,638 |
+| frame clocks (sum of the block FSM's states) | 2,781,932 | 2,753,960 |
+
+The writer's clocks fell by 39 % and the patch by 2 %: the span is 1.0 % shorter. The clocks the writer no longer
+spends are spent waiting for rows: with the writer faster, a patch waits for the read path, which in this simulation
+is the memory model taking read addresses (`T_ref_fetch_ar_waits_memory` 1,141,881 clocks before, 1,150,774 after: 41 %
+of the frame in both).
+
+**The memory model decides whether the run speaks for the card, so it was run twice more.** The counters the result
+hangs on are the ones `perf_compare` marks OFF against the card's own file for this frame at `TS_AXI_OUT=16`, before
+the change as well (62 of 73 judged counters within 15 %): the card's fetch waits for the memory to take an address
+in 14,317 clocks where that simulation waits 1.14 million, and the card's ring is full in 964,056 clocks where the
+simulation's is in 102,634. With `TS_AXI_OUT=32` (two fetchers of 16 rows each can have 32 reads in flight) the
+four-word decoder reads 71 of 73 within 15 %: ring full 995,707 (card 964,056), waiting for data 394,402 (356,741),
+address waits 5,069 (14,317). Both forms under that memory (`logs/whatif-mc8-4tt12-o32b.log` four words,
+`logs/whatif-mc8-4tt12-o32.log` HW8 = 1, and the `mctl-` files of the same names; both tests pass):
+
+| `TS_AXI_OUT=32` | four words | HW8 = 1 |
+|---|---:|---:|
+| request raised -> accepted | 117.1 | 110.1 |
+| accepted -> patch complete | 312.0 | 303.9 |
+| ... the writer writes | 218.0 (69.9 %) | 132.6 (43.6 %) |
+| ... rows ready, the writer has no buffer | 32.8 | 52.4 |
+| ... no row ready, address side in A_ROW (the ring is full, its rows' data not in) | 41.3 | 76.0 |
+| ... no row ready, address side in A_AR | 12.5 | 28.5 |
+| start -> next start | 372.0 | 367.9 |
+| `B_MC_FETCH` | 884,709 | 834,456 |
+| ring full (`M_rf_ring_full`) | 995,707 | 973,287 |
+| fetch waits for data (`M_rf_waits_data`) | 394,402 | 769,888 |
+| span | 2,742,737 | 2,712,279 |
+| frame clocks | 2,762,248 | 2,731,686 |
+
+The same answer under the memory that matches the card: the writer's clocks fall by 39 %, the patch by 2.6 %, the
+frame by 1.1 %. The ring is full as often as before, but of rows whose data has not arrived instead of rows the
+writer has not taken: 16 rows in flight a fetcher, two fetchers on one read channel, 32 clocks from address to data.
+The writer was the pace of a patch only by a small margin over the read path, and the read path is the pace now.
+These are simulations of one frame; the card has not run this path.
+
+**HW8 = 0 is unchanged.** Shown three ways. (1) A digest of every output port in every clock (`tb/port_trace.py`,
+`MC_TRACE` / `RF_TRACE` / `ML_TRACE`), this tree at `HW8 = 0` against 0821935 under the same stimulus: `mc_filt`'s
+three tests 116370 / 85374 / 21782 clocks, `ref_fetch`'s two 26824 / 73703 (and 23605 / 76182 with `RF_FAR`),
+`mc_lane` 131032 (106500 with `TS_AXI_LAT=32 TS_AXI_OUT=16`): the same clock counts and the same digests. (2) `ref_fetch`
+out of context: 12440 LUTs and 1006 registers before; 12469 and 1033 after, the 27 registers being copies of `slot_wr`
+that Vivado makes for fan-out (36 where it made 9), no register of ours. (3) `recon_top` out of context (below): the two
+fetchers have the cell counts of the tree before, and the two filters differ from it by less than the same filter
+source differs between two runs of this tree (and than untouched blocks moved: `u_itx` +2181 LUTs, `u_ip` -328).
+`mc_filt` alone out of context reads 22586 LUTs at `HW8 = 0` against 20178 for 0821935: all of it in the input
+selects of lane set 0's products (6796 against 4503 LUTs named `hp_reg[0]*`, the other lane sets within 50), with 11
+fewer DSPs. The same source inside `recon_top` gives 19807 against 20671, so this is how Vivado split and mapped the
+module alone, not logic that was added.
+
+**Out of context, U200 part, 10 ns clock, post-synthesis estimates (not a routed image)**; atium `~/mc8-ooc/<run>/util.rpt`,
+`util_hier.rpt`, `timing.rpt`, `paths.txt`:
+
+| run | CLB LUTs | registers | block RAM tiles | DSPs | WNS |
+|---|---:|---:|---:|---:|---:|
+| `mc_filt` 0821935 | 20178 | 5850 | 39 | 385 | 3.298 |
+| `mc_filt` HW8 = 0 | 22586 | 5915 | 39 | 374 | 3.298 |
+| `mc_filt` HW8 = 1 | 22337 | 6458 | 39.5 | 466 | 3.298 |
+| `ref_fetch` 0821935 (`~/openav1-synth/ref_fetch-bg`) | 12440 | 1006 | 0 | 2 | 7.368 |
+| `ref_fetch` HW8 = 0 | 12469 | 1033 | 0 | 2 | 7.242 |
+| `ref_fetch` HW8 = 1 | 8582 | 1020 | 0 | 2 | 7.496 |
+| `recon_top` 0821935 (FBX / FBY 12, ML2R 7, ML2C 10, ITX_LANES 2, FRAME_WIN 5, REF_RING 16) | 156540 | 37102 | 140 | 1000 | 2.514 |
+| `recon_top` HW8 = 0, 74bfc93 | 157248 | 37055 | 141 | 1018 | 2.103 |
+| `recon_top` HW8 = 1, 74bfc93 | 154535 | 38147 | 141 | 1234 | 2.467 |
+| `recon_top` HW8 = 0, 2a30efd | 160203 | 37074 | 140 | 976 | 2.545 |
+| `recon_top` HW8 = 1, 2a30efd | 154540 | 38149 | 141 | 1234 | 2.467 |
+
+(74bfc93 is the tree before `ref_fetch`'s four-word state moved into its generate branch, 2a30efd after; `mc_filt.sv`
+is the same file in both.) At HW8 = 0 that same `mc_filt.sv` came out as 19807 LUTs and 359 DSPs in one `recon_top`
+run and 22479 LUTs and 338 DSPs in the other (0821935's: 20671 and 350): Vivado moves some twenty of the filter's
+products between DSP blocks and LUTs from run to run, about 2,700 LUTs a filter, so a difference of that size
+between two HW8 = 0 runs is not a difference in the design. At HW8 = 1 both runs agree to 5 LUTs.
+Inside `recon_top` (74bfc93), HW8 = 0 -> 1: `u_mc` 19807 -> 22082 LUTs, 359 -> 467 DSPs; `u_lb.u_mc` 19716 -> 22005, 359 -> 467;
+`u_rf` 12458 -> 8920; `u_lb.u_rf` 12422 -> 8905. A filter is 1.11 times its LUTs (0.98 times against the other HW8 = 0 run) and 108 to 129 DSPs more (128 more
+products; the warp taps of two lane sets instead of four pay part of it); a fetcher loses 28 % (one shifter
+instead of 16 selects of 192). The worst paths of the three `recon_top` runs are outside the three modules (the mask
+blend, `warp_setup`). Into the patch memories: 5.742 ns of slack and 13 levels from `u_rf/w_x0` at HW8 = 0, 6.271 ns and
+12 levels at HW8 = 1 (now from the ring loader; the lane's fetch writer 7.144 ns, 8 levels). Into the horizontal
+products: 4.215 ns, 17 levels -> 4.637 ns, 18 levels (the warp taps).
+
+**Not done here.** No image was built and nothing ran on the card. `fpga/u200/build.sh --hw8 1` carries the parameter
+into an image but has only been run with `--print`. What the two what-ifs point at next is the read path (rows in
+flight: `REF_RING`, the latency, the two lanes sharing a channel), which a what-if of this same frame with `HW8=1
+REF_RING=32` would measure before any RTL.

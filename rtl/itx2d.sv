@@ -41,6 +41,23 @@
 // paths were 21-25 logic levels (-0.5 .. -0.66 ns): dequant DSP -> clamp -> rotator -> bank, bank -> rotator ->
 // x2896 DSP -> pk_in, bank -> rotator -> recon add.
 //
+// v6 (throughput, 2026-12-02, K60-135, docs/itx-fast.md): an engine pass is a pipeline. The loader (read a vector, shift
+// it into pk_in), the engine and the store (shift pk_out out, one vector a clock) each hold a different group: the next
+// group loads while this one is in the engine and the one before is stored. The engine starts a group every
+// max(G, levels) clocks (G vectors a group; before: G + levels + 3 + G with nothing overlapping), so a pass of m groups
+// takes s_0 + 3 + (m - 1) max(G, levels) + levels + s_last clocks (s: vectors of the first / last group); a pass of one
+// group costs what it did. The memory has a read and a write port and a pass never stores the vector it loads, so the
+// overlap needs no bypass; S_GSZ still separates the row pass's last store from the column pass's first load.
+// Two shortcuts for blocks whose coefficients are few, both exact (every output of an inverse DCT whose only non-zero
+// input is T[0] is clamp(Round2(2896 T[0], 12)): the first butterfly rotates by 32 and every later one adds zero):
+//   * only (0, 0) written, DCT both ways (S_DC): the whole block is one value, computed by a scalar chain in 4 clocks
+//     (5 if rectangular: the pre-scale; then row pass, row rounding + clamp, column pass, rounding) and written to row 0;
+//   * only row 0 written, DCT columns, w <= 32 (S_FLAT): the column pass is Round2(2896 x, 12) of row 0 through the
+//     pre-scale multipliers, written back to row 0 in 4 clocks.
+// In both cases every row of the Residual equals row 0; vflat makes the residual port read row 0 whatever row is asked.
+// The clocks of every block are held to the cost rule of tools/recon_whatif.py by tb/test_itx2d.py
+// (tools/recon_candidates/itx/c2_rtl_itx2d.json).
+//
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
 // Element (i, j) lives in bank (i + j) mod 64 at address i, so row i is "all banks, address i" and column j
@@ -212,11 +229,14 @@ module itx2d #(
     // coefficient valid bitmap (the array is never cleared; a row read masks with its valid bits)
     logic [31:0] cv [0:31];
     logic [5:0]  nzr;                  // rows 0 .. nzr-1 are the ones written since the last clear (0 .. 32)
+    logic signed [TW-1:0] dc_x;        // coefficient (0, 0) as written since the last clear (0 if it was not)
+    logic        dc_multi;             // a coefficient other than (0, 0) was written since the last clear
     always_ff @(posedge clk) begin
-        if (coef_clr && !busy) begin for (int i = 0; i < 32; i++) cv[i] <= '0; nzr <= '0; end
+        if (coef_clr && !busy) begin for (int i = 0; i < 32; i++) cv[i] <= '0; nzr <= '0; dc_x <= '0; dc_multi <= 1'b0; end
         else if (coef_we && !busy) begin
             cv[coef_addr[9:5]][coef_addr[4:0]] <= 1'b1;
             if ({1'b0, coef_addr[9:5]} >= nzr) nzr <= {1'b0, coef_addr[9:5]} + 6'd1;
+            if (coef_addr == 10'd0) dc_x <= coef_data; else dc_multi <= 1'b1;
         end
     end
 
@@ -251,16 +271,48 @@ module itx2d #(
     assign count    = col ? w : h;
     assign real_cnt = col ? w : rrows;
 
-    typedef enum logic [2:0] { S_IDLE, S_GSZ, S_LD, S_GO, S_RUN, S_ST, S_STRM, S_DONE } state_t;
+    typedef enum logic [2:0] { S_IDLE, S_GSZ, S_ENG, S_STRM, S_FLAT, S_DC, S_DONE } state_t;
     state_t     state;
-    logic [6:0] idx;                    // first row / column of the current group
-    logic [4:0] g;                      // rows loaded / stored so far in this group
-    logic [4:0] gsz;                    // rows in this group: min(gmax, real_cnt - idx)
-    logic [6:0] cur;                    // row / column handled this cycle
-    always_comb begin
-        if (state == S_ST && !stream) cur = idx + 7'(gsz) - 7'd1 - 7'(g);   // top slot first
-        else cur = idx + 7'(g);
-    end
+    // An engine pass (S_ENG): three groups in flight, one being read into pk_in, one in the engine, one being stored
+    // from pk_out. Vectors are numbered 0 .. r_cnt-1 in the order they are read; groups are r_gmax vectors, the last
+    // one what is left.
+    logic [6:0] r_cnt, r_gmax;          // real_cnt and gmax of this pass (registered in S_GSZ)
+    logic [3:0] lv;                     // levels of this pass's program (nlvl of itx_lvl)
+    assign lv = (cls_l == 2'd0) ? {n_l - 3'd1, 1'b0} : (n_l == 3'd3) ? 4'd5 : 4'd7;   // DCT4..64 2/4/6/8/10, ADST8 5, ADST16 7
+    // loader
+    logic [6:0] l_idx;                  // the vector the read port addresses: the next one to load
+    logic       l_on;                   // the vector at l_idx is read this cycle (a group is being read)
+    logic [4:0] l_left;                 // vectors of that group still to read, this one included
+    logic [4:0] l_gsz;                  // size of the group last begun: the one in pk_in when pk_in is whole
+    logic       ldp_v, ldp_last;        // the vector in rd_r shifts into pk_in this cycle / and is the last of its group
+    logic       in_full;                // pk_in holds a whole group that has not started
+    logic [6:0] l_rem;                  // vectors not yet read
+    logic [4:0] l_ngsz;                 // size of the next group to read
+    assign l_rem  = r_cnt - l_idx;
+    assign l_ngsz = (l_rem < r_gmax) ? 5'(l_rem) : 5'(r_gmax);
+    // engine: a group starts when pk_in is whole (or its last vector is shifting in) and e_per has run out. e_per is
+    // max(levels, size of the group started): after `levels` clocks the engine is free (it takes a start in its done
+    // cycle), after `size` clocks the store of the group before has left pk_out for this group's result.
+    logic [4:0] e_per;                  // clocks until the engine may start again, this one included (0: idle)
+    logic       go;                     // the group in pk_in starts next cycle
+    assign go = (state == S_ENG) && (in_full || (ldp_v && ldp_last)) && (e_per <= 5'd1);
+    // store: groups leave the engine in the order they were read
+    logic       s_on;                   // a vector of pk_out is stored this cycle
+    logic [4:0] s_g, s_gsz;             // vectors stored so far / size of the group in pk_out
+    logic [5:0] s_idx;                  // first vector of the group in pk_out
+    logic       s_fin;                  // ... and it is the pass's last group
+    logic [6:0] s_nidx;                 // first vector of the next group to arrive
+    logic [6:0] s_rem;
+    logic [4:0] s_ngsz;
+    assign s_rem  = r_cnt - s_nidx;
+    assign s_ngsz = (s_rem < r_gmax) ? 5'(s_rem) : 5'(r_gmax);
+    logic [5:0] st_cur;                 // the vector stored this cycle: the top slot of pk_out, the group's last first
+    assign st_cur = s_idx + 6'(s_gsz) - 6'd1 - 6'(s_g);
+    // the shortcuts
+    logic [2:0] fcnt;                   // step of S_FLAT / S_DC
+    logic       vflat;                  // every row of the Residual equals row 0 (set by S_FLAT / S_DC, until the next start)
+    logic       fl;                     // the read port and the pre-scale multipliers serve S_FLAT
+    assign fl = (state == S_FLAT);
 
     logic [64*TW-1:0] pk_in, pk_out;    // packed engine input (shift-in from the top) / output (shift-out)
     logic             e_start, e_done;
@@ -300,7 +352,7 @@ module itx2d #(
     // read stage register: the rotated vector read this cycle, with its index, its row's valid bits and the
     // residual port's column; everything downstream reads these
     logic [6:0] ld_idx;                 // the row / column being read: the stream index or the group's cur
-    assign ld_idx = (state == S_STRM) ? ri : cur;
+    assign ld_idx = (state == S_STRM) ? ri : fl ? 7'd0 : l_idx;
     vec_t        rd_r;
     logic [6:0]  rd_idx_r;
     logic [31:0] cv_row_r;
@@ -315,29 +367,33 @@ module itx2d #(
         cv_row_r <= cv[ld_idx[4:0]];
         res_lo_r <= res_addr[5:0];
     end
-    // loaded vector for the row / column in rd_r: a coefficient row (valid bits, size, rectangular pre-scale) or
-    // a residual column (rows below h)
+    // loaded vector for the row / column in rd_r: a coefficient row (valid bits, size, rectangular pre-scale), a
+    // residual column (rows below h), or in S_FLAT row 0 of the row pass's output times 2896 (the column pass of a
+    // block with nothing below row 0, through the pre-scale multipliers)
     vec_t ld_vec;
     always_comb begin
         for (int k = 0; k < 64; k++) begin
             logic signed [TW-1:0]  c;
             logic signed [TW+12:0] p;
             c = '0; p = '0;
-            if (!col) begin
-                c = (rd_idx_r < 7'd32 && rd_idx_r < h && k < 32 && k < 32'(w) && cv_row_r[k[4:0]]) ? signed'(rd_r[k]) : '0;
+            if (!col || fl) begin
+                if (fl) c = (k < 32 && k < 32'(w)) ? signed'(rd_r[k]) : '0;
+                else    c = (rd_idx_r < 7'd32 && rd_idx_r < h && k < 32 && k < 32'(w) && cv_row_r[k[4:0]]) ? signed'(rd_r[k]) : '0;
                 p = c * 13'sd2896;
-                ld_vec[k] = rect ? TW'((p + (TW+13)'(2048)) >>> 12) : TW'(c);
+                ld_vec[k] = (rect || fl) ? TW'((p + (TW+13)'(2048)) >>> 12) : TW'(c);
             end else begin
                 ld_vec[k] = (k < 32'(rrows) && rd_idx_r < w) ? rd_r[k] : '0;   // rows >= rrows were not stored: zero
             end
             ld_vec_f[k*TW +: TW] = ld_vec[k];
         end
     end
-    // read port select: the sequencer while loading, the residual port otherwise
+    // read port select: the sequencer during a pass (in S_ENG always the next vector to load: a read has no effect
+    // until ldp_v shifts it in), the residual port otherwise (row 0 for every row when the block is flat)
     always_comb begin
-        if (state == S_LD) begin rd_col = col; rd_s = cur[5:0]; end
+        if (state == S_ENG) begin rd_col = col; rd_s = l_idx[5:0]; end
         else if (state == S_STRM) begin rd_col = col; rd_s = ri[5:0]; end
-        else begin rd_col = 1'b0; rd_s = res_addr[11:6]; end
+        else if (fl) begin rd_col = 1'b0; rd_s = 6'd0; end
+        else begin rd_col = 1'b0; rd_s = vflat ? 6'd0 : res_addr[11:6]; end
     end
     assign res_data = rd_r[res_lo_r];
     always_comb for (int l = 0; l < 4; l++) res_data4[l*TW +: TW] = rd_r[{res_lo_r[5:2], 2'(l)}];
@@ -351,11 +407,9 @@ module itx2d #(
         end
     end
 
-    // engine load: the row read in S_LD lands in rd_r; the cycle after, its vector shifts into pk_in from the top
-    // (the last row's shift is the S_GO cycle, so pk_in is whole when the engine starts in S_RUN)
-    logic ldp_v;
+    // engine load: a vector read by the loader lands in rd_r; the cycle after (ldp_v), it shifts into pk_in from the
+    // top. The engine reads pk_in in its start cycle only, so the next group's first vector may shift in that cycle.
     always_ff @(posedge clk) begin
-        ldp_v <= (state == S_LD) && !rst;
         if (ldp_v) begin
             case (n_l)
                 3'd2:    pk_in <= {ld_vec_f[4*TW-1:0],  pk_in[64*TW-1:4*TW]};
@@ -371,8 +425,8 @@ module itx2d #(
     logic [TW-1:0] st_vec [64];
     always_comb begin
         for (int j = 0; j < 64; j++) st_vec[j] = '0;
-        if (state == S_STRM) begin
-            for (int j = 0; j < 32; j++) st_vec[j] = st_row[j*TW +: TW];
+        if (state == S_STRM || fl) begin                                    // S_FLAT stores straight from ld_row
+            for (int j = 0; j < 32; j++) st_vec[j] = fl ? ld_row[j*TW +: TW] : st_row[j*TW +: TW];
         end else begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];
@@ -384,22 +438,51 @@ module itx2d #(
         end
     end
 
+    // S_DC: the block whose only coefficient is (0, 0), DCT both ways. One multiplier, a multiply or a round-and-clamp
+    // a step (2026-12-02: with the row pass in one step the chain was the block's longest path out of context):
+    //   (start: dc_v = the coefficient; a block that is not rectangular starts at step 1)
+    //   0  dc_v = Round2(2896 dc_v, 12): the pre-scale of a rectangular block
+    //   1  dc_v = Round2(2896 dc_v, 12): the row pass's rotation
+    //   2  dc_v clamped as the network's Hadamards clamp it (row range), the row store's Round2 by rowShift and clamp
+    //      to the column range
+    //   3  dc_v = Round2(2896 dc_v, 12): the column pass's rotation
+    //   4  dc_w = dc_v clamped (column range), Round2 by 4: written to every lane of row 0
+    logic signed [TW-1:0] dc_v, dc_r12, dc_row, dc_w;
+    logic signed [TW-1:0] rclip_lo, rclip_hi;
+    assign rclip_lo = -(TW'(1) <<< (row_clamp - 5'd1));
+    assign rclip_hi =  (TW'(1) <<< (row_clamp - 5'd1)) - TW'(1);
+    always_comb begin
+        logic signed [TW-1:0]  t;
+        logic signed [TW+12:0] pp;
+        pp     = dc_v * 13'sd2896;
+        dc_r12 = TW'((pp + (TW+13)'(2048)) >>> 12);
+        t      = (dc_v < rclip_lo) ? rclip_lo : (dc_v > rclip_hi) ? rclip_hi : dc_v;
+        t      = round2v(t, 3'(l_rowshift));
+        dc_row = (t < clip_lo) ? clip_lo : (t > clip_hi) ? clip_hi : t;
+        t      = (dc_v < clip_lo) ? clip_lo : (dc_v > clip_hi) ? clip_hi : dc_v;
+        dc_w   = round2v(t, 3'd4);
+    end
+
     // write port: the stored row / column (rounded, and clamped after the row pass) or one coefficient while idle.
     // One shared round2v/clamp datapath for both passes: the row store rounds by l_rowshift and clamps to the
     // column range, the column store rounds by 4 (0 when lossless) without clamp.
+    // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM) ? st_i[5:0] : cur[5:0]; wr_en = '0;
+        wr_col = col; wr_s = (state == S_STRM) ? st_i[5:0] : st_cur; wr_en = '0;
+        if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
             logic signed [TW-1:0] v;
             v = round2v(signed'(st_vec[k]), st_sh);
             if (!col) v = (v < clip_lo) ? clip_lo : (v > clip_hi) ? clip_hi : v;
-            wr_vec[k] = (state == S_ST || state == S_STRM) ? v : '0;
+            wr_vec[k] = (state == S_DC) ? dc_w : (state == S_ENG || state == S_STRM || fl) ? v : '0;
         end
         case (state)
-            S_ST:   wr_en = (cur < real_cnt) ? '1 : '0;
+            S_ENG:  wr_en = s_on ? '1 : '0;
             S_STRM: wr_en = st_v ? '1 : '0;
+            S_FLAT: wr_en = (fcnt == 3'd2) ? '1 : '0;
+            S_DC:   wr_en = (fcnt == 3'd4) ? '1 : '0;
             S_IDLE: if (coef_we && !busy) begin
                 wr_col = 1'b0;
                 wr_s = {1'b0, coef_addr[9:5]};
@@ -411,23 +494,27 @@ module itx2d #(
     end
 
     // ---------------------------------------------------------------- sequencer
-    logic       first;                  // next group is the first of its pass
-    logic [6:0] idx_next;
-    logic [4:0] gsz_next;
-    assign idx_next      = first ? 7'd0 : idx + 7'(gsz);
-    assign gsz_next = 5'(((real_cnt - idx_next) < gmax) ? (real_cnt - idx_next) : gmax);
+    logic [4:0] gsz0;                   // size of a pass's first group
+    assign gsz0 = (real_cnt < gmax) ? 5'(real_cnt) : 5'(gmax);
+    logic dc_ok, flat_ok, rect_c;
+    assign rect_c  = (log2w > log2h) ? (log2w - log2h == 3'd1) : (log2h - log2w == 3'd1);
+    assign dc_ok   = !dc_multi && !lossless && row_cls == 2'd0 && col_cls == 2'd0;          // at start, from the inputs
+    assign flat_ok = col && rrows == 7'd1 && !l_lossless && col_cls_l == 2'd0 && l_log2w != 3'd6;   // in the column pass's S_GSZ
 
     always_ff @(posedge clk) begin
         done    <= 1'b0;
         e_start <= 1'b0;
+        ldp_v   <= 1'b0;
         if (rst) begin
-            state <= S_IDLE;
-            busy  <= 1'b0;
-            idx   <= '0;
-            g     <= '0;
-            gsz   <= 5'd1;
-            first <= 1'b0;
-            col   <= 1'b0;
+            state   <= S_IDLE;
+            busy    <= 1'b0;
+            col     <= 1'b0;
+            l_on    <= 1'b0;
+            in_full <= 1'b0;
+            e_per   <= '0;
+            s_on    <= 1'b0;
+            vflat   <= 1'b0;
+            fcnt    <= '0;
         end else begin
             case (state)
                 S_IDLE: if (start) begin
@@ -436,26 +523,32 @@ module itx2d #(
                     l_log2w    <= log2w;
                     l_log2h    <= log2h;
                     rrows      <= (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
-                    rect       <= (log2w > log2h) ? (log2w - log2h == 3'd1) : (log2h - log2w == 3'd1);
+                    rect       <= rect_c;
                     l_rowshift <= lossless ? 2'd0 : row_shift_tab;
                     row_cls_l  <= row_cls;
                     col_cls_l  <= col_cls;
                     col        <= 1'b0;
-                    idx        <= '0;
-                    g          <= '0;
-                    first      <= 1'b1;
                     busy       <= 1'b1;
-                    state      <= S_GSZ;
+                    vflat      <= 1'b0;
+                    fcnt       <= (dc_ok && !rect_c) ? 3'd1 : 3'd0;
+                    dc_v       <= dc_x;
+                    state      <= dc_ok ? S_DC : S_GSZ;
                 end
-                S_GSZ: begin                       // group size from the latched parameters (one cycle)
-                    gsz      <= gsz_next;
-                    idx      <= idx_next;
-                    first    <= 1'b0;
-                    g        <= '0;
-                    state    <= stream ? S_STRM : S_LD;
+                S_GSZ: begin                       // a pass begins: its counts from the latched parameters (one cycle)
+                    r_cnt   <= real_cnt;
+                    r_gmax  <= gmax;
+                    l_idx   <= '0;
+                    l_left  <= gsz0;
+                    l_gsz   <= gsz0;
+                    l_on    <= 1'b1;
+                    in_full <= 1'b0;
+                    e_per   <= '0;
+                    s_on    <= 1'b0;
+                    s_nidx  <= '0;
+                    fcnt    <= '0;
+                    state   <= flat_ok ? S_FLAT : stream ? S_STRM : S_ENG;
                     ri <= '0; rd_v <= 1'b0; ld_v <= 1'b0; st_v <= 1'b0;
                 end
-                // ---- load the rows of the group: shift into pk_in from the top (engine) or through itx_row (stream)
                 // ---- streamed rows: the whole pass, one row per clock through the 3-stage pipeline
                 S_STRM: begin
                     rd_v    <= (ri < real_cnt);
@@ -468,33 +561,74 @@ module itx2d #(
                     st_i    <= ld_i;
                     if (ri >= real_cnt && !rd_v && !ld_v && !st_v) begin   // all rows read, pipeline drained
                         if (col) state <= S_DONE;
-                        else begin col <= 1'b1; first <= 1'b1; state <= S_GSZ; end
+                        else begin col <= 1'b1; state <= S_GSZ; end
                     end
                 end
-                S_LD: begin                                   // read row cur (the shift into pk_in follows above)
-                    if (g + 5'd1 == gsz) begin
-                        g     <= '0;
-                        state <= S_GO;
-                    end else g <= g + 5'd1;
+                // ---- an engine pass
+                S_ENG: begin
+                    // loader: the vectors of a group one a clock; the next group begins in the cycle the one before
+                    // is handed to the engine (its first vector shifts into pk_in in the engine's start cycle)
+                    if (l_on) begin
+                        ldp_v    <= 1'b1;
+                        ldp_last <= (l_left == 5'd1);
+                        l_idx    <= l_idx + 7'd1;
+                        l_left   <= l_left - 5'd1;
+                        if (l_left == 5'd1) l_on <= 1'b0;
+                    end else if (go && l_rem != 7'd0) begin
+                        ldp_v    <= 1'b1;
+                        ldp_last <= (l_ngsz == 5'd1);
+                        l_idx    <= l_idx + 7'd1;
+                        l_left   <= l_ngsz - 5'd1;
+                        l_gsz    <= l_ngsz;
+                        l_on     <= (l_ngsz != 5'd1);
+                    end
+                    if (ldp_v && ldp_last) in_full <= 1'b1;
+                    // engine
+                    if (e_per != 5'd0) e_per <= e_per - 5'd1;
+                    if (go) begin
+                        e_start <= 1'b1;
+                        in_full <= 1'b0;
+                        e_per   <= (5'(lv) > l_gsz) ? 5'(lv) : l_gsz;
+                    end
+                    // store: the vectors of the group in pk_out, top slot first
+                    if (s_on) begin
+                        case (n_l)
+                            3'd2:    pk_out <= {pk_out[60*TW-1:0], {(4*TW){1'b0}}};
+                            3'd3:    pk_out <= {pk_out[56*TW-1:0], {(8*TW){1'b0}}};
+                            3'd4:    pk_out <= {pk_out[48*TW-1:0], {(16*TW){1'b0}}};
+                            3'd5:    pk_out <= {pk_out[32*TW-1:0], {(32*TW){1'b0}}};
+                            default: pk_out <= '0;
+                        endcase
+                        if (s_g + 5'd1 == s_gsz) begin
+                            s_on <= 1'b0;
+                            if (s_fin) begin
+                                if (col) state <= S_DONE;
+                                else begin col <= 1'b1; state <= S_GSZ; end
+                            end
+                        end else s_g <= s_g + 5'd1;
+                    end
+                    if (e_done) begin                          // a group leaves the engine (e_per: never while one is mid-store)
+                        pk_out <= e_out;
+                        s_on   <= 1'b1;
+                        s_g    <= '0;
+                        s_idx  <= s_nidx[5:0];
+                        s_gsz  <= s_ngsz;
+                        s_nidx <= s_nidx + 7'(s_ngsz);
+                        s_fin  <= (s_rem <= r_gmax);
+                    end
                 end
-                S_GO: begin e_start <= 1'b1; state <= S_RUN; end
-                S_RUN: if (e_done) begin pk_out <= e_out; state <= S_ST; end
-                // ---- store the rows of the group (top slot first)
-                S_ST: begin
-                    case (n_l)
-                        3'd2:    pk_out <= {pk_out[60*TW-1:0], {(4*TW){1'b0}}};
-                        3'd3:    pk_out <= {pk_out[56*TW-1:0], {(8*TW){1'b0}}};
-                        3'd4:    pk_out <= {pk_out[48*TW-1:0], {(16*TW){1'b0}}};
-                        3'd5:    pk_out <= {pk_out[32*TW-1:0], {(32*TW){1'b0}}};
-                        default: pk_out <= '0;
-                    endcase
-                    if (g + 5'd1 == gsz) begin
-                        g <= '0;
-                        if (idx_next >= real_cnt) begin
-                            if (col) state <= S_DONE;
-                            else begin col <= 1'b1; first <= 1'b1; state <= S_GSZ; end
-                        end else state <= S_GSZ;
-                    end else g <= g + 5'd1;
+                // ---- the column pass of a block with nothing below row 0: read row 0, x 2896, write row 0
+                S_FLAT: begin
+                    fcnt <= fcnt + 3'd1;
+                    if (fcnt == 3'd1) ld_row <= ld_vec_f[32*TW-1:0];
+                    if (fcnt == 3'd2) begin vflat <= 1'b1; state <= S_DONE; end
+                end
+                // ---- the block of one coefficient (the chain above)
+                S_DC: begin
+                    fcnt <= fcnt + 3'd1;
+                    if (fcnt == 3'd0 || fcnt == 3'd1 || fcnt == 3'd3) dc_v <= dc_r12;
+                    if (fcnt == 3'd2) dc_v <= dc_row;
+                    if (fcnt == 3'd4) begin vflat <= 1'b1; state <= S_DONE; end
                 end
                 S_DONE: begin
                     done  <= 1'b1;
@@ -505,4 +639,9 @@ module itx2d #(
             endcase
         end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (!rst && state == S_ENG && e_done && s_on && s_g + 5'd1 != s_gsz)
+            $fatal(1, "itx2d: a group left the engine while vector %0d of %0d of the one before was being stored", s_g, s_gsz);
+`endif
 endmodule

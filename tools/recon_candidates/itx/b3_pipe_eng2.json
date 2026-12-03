@@ -1,0 +1,1 @@
+{"name": "P + 2 engines", "desc": "P with two level engines taking groups in turn", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_engines": 2}}

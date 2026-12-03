@@ -1,16 +1,40 @@
 """Fuzz the 2D inverse transform block against the spec model, over all 19 transform sizes and the
 transform types the spec allows for each. Env: ITX2D_ITERS per size (default 6), ITX2D_SEED, ITX2D_SIZES / ITX2D_TYPES (comma lists) to narrow.
+
+Every block's clocks from start to done are compared with the cost rule of tools/recon_whatif.py (itx_block, the
+function the whole-clip what-if uses) under the rules of ITX2D_RULES (a candidate file; default
+tools/recon_candidates/itx/c2_rtl_itx2d.json, the design in rtl/itx2d.sv): R_ITX_W of the transform FSM is these clocks
+plus two. A change to the block's timing must change that file in the same commit.
 """
 import os
 import random
+import sys
+from pathlib import Path
+
+import numpy as np
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer, ClockCycles
 
 import itx_model as m
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import recon_whatif as rw  # noqa: E402
+
 TW = int(os.environ.get("ITX_TW", "20"))
 MASK = (1 << TW) - 1
+RULES_FILE = os.environ.get("ITX2D_RULES") or str(Path(__file__).resolve().parent.parent / "tools/recon_candidates/itx/c2_rtl_itx2d.json")
+RULES = rw.load_candidate(RULES_FILE)["rules"]
+
+
+def rule_clocks(tx_sz, tx_type, lossless, deq):
+    """start-to-done clocks the cost rule gives this block: the census record the decoder would produce for it (rext =
+    rows up to the last coefficient written, eob = 1 when nothing but position (0, 0) is written), R_ITX_W less two (the FSM sees start and done a clock late each)"""
+    nz = [(i, j) for i, row in enumerate(deq) for j, v in enumerate(row) if v]
+    rext = max((i for i, _ in nz), default=-1) + 1
+    eob = 1 if all(p == (0, 0) for p in nz) else 2
+    blk = {k: np.array([v]) for k, v in dict(txsz=tx_sz, resid=1, txtype=16 if lossless else tx_type, eob=eob, rext=rext).items()}
+    return int(rw.itx_block(blk, RULES)[0]) - 2
 
 
 def allowed_types(tx_sz):
@@ -55,6 +79,8 @@ async def fuzz_vs_model(dut):
     await RisingEdge(dut.clk)
 
     checked = 0
+    clocks = 0
+    paths = {"dc": 0, "flat": 0, "several groups": 0, "one group / stream": 0}
     sizes = [int(x) for x in os.environ.get("ITX2D_SIZES", "").split(",") if x] or list(range(19))
     only_types = [int(x) for x in os.environ.get("ITX2D_TYPES", "").split(",") if x]
     for tx_sz in sizes:
@@ -74,8 +100,11 @@ async def fuzz_vs_model(dut):
             density = rng.choice([0.05, 0.3, 1.0])
             # the non-zero extent: the whole block, or only its first rows and columns as a low eob leaves them (the
             # row pass runs the written rows only and the memory keeps the previous block's rows below them), or nothing
-            ext_h = rng.choice([nz_h, nz_h, 1, 2, 3, 4, 8, 0])
+            # (5, 12, 20, 31: a last group that is not full; one coefficient at (0, 0): the scalar chain, S_DC)
+            ext_h = rng.choice([nz_h, nz_h, 1, 1, 2, 3, 4, 8, 0, 5, 12, 20, 31])
             ext_w = rng.choice([nz_w, nz_w, 1, 2, 4, 8])
+            if rng.random() < 0.12:
+                ext_h = ext_w = 1; density = 1.0
             for i in range(min(nz_h, ext_h)):
                 for j in range(min(nz_w, ext_w)):
                     if rng.random() < density:
@@ -153,7 +182,22 @@ async def fuzz_vs_model(dut):
                                 g = to_signed((d16 >> (ln * TW)) & ((1 << TW) - 1)); e = exp[i][w - 1 - c if flip else c]
                                 assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
                         runs16 += 1
+            want = rule_clocks(tx_sz, tx_type, lossless, deq)
+            nzrows = [i for i in range(h) if any(deq[i])]
+            row_dct, col_dct = tx_type in m.ROW_DCT, tx_type in m.COL_DCT
+            if not lossless and row_dct and col_dct and all(not deq[i][j] for i in range(h) for j in range(w) if (i, j) != (0, 0)):
+                paths["dc"] += 1
+            elif not lossless and col_dct and nzrows in ([], [0]) and w <= 32:
+                paths["flat"] += 1
+            elif not lossless and (len(nzrows) and max(nzrows) + 1 > 64 // w or w > 64 // h):
+                paths["several groups"] += 1
+            else:
+                paths["one group / stream"] += 1
+            assert ncyc == want, (f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} ll {int(lossless)} rows written {ext_h}: {ncyc} clocks, "
+                                  f"the cost rule ({Path(RULES_FILE).name}) says {want}")
             good += 1
             checked += 1
+            clocks += ncyc
             dut._log.info(f"tx_sz {tx_sz:2d} {w:2d}x{h:2d} type {tx_type:2d} bd {bd} ll {int(lossless)} ok in {ncyc} cycles")
-    dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model; {runs16} runs of 16 columns read")
+    dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model and the cost rule of {Path(RULES_FILE).name} "
+                  f"({clocks} clocks); {runs16} runs of 16 columns read; paths {paths}")

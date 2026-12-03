@@ -343,3 +343,11 @@ Stage clocks = modelled clocks of every R_ state but R_IDLE (R_MIW included). Ra
 | X2 X1+F | 0.87 \| 35.5 | 0.03 \| 0.0 | 7.38 \| 43.5 | 11.42 \| 72.8 | 1.24 \| 1.0 | 4.98 \| 95.9 | 10.46 \| 280.4 | 10.84 \| 357.6 | 1.30 \| 106.6 | 1.82 \| 714.4 |
 | X3 X1+G1+H | 0.87 \| 35.5 | 0.03 \| 0.0 | 14.75 \| 86.9 | 11.42 \| 72.8 | 1.24 \| 1.0 | 4.98 \| 95.9 | 10.46 \| 280.4 | 3.86 \| 108.3 | 1.30 \| 106.6 | 0.44 \| 17.8 |
 | X4 X3+F | 0.87 \| 35.5 | 0.03 \| 0.0 | 7.38 \| 43.5 | 11.42 \| 72.8 | 1.24 \| 1.0 | 4.98 \| 95.9 | 10.46 \| 280.4 | 3.86 \| 108.3 | 1.30 \| 106.6 | 0.44 \| 17.8 |
+
+## Later: the transform alone (K60-135, 2026-12-02)
+
+`recon_whatif.py` takes `--base FILE` (the candidate file of the design on the card: `T_landed.json` for
+u200-k4b490-5e4978b) and has rules for transform designs (pipelined engine pass, shortcuts for one coefficient and
+for one row, more engines, unrolled networks). The breakdown of R_ITX_W, the ranking on 4thTTlsnjFo,
+taras-YGehldC-PA and SwSsKM61Bi4 and what was built are in docs/itx-fast.md; candidates in
+`tools/recon_candidates/itx/`.

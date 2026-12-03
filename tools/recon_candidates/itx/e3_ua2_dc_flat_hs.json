@@ -1,0 +1,1 @@
+{"name": "UA2 + D + F + H", "desc": "the above with a register every second level", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 2, "adst": true}, "itx_dc": 4, "itx_col_flat": 4, "itx_fixed": 1, "dq_tail": 0, "itx_dc_rect": 5}}

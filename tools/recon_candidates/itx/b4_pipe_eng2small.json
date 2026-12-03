@@ -1,0 +1,1 @@
+{"name": "P + small 2nd engine", "desc": "P with a second engine for N <= 16 only", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_engines": 2, "itx_engines_maxn": 16}}

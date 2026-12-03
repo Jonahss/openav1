@@ -6,6 +6,10 @@ writes the clamped patch), all interpolation filters and phases, unit sizes 2 ..
 predicts 2-wide units), 8 / 10 / 12-bit, single predictions and compound AVERAGE / DISTANCE blends with every
 Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32 when downscaling) on a share
 MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
+
+HW8=1 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
+deliver octets, quads from a word that is a multiple of 4 and single words, and the chased writer whole octets.
+MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py).
 """
 import os
 import random
@@ -17,8 +21,20 @@ from cocotb.triggers import RisingEdge, ReadOnly, Timer
 import recon_model as rm
 import intra_model as im
 import av1_tables as T
+from port_trace import PortTrace
 
 SIZES = [2, 4, 8, 16, 32, 64]
+NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (mc_filt HW8)
+OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h_chase", "h_seq", "h_buf_busy",
+             "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b"]
+
+
+def port_trace(dut):
+    return PortTrace(dut, OUT_PORTS) if os.environ.get("MC_TRACE") else None
+
+
+def trace_line(tr):
+    return f"; {tr.line()}" if tr else ""
 
 
 def model_pred(ref, refW, refH, x0, y0, xf, yf, xs, ys, w, h, interp_x, interp_y, bd, compound):
@@ -80,7 +96,9 @@ def patch_extent(w, h, xs, ys):
 async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024):
     """The clamped patch, the way the two writers deliver it: up to four words a cycle from a word that is a multiple
     of 4 (ref_fetch: patch_n + 1 words on patch_dq) or single words (the block-copy loader), chosen per row; the lanes
-    of patch_dq beyond the words written carry noise."""
+    of patch_dq beyond the words written carry noise. With HW8 a row of several-word writes is, half the time, written
+    up to eight words a cycle from a word that is a multiple of 8 (a write cut short is followed by single words to
+    the next multiple of 4, then a quad)."""
     rows, words = patch_extent(w, h, xs, ys)
     def word(srow, w4):
         v = 0
@@ -90,12 +108,15 @@ async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024)
     for r in range(rows):
         srow = ref[im.clip3(0, refH - 1, y0 - 3 + r)]
         quads = random.random() < 0.7
+        octets = NWC == 8 and random.random() < 0.5
         w4 = 0
         while w4 < words:
             n = min(4, words - w4) if quads and w4 % 4 == 0 else 1
+            if n > 1 and octets and w4 % 8 == 0:
+                n = min(8, words - w4)
             if n > 1 and random.random() < 0.15:
                 n = random.randint(1, n)                 # a shorter write: the rest of the quad follows as single words
-            dq = random.getrandbits(192) & ~((1 << (48 * n)) - 1)
+            dq = random.getrandbits(48 * NWC) & ~((1 << (48 * n)) - 1)
             for j in range(n):
                 dq |= word(srow, w4 + j) << (48 * j)
             dut.patch_we.value = 1; dut.patch_list.value = lst; dut.patch_row.value = r; dut.patch_w4.value = w4
@@ -169,6 +190,7 @@ async def mc_filt_vs_model(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0}
+    tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):
@@ -259,7 +281,7 @@ async def mc_filt_vs_model(dut):
         stats["scaled"] += (xs, ys) != (1024, 1024)
         stats["warp"] += use_warp
         stats["samples"] += w * h
-    dut._log.info(f"OK: {stats}")
+    dut._log.info(f"OK: {stats}{trace_line(tr)}")
 
 
 # ---------------------------------------------------------------- overlapped runs (2026-11-08)
@@ -388,6 +410,7 @@ async def mc_filt_overlap(dut):
     await RisingEdge(dut.clk)
     col = RunCollector(dut)
     cocotb.start_soon(col.run())
+    tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     runs = 0
@@ -494,14 +517,16 @@ async def mc_filt_overlap(dut):
     assert not col.failures, col.failures[0]
     assert col.overlap_cycles > 0, "the two sides never overlapped"
     dut._log.info(f"OK: {runs} runs back to back, {stats}; both sides busy in {col.overlap_cycles} of {col.busy_cycles} busy cycles "
-                  f"({100 * col.overlap_cycles // max(col.busy_cycles, 1)}%)")
+                  f"({100 * col.overlap_cycles // max(col.busy_cycles, 1)}%){trace_line(tr)}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Chasing runs (2026-11-24, K60-94): recon_top starts an unscaled run with its request, before the patch is in, and
 # the horizontal pass follows ref_fetch's writer through the patch buffer. Here the writer (whole quads, as ref_fetch
 # delivers them, with idle cycles between) starts some cycles before or after the run, on alternating buffers and with
-# the request number counting; the outputs are the model's whichever of the two leads.
+# the request number counting; the outputs are the model's whichever of the two leads. With HW8 the writer delivers whole
+# octets. A share MC_WARP of the runs are warp runs (one 8 x 8 from a 15-row patch of four words: K60-153, the chase of
+# a warp run had no unit test).
 async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap):
     rows, words = patch_extent(w, h, 1024, 1024)
     def word(srow, w4):
@@ -514,13 +539,13 @@ async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, r
     await Timer(1, "ns")
     for r in range(rows):
         srow = ref[im.clip3(0, refH - 1, y0 - 3 + r)]
-        for w4 in range(0, words, 4):
+        for w4 in range(0, words, NWC):
             while rng.random() < gap:                     # the writer waits for a row (its data, the ring)
                 dut.patch_we.value = 0
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
-            n = min(4, words - w4)
-            dq = rng.getrandbits(192) & ~((1 << (48 * n)) - 1)
+            n = min(NWC, words - w4)
+            dq = rng.getrandbits(48 * NWC) & ~((1 << (48 * n)) - 1)
             for j in range(n):
                 dq |= word(srow, w4 + j) << (48 * j)
             dut.patch_we.value = 1; dut.patch_buf.value = pb; dut.patch_list.value = lst; dut.patch_seq.value = seq
@@ -544,7 +569,9 @@ async def mc_filt_chase(dut):
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
     seq, pb = 5, 0
-    stats = {"runs": 0, "run_first": 0, "writer_first": 0, "samples": 0}
+    stats = {"runs": 0, "run_first": 0, "writer_first": 0, "warp": 0, "samples": 0}
+    tr = port_trace(dut)
+    warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):
         bd = rng.choice([8, 10, 12])
         mx = (1 << bd) - 1
@@ -555,7 +582,21 @@ async def mc_filt_chase(dut):
         y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
         fx, fy = (rng.randint(0, 15) << 6) | 32, (rng.randint(0, 15) << 6) | 32
         interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
-        exp = model_pred(ref, refW, refH, x0, y0, fx, fy, 1024, 1024, w, h, interp_x, interp_y, bd, False)
+        warp = None
+        if rng.random() < warp_share:
+            w, h = 8, 8
+            params, shear = random_warp_params(rng)
+            px, py = rng.randint(0, 64), rng.randint(0, 64)
+            ix4, iy4, sx4, sy4 = warp_position(params, px, py)
+            if not (-40 <= ix4 - refW <= 40 and -40 <= iy4 - refH <= 40):
+                params[0] -= (ix4 - refW // 2) << 16
+                params[1] -= (iy4 - refH // 2) << 16
+                ix4, iy4, sx4, sy4 = warp_position(params, px, py)
+            x0, y0 = ix4 - 4, iy4 - 4
+            warp = (shear, sx4, sy4)
+            exp = model_warp(ref, refW, refH, params, px, py, bd, False)
+        else:
+            exp = model_pred(ref, refW, refH, x0, y0, fx, fy, 1024, 1024, w, h, interp_x, interp_y, bd, False)
         # who leads: the run by up to 40 cycles (it stalls on the first quad), or the writer by up to a whole patch
         run_first = rng.random() < 0.5
         lead = rng.randint(1, 40) if run_first else 0
@@ -566,15 +607,16 @@ async def mc_filt_chase(dut):
             await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.rbuf.value = pb; dut.chase.value = 1; dut.run_seq.value = seq
-        got, n, cycles = await run(dut, 0, w, h, interp_x, interp_y, fx, fy, bd, 0, 0, 0)
+        got, n, cycles = await run(dut, 0, w, h, interp_x, interp_y, fx, fy, bd, 0, 0, 0, warp=warp)
         await wtask
         clip1 = lambda v: 0 if v < 0 else mx if v > mx else v  # noqa: E731
         assert n == w * h, f"chase iter {it}: got {n} samples, expected {w * h} ({w}x{h})"
         for i in range(h):
             for j in range(w):
-                assert got[i][j] == clip1(exp[i][j]), (f"chase iter {it}: {w}x{h} bd {bd} run_first {run_first} lead {lead} wait {wait} gap {gap} "
+                assert got[i][j] == clip1(exp[i][j]), (f"chase iter {it}: {w}x{h} bd {bd} warp {warp is not None} run_first {run_first} lead {lead} wait {wait} gap {gap} "
                                                        f"seq {seq} buf {pb}: ({j},{i}) rtl {got[i][j]} model {clip1(exp[i][j])}")
         stats["runs"] += 1; stats["run_first"] += run_first; stats["writer_first"] += not run_first; stats["samples"] += w * h
+        stats["warp"] += warp is not None
         seq = (seq + 1) & 7; pb ^= 1
     dut.chase.value = 0
-    dut._log.info(f"OK chase: {stats}")
+    dut._log.info(f"OK chase: {stats}{trace_line(tr)}")

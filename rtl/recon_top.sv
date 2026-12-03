@@ -26,8 +26,10 @@ module recon_top
     parameter int ML2C = 8,
     parameter int FRAME_WIN = 0,              // window build: superblock rows of the fb0 ring (0 = the whole picture); an intra
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
-    parameter int REF_RING = 16              // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
+    parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
+    parameter int HW8 = 0                    // 1: the reference patches are written and filtered horizontally eight words a
+                                             //    cycle (ref_fetch / mc_filt / mc_lane HW8, K60-153); 0: four
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -591,7 +593,7 @@ module recon_top
         endcase
     endfunction
     logic        pw_we, pw_buf, pw_list; logic [6:0] pw_row; logic [4:0] pw_w4;
-    logic [1:0]  pw_n, rf_pw_n; logic [191:0] pw_dq, rf_pw_dq;        // ref_fetch writes up to four words a cycle (2026-11-23); the ring loader single words
+    logic [((HW8 != 0) ? 3 : 2)-1:0] pw_n, rf_pw_n; logic [((HW8 != 0) ? 32 : 16)*12-1:0] pw_dq, rf_pw_dq;   // ref_fetch writes up to four words a cycle (2026-11-23; HW8: eight); the ring loader single words
 
 `ifndef SYNTHESIS
     // sim only: runs started on each lane (the test prints the last line: is the chroma lane in use?)
@@ -612,7 +614,7 @@ module recon_top
     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;   // as lane 0's (constants)
     rf_axi_mux u_rmux (.clk, .rst, .s_araddr(la_araddr), .s_arlen(la_arlen), .s_arvalid(la_arvalid), .s_arready(la_arready), .s_rvalid(la_rvalid),
         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid));
-    mc_lane #(.PW(12), .PXW(PXW), .FBX(FBX), .FBY(FBY), .RING(REF_RING)) u_lb (.clk, .rst, .bit_depth(hdr.bit_depth),
+    mc_lane #(.PW(12), .PXW(PXW), .FBX(FBX), .FBY(FBY), .RING(REF_RING), .HW8(HW8)) u_lb (.clk, .rst, .bit_depth(hdr.bit_depth),
         .req_valid(lb_req_valid), .req_acc(lb_acc), .req_lst(rf_lst), .req_fmt16(ref_fmt16), .req_base(rf_base), .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty),
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi),
         .q_chase(mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024))), .q_warp(mc_warp), .q_sw(mc_sw), .q_sh(mc_sh), .q_i0(u_i0), .q_i1(u_i1),
@@ -628,9 +630,9 @@ module recon_top
     assign pw_we = rf_pw_we || ff_pw_we;
     assign pw_buf = ff_pw_we ? ibc_buf : rf_pw_buf;                 // ref_fetch names its buffer per request; the ring loader writes the copy's
     assign pw_list = ff_pw_we ? ff_pw_list : rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
-    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = ff_pw_we ? 192'(ff_pw_d4) : rf_pw_dq;
-    assign pw_n = ff_pw_we ? 2'd0 : rf_pw_n;
-    ref_fetch #(.PW(12), .RING(REF_RING)) u_rf (.clk, .rst,
+    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_d4) : rf_pw_dq;
+    assign pw_n = ff_pw_we ? '0 : rf_pw_n;
+    ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8)) u_rf (.clk, .rst,
         .req_valid(rf_req_valid && !pq_full), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16), .req_base(rf_base),
         .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty), .req_x0(rf_x0), .req_y0(rf_y0),
         .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(mc_h_chase), .chase_seq(mc_h_seq),
@@ -643,7 +645,7 @@ module recon_top
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .done(ff_done),
         .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata4,
         .patch_we(ff_pw_we), .patch_list(ff_pw_list), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_d4(ff_pw_d4));
-    mc_filt #(.PW(12)) u_mc (.clk, .rst,
+    mc_filt #(.PW(12), .HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(rf_pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .h_chase(mc_h_chase), .h_seq(mc_h_seq),
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
@@ -1589,8 +1591,8 @@ module recon_top
                    (bst == B_IDLE) && ev_valid && !nb_valid && !perf_pipe,           // 24: no block record to take, nothing in the MC pipeline
                    (bst == B_IDLE) && ev_valid && !nb_valid && perf_pipe,            // 23: no block record to take, the MC pipeline still at work
                    mc_out_valid,                                                     // 22: clocks with a filter output word
-                   pw_we && (pw_n != 2'd0),                                          // 21: patch writes of more than one word
-                   pw_we,                                                            // 20: patch writes (one to four 4-sample words each; the intra block copy's included)
+                   pw_we && (pw_n != '0),                                            // 21: patch writes of more than one word
+                   pw_we,                                                            // 20: patch writes (one to four 4-sample words each, HW8: to eight; the intra block copy's included)
                    m_axi_rvalid && m_axi_rready,                                     // 19: the reference fetch's own read beats
                    m_axi_arvalid && m_axi_arready,                                   // 18: its reads (a patch row or part of one each)
                    rf_pf[5],                                                         // 17: fetch engine idle (nothing outstanding)

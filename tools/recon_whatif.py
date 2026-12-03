@@ -8,8 +8,12 @@ Inputs
   recon_<clip>_<image>.csv        the card's per-frame state counters (decode.py --perf-recon), for the baseline check
   candidate files                 tools/recon_candidates/*.json (format below)
 
-  recon_whatif.py check  <prefix>... --recon-csv-dir DIR [--image TAG]        baseline vs card, per state
-  recon_whatif.py whatif <prefix>... --recon-csv-dir DIR [--image TAG] --cand FILE... [--cand-dir DIR]
+  recon_whatif.py check  <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE]     baseline vs card, per state
+  recon_whatif.py whatif <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE] --cand FILE... [--cand-dir DIR]
+
+--base FILE: the candidate file that describes the design of image TAG (the card's counters are compared with it and
+the candidates are ranked against it); without it the baseline is the design of u200-k4rb80-3bc7c9a, before any
+candidate landed. For u200-k4b490-5e4978b and later: tools/recon_candidates/T_landed.json.
 
 <prefix> ends in the clip name (census_<clip> or <clip>): the card csv is recon_<clip>_<image>.csv.
 
@@ -48,7 +52,31 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  position < eob touches), rows below it are masked as zero, not stored (today rows >= 32 are stored
                  as zeros at one clock a row); the column pass is unchanged (spec order: the row pass output is dense)
   "itx_pass_scale": {"32": f, "64": f}: a pass whose vectors have length N costs f times today's
+  "itx_overlap": k (rows a clock in and out of the engine, 1 or more): the engine pass as a three-stage pipeline, a
+                 group loading while the one before is in the engine and the one before that is stored: a group
+                 every max(ceil(G / k), 2 + L) clocks after the first (G rows a group), not G + 2 + L + G
   "itx_dc_only": clocks of R_ITX_W for blocks with eob = 1 (a fixed cost; today itx2d + 2)
+  K60-135 (docs/itx-fast.md), all optional:
+  "itx_pipe":    true: the engine pass with the loader, the engine and the store side by side: a pass of m groups
+                 (sizes s_0 .. s_m-1, all but the last 64 / N) costs
+                 s_0 + 3 + (m - 1) * max(64 / N, Lv) + Lv + s_m-1, Lv = the engine's levels (L - 1: DCT4..64
+                 2/4/6/8/10, ADST8 5, ADST16 7). One group: 2 s + Lv + 3, the same as today.
+  "itx_engines": E (with itx_pipe): E level engines take the groups in turn, the group period becomes
+                 max(64 / N, Lv / E) (load and store still one vector a clock); "itx_engines_maxn": the largest N the
+                 extra engines serve (a small second engine: 16)
+  "itx_load_k" / "itx_store_k": vectors a clock into / out of the engine (with itx_pipe; 1 today)
+  "itx_unrolled": {"stage": 1 or 2, "adst": true or false}: DCT passes (and ADST8 / ADST16 with "adst") through an
+                 unrolled network, one vector a clock like today's stream passes: count + 4 + ceil(Lv / stage)
+  "itx_col_flat": clocks of the column pass of a block whose coefficients are all in row 0 (rext = 1) with a DCT
+                 column transform and w <= 32: every column is Round2(2896 x, 12) of its one input, the same for all
+                 rows (the 32 pre-scale multipliers of the row load do it)
+  "itx_dc":      clocks of both passes together for a block with eob = 1 and DCT in both directions (one value for
+                 the whole block); "itx_dc_rect": the same for a rectangular 2:1 block, which has a pre-scale
+                 (default: as itx_dc)
+  "itx_row_hidden": true: the row pass costs nothing (a bound for a design with a second engine and transpose memory
+                 that runs block n + 1's dequantisation and row pass under block n's column pass and add)
+  "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
+  "dq_tail":     how many of the one-clock states R_DQ_LAST2 and R_ITX_START remain (2 today)
   "edge_scale":  factor on R_EDGE
   "add_px":      pixels a clock in R_ADD (4 today)
   "miw":         "unit" (today, one 4x4 unit a clock), "row" (one row of units a clock) or "free"
@@ -119,7 +147,9 @@ def load_candidate(path, seen=None):
     for inc in c.get("include", []):
         rules.update(load_candidate(path.parent / inc, seen)["rules"])
     rules.update(c.get("rules", {}))
-    known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "edge_scale", "add_px", "miw"}
+    known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
+             "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -130,20 +160,91 @@ BASELINE = dict(name="today", desc="today's design (u200-k4rb80-3bc7c9a)", rules
 
 
 # ------------------------------------------------------------------------------------------------- cost model
-def itx_pass(n_pts, cls, count, real, scale):
-    """clocks of one itx2d pass (vectors of length n_pts), arrays in, array out"""
+def itx_pass(n_pts, cls, count, real, scale, overlap=None, rules=None, parts=False):
+    """clocks of one itx2d pass (vectors of length n_pts), arrays in, array out; parts=True: a dict of arrays
+    (load, levels, store, fixed) that sum to it, for the breakdown tables"""
+    rules = rules or {}
     stream = (cls >= 2) | ((cls == 1) & (n_pts == 4))
     g = 64 // n_pts
     lat = np.zeros_like(n_pts)
     for (c, n), v in LAT.items():
         lat[(cls == c) & (n_pts == n)] = v
+    lv = np.maximum(lat - 1, 0)
     zero = count - real
-    eng = -(-real // g) * (2 + lat) + 2 * real + (-(-zero // g)) + zero
-    out = np.where(stream, count + 5, eng).astype(np.float64)
+    ng = -(-real // g)
+    zcost = (-(-zero // g)) + zero
+    p_load = real; p_lvl = ng * lv; p_store = real; p_fix = 3 * ng + zcost
+    if overlap:
+        io = -(-np.minimum(g, np.maximum(real, 1)) // int(overlap))       # clocks to load (or store) a group
+        eng = np.where(real > 0, (ng - 1) * np.maximum(io, 2 + lat) + io + (2 + lat) + io, 0) + zcost
+        p_load = io; p_store = io; p_lvl = ng * lv; p_fix = eng - 2 * io - p_lvl
+    if rules.get("itx_pipe"):
+        kl = int(rules.get("itx_load_k", 1)); ks = int(rules.get("itx_store_k", 1))
+        e = np.where(n_pts <= int(rules.get("itx_engines_maxn", 64)), int(rules.get("itx_engines", 1)), 1)
+        s0 = np.minimum(g, real); sl = real - (ng - 1) * g
+        io = np.maximum(-(-g // kl), -(-g // ks))                         # a full group in and out
+        between = np.maximum((ng - 1) * io, -(-((ng - 1) * lv) // e))     # first engine start to the last one
+        p_load = -(-s0 // kl); p_store = -(-sl // ks); p_lvl = lv + between; p_fix = 3 + zcost
+    un = rules.get("itx_unrolled")
+    if un:
+        d = -(-lv // int(un.get("stage", 1)))
+        m = ~stream & ((cls == 0) | bool(un.get("adst")))
+        p_load = np.where(m, real, p_load); p_store = np.where(m, 0, p_store)
+        p_lvl = np.where(m, d, p_lvl); p_fix = np.where(m, 4 + zcost, p_fix)
+    p_load = np.where(stream, count, p_load); p_lvl = np.where(stream, 0, p_lvl)
+    p_store = np.where(stream, 0, p_store); p_fix = np.where(stream, 5, p_fix)
+    f = np.ones(len(n_pts))
     if scale:
-        for n, f in scale.items():
-            out = np.where(n_pts == int(n), out * f, out)
-    return out
+        for n, x in scale.items():
+            f = np.where(n_pts == int(n), x, f)
+    pp = dict(load=p_load * f, levels=p_lvl * f, store=p_store * f, fixed=p_fix * f)
+    return pp if parts else (pp["load"] + pp["levels"] + pp["store"] + pp["fixed"]).astype(np.float64)
+
+
+def itx_block(blk, rules, parts=False):
+    """clocks of R_ITX_W of every block (0 where there is no residual), or with parts=True a dict of arrays that sum to
+    it: fixed (outside the passes), and load / levels / store / pfix of the row pass (r_) and the column pass (c_)"""
+    sz = blk["txsz"]; w = TX_W[sz]; h = TX_H[sz]
+    res = blk["resid"] == 1
+    eob = blk["eob"]
+    tt = np.where(res, blk["txtype"], 0)
+    rcls = ROW_CLS[tt]; ccls = COL_CLS[tt]
+    scale = rules.get("itx_pass_scale")
+    real_r = np.minimum(h, 32)
+    count_r = h.copy()
+    if rules.get("itx_rows", "all") == "extent":
+        real_r = np.minimum(real_r, np.maximum(blk["rext"], 1))
+        count_r = real_r                       # rows below the extent are masked, not stored
+    ovl = rules.get("itx_overlap")
+    rp = itx_pass(w, rcls, count_r, real_r, scale, ovl, rules, parts=True)
+    cp = itx_pass(h, ccls, w, w, scale, ovl, rules, parts=True)
+    z = np.zeros(len(sz))
+    p = {"fixed": z + float(rules.get("itx_fixed", 3))}
+    for k in ("load", "levels", "store", "fixed"):
+        p["r_" + ("pfix" if k == "fixed" else k)] = rp[k].astype(float)
+        p["c_" + ("pfix" if k == "fixed" else k)] = cp[k].astype(float)
+    if rules.get("itx_col_flat") is not None:                              # rows below 0 hold nothing, DCT columns
+        m = (real_r == 1) & (ccls == 0) & (w <= 32)
+        for k in ("c_load", "c_levels", "c_store"):
+            p[k] = np.where(m, 0.0, p[k])
+        p["c_pfix"] = np.where(m, float(rules["itx_col_flat"]), p["c_pfix"])
+    if rules.get("itx_row_hidden"):
+        for k in ("r_load", "r_levels", "r_store", "r_pfix"):
+            p[k] = z
+    whole = None
+    if rules.get("itx_dc") is not None:
+        rect21 = (w == 2 * h) | (h == 2 * w)
+        whole = (eob == 1) & (rcls == 0) & (ccls == 0), np.where(rect21, float(rules.get("itx_dc_rect", rules["itx_dc"])), float(rules["itx_dc"]))
+    if rules.get("itx_dc_only") is not None:                               # R_ITX_W as a whole, any type (K60-136's rule)
+        whole = eob == 1, float(rules["itx_dc_only"]) - p["fixed"]
+    if whole is not None:
+        for k in p:
+            if k != "fixed":
+                p[k] = np.where(whole[0], 0.0, p[k])
+        p["r_pfix"] = np.where(whole[0], whole[1], p["r_pfix"])
+    for k in p:
+        p[k] = np.where(res, p[k], 0.0)
+    return p if parts else sum(p.values())
 
 
 def block_costs(blk, meta, rules):
@@ -202,19 +303,12 @@ def block_costs(blk, meta, rules):
     c["R_DQ"] = np.where(res, eob + 2, 0).astype(float)
     for s in ("R_DQ_LAST", "R_DQ_LAST2", "R_ITX_START", "R_ADD_LAST", "R_ADD_LAST2", "R_ADD_LAST3", "R_ADD_LAST4"):
         c[s] = res.astype(float)
-    tt = np.where(res, blk["txtype"], 0)
-    rcls = ROW_CLS[tt]; ccls = COL_CLS[tt]
-    scale = rules.get("itx_pass_scale")
-    real_r = np.minimum(h, 32)
-    count_r = h.copy()
-    if rules.get("itx_rows", "all") == "extent":
-        real_r = np.minimum(real_r, np.maximum(blk["rext"], 1))
-        count_r = real_r                       # rows below the extent are masked, not stored
-    itx = 1 + itx_pass(w, rcls, count_r, real_r, scale) + itx_pass(h, ccls, w, w, scale)
-    itx_w = itx + 2
-    if rules.get("itx_dc_only") is not None:
-        itx_w = np.where(eob == 1, float(rules["itx_dc_only"]), itx_w)
-    c["R_ITX_W"] = np.where(res, itx_w, 0)
+    tail = int(rules.get("dq_tail", 2))
+    if tail < 2:
+        c["R_ITX_START"][:] = 0
+    if tail < 1:
+        c["R_DQ_LAST2"][:] = 0
+    c["R_ITX_W"] = itx_block(blk, rules)
     apx_add = rules.get("add_px", 4)
     c["R_ADD"] = np.where(res, -(-w // apx_add) * h, 0).astype(float)
     c["R_FIN"] = (h // 4).astype(float)
@@ -287,6 +381,10 @@ def grp(per, names, idx=None):
     return float(v[idx].sum()) if idx is not None else v
 
 
+def base_rules(a):
+    return load_candidate(a.base)["rules"] if a.base else {}
+
+
 def cmd_check(a):
     out = []
     p = out.append
@@ -296,7 +394,7 @@ def cmd_check(a):
     for prefix in a.prefix:
         clip = clip_name(prefix)
         card = read_card(Path(a.recon_csv_dir) / f"recon_{clip}_{a.image}.csv")
-        frames, per = clip_frames(prefix, {})
+        frames, per = clip_frames(prefix, base_rules(a))
         nums = [f["frame"] for f in frames]
         miss = [x for x in nums if x not in card]
         if miss:
@@ -365,7 +463,7 @@ def run_candidate(prefixes, rules, cards, overlap):
 
 
 def cmd_whatif(a):
-    cands = [BASELINE]
+    cands = [dict(BASELINE, rules=base_rules(a), desc=f"the design of {a.image}" + (f" ({a.base})" if a.base else ""))]
     files = list(a.cand or [])
     if a.cand_dir:
         files += sorted(str(x) for x in Path(a.cand_dir).glob("*.json"))
@@ -388,7 +486,7 @@ def cmd_whatif(a):
     for cand in cands:
         p(f"| {cand['name']} | {Path(cand['file']).name if cand['file'] else '-'} | `{json.dumps(cand['rules'], sort_keys=True)}` | {cand['desc']} |")
     # time in the stage, from the card
-    p("\n## What share of the frame the stage's own work is (card, u200-k4rb80-3bc7c9a)\n")
+    p(f"\n## What share of the frame the stage's own work is (card, {a.image})\n")
     p("Frame clocks = the sum of all R_ states of the frame (the transform FSM is in exactly one state a clock; equal to "
       "the block FSM's sum within 0.1 %). Stage work = every R_ state but R_IDLE; R_MIW shown apart.\n")
     p("| clip | group | frames | frame clocks | stage work % | of it R_MIW % of frame | R_IDLE % |")
@@ -463,6 +561,7 @@ def main():
         s.add_argument("prefix", nargs="+")
         s.add_argument("--recon-csv-dir", required=True)
         s.add_argument("--image", default="u200-k4rb80-3bc7c9a")
+        s.add_argument("--base", help="candidate file of the design on the card (default: the rules of u200-k4rb80-3bc7c9a)")
         if name == "whatif":
             s.add_argument("--cand", action="append")
             s.add_argument("--cand-dir")

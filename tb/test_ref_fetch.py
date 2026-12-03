@@ -8,6 +8,11 @@ accepted as soon as the engine's address side is idle, while the previous reques
 being written; the patch buffer of each request alternates and buf_busy is driven randomly. Checks: every request's
 words land, in request order, tagged with the request's buffer, no row of a busy buffer is taken, one done per request
 in order. Env: RF_PIPE_REQS (default 400).
+
+HW8=1 (the build parameter, tb/runner.py): the writer delivers eight words a cycle. Both tests check the shape of
+every write: from a word that is a multiple of the words a cycle, and as many words as the row has left up to that
+number, so a row of n words is ceil(n / 4) writes (HW8: ceil(n / 8)).
+RF_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py).
 """
 import os
 import random
@@ -17,8 +22,28 @@ from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
 from axi_mem import AxiMem
 import intra_model as im
+from port_trace import PortTrace
 
 SIZES = [2, 4, 8, 16, 32, 64]
+NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (ref_fetch HW8)
+OUT_PORTS = ["req_ready", "done", "err", "perf_flags", "m_axi_araddr", "m_axi_arlen", "m_axi_arsize", "m_axi_arburst",
+             "m_axi_arcache", "m_axi_arprot", "m_axi_arvalid", "m_axi_rready",
+             "patch_we", "patch_buf", "patch_list", "patch_seq", "patch_row", "patch_w4", "patch_n", "patch_dq"]
+
+
+def port_trace(dut):
+    return PortTrace(dut, OUT_PORTS) if os.environ.get("RF_TRACE") else None
+
+
+def trace_line(tr):
+    return f"; {tr.line()}" if tr else ""
+
+
+def check_write_shape(what, w, w4, nw):
+    """The writer's full rate: every write starts at a multiple of the words a cycle and carries all the row has left
+    up to that number."""
+    words = ((w + 3) >> 2) + 2
+    assert w4 % NWC == 0 and nw == min(NWC, words - w4), f"{what}: write of {nw} words at word {w4} of a {words}-word row ({NWC} words a cycle)"
 
 
 def expected_words(pic, W, H, x0, y0, w, h, lst):
@@ -94,6 +119,7 @@ async def ref_fetch_regions(dut):
     cocotb.start_soon(mem.run_read())
     await reset(dut)
     stats = {"units": 0, "words": 0, "clamped": 0, "fmt16": 0}
+    tr = port_trace(dut)
     for it in range(iters):
         fmt16 = rng.random() < 0.5
         pic, W, H, base, stride = random_picture(rng, mem, fmt16)
@@ -119,8 +145,8 @@ async def ref_fetch_regions(dut):
             if int(dut.patch_we.value):
                 assert int(dut.patch_buf.value) == buf, f"iter {it}: patch write names buffer {int(dut.patch_buf.value)}, request said {buf}"
                 key = (int(dut.patch_list.value), int(dut.patch_row.value), int(dut.patch_w4.value))
-                nw = int(dut.patch_n.value) + 1              # up to four words a cycle (2026-11-23)
-                assert nw == 1 or key[2] % 4 == 0, f"iter {it}: write of {nw} words at word {key}"
+                nw = int(dut.patch_n.value) + 1              # up to four words a cycle (2026-11-23; HW8: eight)
+                check_write_shape(f"iter {it}", w, key[2], nw)
                 dq = int(dut.patch_dq.value)
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
@@ -144,7 +170,7 @@ async def ref_fetch_regions(dut):
                 raise AssertionError(f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16} stride {stride}: word {k} rtl {gl} exp {el}")
         stats["units"] += 1
         stats["words"] += len(exp)
-    dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}")
+    dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}{trace_line(tr)}")
 
 
 @cocotb.test()
@@ -157,6 +183,7 @@ async def ref_fetch_pipelined(dut):
     cocotb.start_soon(mem.run_read())
     await reset(dut)
     stats = {"groups": 0, "units": 0, "words": 0, "accept_early": 0, "cycles": 0}
+    tr = port_trace(dut)
     k = 0
     while k < nreq:
         # one picture per group, several requests on it issued back to back (one memory image at a time)
@@ -226,7 +253,7 @@ async def ref_fetch_pipelined(dut):
                 assert pb == reqs[dones][5], f"group {stats['groups']} request {dones}: buffer {pb}, request said {reqs[dones][5]}"
                 key = (int(dut.patch_list.value), int(dut.patch_row.value), int(dut.patch_w4.value))
                 nw = int(dut.patch_n.value) + 1
-                assert nw == 1 or key[2] % 4 == 0, f"group {stats['groups']} request {dones}: write of {nw} words at word {key}"
+                check_write_shape(f"group {stats['groups']} request {dones}", reqs[dones][0], key[2], nw)
                 dq = int(dut.patch_dq.value)
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
@@ -260,4 +287,4 @@ async def ref_fetch_pipelined(dut):
         for _ in range(4):
             await RisingEdge(dut.clk)
     assert stats["accept_early"] > 0, "no request was ever accepted while the previous one's rows were in flight"
-    dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}")
+    dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}{trace_line(tr)}")

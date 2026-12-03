@@ -1,0 +1,1 @@
+{"name": "F flat column", "desc": "rext = 1, DCT columns, w <= 32: the column pass is Round2(2896 x, 12) of row 0, read back for every row (4 clocks)", "include": ["../T_landed.json"], "rules": {"itx_col_flat": 4}}

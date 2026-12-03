@@ -42,6 +42,14 @@
 // the multiply, then + stride whenever the clamped source row advances), so a row is its slot bookkeeping plus one
 // cycle per burst.
 //
+// Eight words a cycle (HW8 = 1; 2026-12-01, K60-153). The writer was the pace of inter prediction on a 4K clip (a
+// 64-wide row is 18 words: five clocks at four words). With HW8 it delivers eight words a clock (words w4 .. w4 +
+// patch_n, w4 a multiple of 8): a row of a unit 16, 32, 64 wide takes 1, 2, 3 clocks. The 32 lanes are not 32 selects
+// from the line buffer: lane L of a row (0 .. 71) is sample lead + clamp(L - nl, 0, nsamp - 1) of it, nl being the
+// lanes left of the picture (3 - x0 when positive) and nsamp the samples read, so the lanes of an octet are 32
+// consecutive samples from one shifter (four levels), with the first and the last sample of the row for the lanes
+// that clamp. HW8 = 0 is the four-word writer, unchanged.
+//
 // 64 bytes a beat (2026-11-22, K60-37). The read channel is the DDR4 controller's own width and reference fetch has
 // it to itself (the loaders keep the 64-bit channel). At 8 bytes a beat a 64-wide luma row was 10 to 11 beats and the
 // data side set the pace of the whole prediction path once the block stage no longer idled (timeline of 2026-11-22:
@@ -50,7 +58,8 @@
 // cycle) is the fetch's pace again: measured on the crop clip, 542 clocks a patch against 628, the frame 8.8 % shorter.
 module ref_fetch #(
     parameter int PW = 12,
-    parameter int RING = 16                               // line buffers = rows in flight ahead of the writer
+    parameter int RING = 16,                              // line buffers = rows in flight ahead of the writer
+    parameter int HW8 = 0                                 // 1: the writer delivers eight patch words a cycle (K60-153); 0: four
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -98,14 +107,16 @@ module ref_fetch #(
     output logic [2:0]    patch_seq,
     output logic [6:0]    patch_row,
     output logic [4:0]    patch_w4,
-    output logic [1:0]    patch_n,              // words written - 1 (patch_w4 is a multiple of 4)
-    output logic [16*PW-1:0] patch_dq           // words patch_w4 .. patch_w4 + patch_n, the first in the low bits
+    output logic [((HW8 != 0) ? 3 : 2)-1:0] patch_n,   // words written - 1 (patch_w4 is a multiple of 4; HW8: of 8)
+    output logic [((HW8 != 0) ? 32 : 16)*PW-1:0] patch_dq   // words patch_w4 .. patch_w4 + patch_n, the first in the low bits
 );
     // line buffer samples. A beat goes in as it comes, lane k of the row's beat b at sample 64 b + k (32 b + k with
     // 16-bit samples): every entry has one source lane and the row's lead is added where the writer reads. (Moving each
     // beat down by the lead on the way in gave every entry a 64-way source select: its out-of-context synthesis had not
     // finished after 2 h 46 min, 2026-11-22.) A row is at most 63 + 76 bytes = 3 beats, or 62 + 152 = 4 beats of 32.
     localparam int LINE = 192;
+    localparam int NWC = (HW8 != 0) ? 8 : 4;              // patch words a cycle
+    localparam int NWW = $clog2(NWC);
     localparam int SW = (RING > 1) ? $clog2(RING) : 1;    // ring slot index
     localparam int CW = $clog2(RING + 1);                 // ring occupancy counters, 0 .. RING
 
@@ -113,8 +124,7 @@ module ref_fetch #(
     logic        q_lst, q_fmt16, q_buf;
     logic [39:0] q_base;
     logic [31:0] q_stride;
-    logic [15:0] q_lastx, q_lasty;
-    logic signed [16:0] q_x0;
+    logic [15:0] q_lasty;
     logic [4:0]  q_nw;                                    // patch words per row = ngrp + 2
     logic [6:0]  q_nrow;                                  // last row + 1
     logic [15:0] cx_lo, cx_hi;                            // clamped column range of the region
@@ -153,9 +163,7 @@ module ref_fetch #(
     logic [2:0]  s_seq   [0:RING-1];
     logic [2:0]  q_seq, w_seq;
     logic        s_last  [0:RING-1];                      // the request's last row: its last word pulses done
-    logic [7:0]  s_cxlo  [0:RING-1];                      // low byte of the row's first column: all the lane select reads
-    logic [15:0] s_lastx [0:RING-1];
-    logic signed [16:0] s_x0 [0:RING-1];
+    // (the lanes' own geometry, per request, per slot and for the writer's row, is with the lane select: g_w4 / g_w8)
     logic [4:0]  s_nw    [0:RING-1];
     logic [6:0]  s_row   [0:RING-1];
 
@@ -168,9 +176,7 @@ module ref_fetch #(
     logic [SW-1:0] slot_wr;
     logic [4:0]  w4;                                      // patch word being written
     logic        w_lst, w_buf, w_last;                    // the row's geometry, copied from its slot when the writer takes it
-    logic [7:0]  w_cxlo; logic [15:0] w_lastx;
     logic [5:0]  w_lead;                                  // samples before the first wanted one in the row's line buffer
-    logic signed [16:0] w_x0;
     logic [4:0]  w_nw;
     logic [6:0]  w_row;                                   // patch row being written
 
@@ -207,7 +213,7 @@ module ref_fetch #(
     assign rx_beat = m_axi_rvalid && m_axi_rready;
     assign rx_last = rx_beat && (beats_rx == row_beats[slot_rx] - 16'd1);           // the row's last beat
     assign wr_take = (!wr_busy || wr_last) && (rows_ready != CW'(0)) && !head_busy;                  // the head row's buffer is free to write (or read by its own run)
-    assign wr_last = wr_busy && (6'(w4) + 6'd4 >= 6'(w_nw));                       // the row's last word(s): its slot is free
+    assign wr_last = wr_busy && (6'(w4) + 6'(NWC) >= 6'(w_nw));                    // the row's last word(s): its slot is free
 
     // a request with rows is accepted whenever the address side is idle; an empty one only when nothing is outstanding
     logic req_empty;
@@ -235,18 +241,105 @@ module ref_fetch #(
     assign m_axi_arlen = 8'(burst_len - 5'd1);
 
     // patch word lanes: column of lane l clamped into the region's range, read from the row's line buffer
-    logic [16*PW-1:0] word_d16;                           // words w4 (lanes 0 .. 3) .. w4 + 3 (lanes 12 .. 15)
+    logic [4*NWC*PW-1:0] word_d;                          // words w4 (lanes 0 .. 3) .. w4 + 3 (lanes 12 .. 15); HW8: .. w4 + 7 (lanes 28 .. 31)
     logic [5:0] w_left;                                   // words of the row from w4 on
     assign w_left = 6'(w_nw) - 6'(w4);
-    always_comb begin
-        for (int l = 0; l < 16; l++) begin
-            logic signed [17:0] col;
-            logic [15:0] cl;
-            logic [7:0] cc;                               // a row holds at most 192 samples
-            col = 18'(w_x0) - 18'sd3 + 18'(signed'({13'd0, w4})) * 18'sd4 + 18'(l);
-            cl = clip_col(col, w_lastx);
-            cc = cl[7:0] - w_cxlo + 8'(w_lead);
-            word_d16[l*PW +: PW] = row_w[32'(cc)*PW +: PW];
+    if (HW8 == 0) begin : g_w4
+        // the request's position and plane width, per request, per slot and for the row the writer is on
+        logic [15:0] q_lastx;
+        logic signed [16:0] q_x0;
+        logic [7:0]  s_cxlo  [0:RING-1];                  // low byte of the row's first column: all the lane select reads
+        logic [15:0] s_lastx [0:RING-1];
+        logic signed [16:0] s_x0 [0:RING-1];
+        logic [7:0]  w_cxlo; logic [15:0] w_lastx;
+        logic signed [16:0] w_x0;
+        always_ff @(posedge clk) begin
+            if (!rst && accept) begin q_lastx <= req_lastx; q_x0 <= req_x0; end
+            if (!rst && alloc) begin s_cxlo[slot_ar] <= cx_lo[7:0]; s_x0[slot_ar] <= q_x0; s_lastx[slot_ar] <= q_lastx; end
+            if (!rst && wr_take) begin w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; end
+        end
+        always_comb begin
+            for (int l = 0; l < 16; l++) begin
+                logic signed [17:0] col;
+                logic [15:0] cl;
+                logic [7:0] cc;                           // a row holds at most 192 samples
+                col = 18'(w_x0) - 18'sd3 + 18'(signed'({13'd0, w4})) * 18'sd4 + 18'(l);
+                cl = clip_col(col, w_lastx);
+                cc = cl[7:0] - w_cxlo + 8'(w_lead);
+                word_d[l*PW +: PW] = row_w[32'(cc)*PW +: PW];
+            end
+        end
+    end else begin : g_w8
+        // Lane L = 4 w4 + l of the row is column x0 - 3 + L clamped into [0, lastx], i.e. sample
+        // lead + clamp(L - nl, 0, nsamp - 1) of the line buffer: nl = max(0, 3 - x0) lanes lie left of the picture (then
+        // the region read starts at column 0), and the region is nsamp samples (the lanes from nl + nsamp on lie right
+        // of the picture). Both are the request's; they go to the row's slot with its other geometry.
+        logic [6:0] q_nl;                                 // capped at 127: more than the 72 lanes of a row
+        logic [6:0] s_nl  [0:RING-1];
+        logic [6:0] s_ns1 [0:RING-1];                     // nsamp - 1 (a row is at most 72 samples)
+        logic [7:0] w_shb;                                // the shift of octet 0: lead + 32 - nl, modulo 256 (see shb)
+        logic [6:0] w_nl;
+        logic [7:0] w_nr;                                 // nl + nsamp: the first lane right of the picture
+        logic [7:0] w_li;                                 // the row's last sample in the line buffer: lead + nsamp - 1
+        logic [5:0] tk_lead;                              // samples before the first wanted one in the row being taken (w_lead's next value)
+        assign tk_lead = s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
+        always_ff @(posedge clk) begin
+            if (!rst && accept) q_nl <= (req_x0 >= 17'sd3) ? 7'd0 : (req_x0 < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_x0);
+            if (!rst && alloc) begin s_nl[slot_ar] <= q_nl; s_ns1[slot_ar] <= 7'(nsamp - 16'd1); end
+            if (!rst && wr_take) begin
+                w_shb <= 8'(tk_lead) + 8'd32 - 8'(s_nl[slot_tk]);
+                w_nl <= s_nl[slot_tk];
+                w_nr <= 8'(s_nl[slot_tk]) + 8'(s_ns1[slot_tk]) + 8'd1;
+                w_li <= 8'(tk_lead) + 8'(s_ns1[slot_tk]);
+            end
+        end
+        // The octet's 32 lanes that do not clamp are consecutive samples: lane l is sample shb + l of the line buffer
+        // with 32 samples put before it (so the shift is never negative where a lane uses it: such a lane has
+        // 32 o + l >= nl, hence shb = lead + 32 - nl + 32 o >= 1, and shb <= 63 + 32 + 64). Four levels: 64s, 16s, 4s, 1s.
+        logic [7:0] shb;
+        logic signed [8:0] nlo, nro;                      // lanes of this octet left of the picture; its first lane right of it
+        logic [(32+LINE)*PW-1:0] ext;
+        logic [95*PW-1:0] s1;
+        logic [47*PW-1:0] s2;
+        logic [35*PW-1:0] s3;
+        logic [32*PW-1:0] s4;
+        logic [PW-1:0] first, last;
+        assign shb = w_shb + {1'b0, w4[4:3], 5'd0};
+        assign nlo = 9'(signed'({2'b00, w_nl})) - 9'(signed'({2'b00, w4[4:3], 5'd0}));
+        assign nro = 9'(signed'({1'b0, w_nr})) - 9'(signed'({2'b00, w4[4:3], 5'd0}));
+        assign ext = {row_w, {(32*PW){1'b0}}};
+        assign first = row_w[32'(w_lead)*PW +: PW];
+        assign last = row_w[32'(w_li)*PW +: PW];
+        always_comb begin
+            for (int k = 0; k < 95; k++)
+                case (shb[7:6])
+                    2'd0: s1[k*PW +: PW] = ext[k*PW +: PW];
+                    2'd1: s1[k*PW +: PW] = ext[(k + 64)*PW +: PW];
+                    default: s1[k*PW +: PW] = ext[(k + 128)*PW +: PW];
+                endcase
+            for (int k = 0; k < 47; k++)
+                case (shb[5:4])
+                    2'd0: s2[k*PW +: PW] = s1[k*PW +: PW];
+                    2'd1: s2[k*PW +: PW] = s1[(k + 16)*PW +: PW];
+                    2'd2: s2[k*PW +: PW] = s1[(k + 32)*PW +: PW];
+                    default: s2[k*PW +: PW] = s1[(k + 48)*PW +: PW];
+                endcase
+            for (int k = 0; k < 35; k++)
+                case (shb[3:2])
+                    2'd0: s3[k*PW +: PW] = s2[k*PW +: PW];
+                    2'd1: s3[k*PW +: PW] = s2[(k + 4)*PW +: PW];
+                    2'd2: s3[k*PW +: PW] = s2[(k + 8)*PW +: PW];
+                    default: s3[k*PW +: PW] = s2[(k + 12)*PW +: PW];
+                endcase
+            for (int k = 0; k < 32; k++)
+                case (shb[1:0])
+                    2'd0: s4[k*PW +: PW] = s3[k*PW +: PW];
+                    2'd1: s4[k*PW +: PW] = s3[(k + 1)*PW +: PW];
+                    2'd2: s4[k*PW +: PW] = s3[(k + 2)*PW +: PW];
+                    default: s4[k*PW +: PW] = s3[(k + 3)*PW +: PW];
+                endcase
+            for (int l = 0; l < 32; l++)
+                word_d[l*PW +: PW] = (nlo > 9'(l)) ? first : (nro <= 9'(l)) ? last : s4[l*PW +: PW];
         end
     end
     // sample i of the row: byte i, or the 16-bit word i (a 16-bit row is four beats = 128 samples at most)
@@ -256,8 +349,8 @@ module ref_fetch #(
             else row_w[i*PW +: PW] = PW'(row_raw[i*8 +: 8]);
         end
     end
-    assign patch_dq = word_d16;
-    assign patch_n = (w_left >= 6'd4) ? 2'd3 : 2'(w_left - 6'd1);
+    assign patch_dq = word_d;
+    assign patch_n = (w_left >= 6'(NWC)) ? '1 : NWW'(w_left - 6'd1);
     assign patch_buf = w_buf;
     assign patch_list = w_lst;
     assign patch_seq = w_seq;
@@ -284,7 +377,7 @@ module ref_fetch #(
                 nrow = (req_r_hi == 7'd0) ? req_h + 7'd7 : req_r_hi;
                 yy = 18'(req_y0) - 18'sd3 + 18'(signed'({11'd0, req_r_lo}));
                 q_lst <= req_lst; q_fmt16 <= req_fmt16; q_buf <= req_buf; q_seq <= req_seq; q_base <= req_base; q_stride <= req_stride;
-                q_lastx <= req_lastx; q_lasty <= req_lasty; q_x0 <= req_x0;
+                q_lasty <= req_lasty;
                 q_nw <= nw; q_nrow <= nrow;
                 cx_lo <= clip_col(18'(req_x0) - 18'sd3, req_lastx);
                 cx_hi <= clip_col(18'(req_x0) - 18'sd3 + 18'(signed'({13'd0, nw})) * 18'sd4 - 18'sd1, req_lastx);
@@ -308,8 +401,8 @@ module ref_fetch #(
                 beats_left <= beats_c;
                 row_lead[slot_ar] <= lead_c;
                 row_beats[slot_ar] <= beats_c;
-                s_fmt16[slot_ar] <= q_fmt16; s_cxlo[slot_ar] <= cx_lo[7:0]; s_x0[slot_ar] <= q_x0;
-                s_lastx[slot_ar] <= q_lastx; s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
+                s_fmt16[slot_ar] <= q_fmt16;
+                s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
                 s_row[slot_ar] <= r_ar; s_last[slot_ar] <= (r_ar == q_nrow - 7'd1);
                 ast <= A_AR;
             end
@@ -373,13 +466,13 @@ module ref_fetch #(
             if (wr_take) begin
                 wr_busy <= 1'b1; w4 <= 5'd0; slot_wr <= slot_tk;
                 w_lst <= s_lst[slot_tk]; w_buf <= s_buf[slot_tk]; w_seq <= s_seq[slot_tk]; w_last <= s_last[slot_tk]; w_row <= s_row[slot_tk];
-                w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; w_nw <= s_nw[slot_tk];
+                w_nw <= s_nw[slot_tk];
                 w_lead <= s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
                 w_fmt16 <= s_fmt16[slot_tk];
             end else if (wr_busy) begin
                 if (wr_last) begin
                     wr_busy <= 1'b0; slot_wr <= slot_next(slot_wr);
-                end else w4 <= w4 + 5'd4;
+                end else w4 <= w4 + 5'(NWC);
             end
         end
     end

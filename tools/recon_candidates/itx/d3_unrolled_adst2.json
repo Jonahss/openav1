@@ -1,0 +1,1 @@
+{"name": "UA2: UA, 2 levels a stage", "desc": "UA with a register every second level", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 2, "adst": true}}}

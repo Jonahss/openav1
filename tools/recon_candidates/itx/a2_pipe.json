@@ -1,0 +1,1 @@
+{"name": "P pipe", "desc": "loader, engine and store side by side: the engine starts a group every max(G, levels) clocks (in itx2d, the engine untouched)", "include": ["../T_landed.json"], "rules": {"itx_pipe": true}}

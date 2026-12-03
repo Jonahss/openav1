@@ -1,0 +1,1 @@
+{"name": "P + load 2 + store 2", "desc": "P with two vectors a clock in and out; the store side needs a second write port, which LUT RAM does not have: a bound, not a design", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_load_k": 2, "itx_store_k": 2}}
