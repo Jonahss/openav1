@@ -44,8 +44,16 @@ module mv_stack
     input  logic signed [15:0] mf_row, mf_col
 );
     localparam int REF_CAT_LEVEL = 640;
+    // The block's references, compound flag and the header bits the candidate logic reads, registered at start
+    // (timing, K60-163): rf0 / rf1 of blk_syntax (fan-out 175) and the frame header's gm_type / allow_hp_mv went
+    // through sp_cl / use_g / lower_prec and the 8-way stack compare into the CE of weight / st_row0 / st_col0 /
+    // st_row1 / st_col1, 20 to 24 levels, -0.171 ns in u200-k4b590-2fdcb8e. blk_syntax sets rf0 / rf1 / is_comp
+    // before S_MVS and holds them until done (S_MVS_W), and the header does not change inside a tile, so every state
+    // after M_IDLE sees the same values; M_IDLE itself reads none of them.
+    logic [3:0] ref0_q, ref1_q;
     logic comp;                               // compound block (never in the intra-only build)
-    assign comp = is_comp;
+    logic gbig0_q, gbig1_q;                   // GmType[RefFrame[0 / 1]] > TRANSLATION
+    logic hp_q, fint_q;                       // allow_high_precision_mv, force_integer_mv
     localparam int MV_BORDER = 128;
     localparam int INTRABC_DELAY_PIXELS = 256;
     localparam logic [1:0] TRANSLATION = 2'd1;
@@ -80,8 +88,8 @@ module mv_stack
     // lower_mv_precision (7.10.2.10)
     function automatic logic signed [17:0] lower_prec(input logic signed [17:0] v);
         logic [17:0] a, a_int;
-        if (ihdr.allow_hp_mv) lower_prec = v;
-        else if (ihdr.force_integer_mv) begin
+        if (hp_q) lower_prec = v;
+        else if (fint_q) begin
             a = (v < 0) ? 18'(-v) : 18'(v);
             a_int = (a + 18'd3) >> 3;
             lower_prec = (v > 0) ? 18'(signed'(a_int << 3)) : -18'(signed'(a_int << 3));
@@ -179,9 +187,9 @@ module mv_stack
         ex_ref = (st == M_EX_P1) ? ent_q.ref1 : ent_q.ref0;
         ex_mr  = (st == M_EX_P1) ? e_mv1r : e_mv0r;
         ex_mc  = (st == M_EX_P1) ? e_mv1c : e_mv0c;
-        if (sbias(ex_ref) != sbias(ref0)) begin ex_r0 = -ex_mr; ex_c0 = -ex_mc; end else begin ex_r0 = ex_mr; ex_c0 = ex_mc; end
+        if (sbias(ex_ref) != sbias(ref0_q)) begin ex_r0 = -ex_mr; ex_c0 = -ex_mc; end else begin ex_r0 = ex_mr; ex_c0 = ex_mc; end
         // temporal read address
-        mf_ref = 3'((st == M_TPL_WAIT1 || st == M_TPL_CAP1 ? ref1 : ref0) - 4'd1);
+        mf_ref = 3'((st == M_TPL_WAIT1 || st == M_TPL_CAP1 ? ref1_q : ref0_q) - 4'd1);
         mf_re  = (st == M_TPL_WAIT0) || (st == M_TPL_WAIT1);
         mf_y8  = (MIW-1)'(t_row >>> 1);
         mf_x8  = (MIW-1)'(t_col >>> 1);
@@ -201,20 +209,20 @@ module mv_stack
         if (!is_point && step16 && cand_len < 6'd4) cand_len = 6'd4;
         cand_w = is_point ? 16'd4 : 16'(cand_len) * 16'd2;
         // spatial candidate (add_ref_mv_candidate 7.10.2.7 -> search_stack 7.10.2.8 / compound_search_stack 7.10.2.9)
-        sp_cl = (ent_q.ref0 == ref0) ? 2'd0 : (ent_q.ref1 == ref0) ? 2'd1 : 2'd2;
+        sp_cl = (ent_q.ref0 == ref0_q) ? 2'd0 : (ent_q.ref1 == ref0_q) ? 2'd1 : 2'd2;
         big = (blk_w(ent_q.bsize) >= 8'd8) && (blk_h(ent_q.bsize) >= 8'd8);
-        use_g = ent_q.globalmv_fam && (gmt(ref0) > TRANSLATION) && big;
+        use_g = ent_q.globalmv_fam && gbig0_q && big;
         if (!comp) begin
             sp_ok = wr_q && ent_q.is_inter && (sp_cl != 2'd2);
             cand_r0 = lower_prec(use_g ? g_row[0] : (sp_cl == 2'd1) ? e_mv1r : e_mv0r);
             cand_c0 = lower_prec(use_g ? g_col[0] : (sp_cl == 2'd1) ? e_mv1c : e_mv0c);
             cand_r1 = 18'sd0; cand_c1 = 18'sd0;
         end else begin
-            sp_ok = wr_q && ent_q.is_inter && (ent_q.ref0 == ref0) && (ent_q.ref1 == ref1);
-            cand_r0 = lower_prec((ent_q.globalmv_fam && gmt(ref0) > TRANSLATION) ? g_row[0] : e_mv0r);
-            cand_c0 = lower_prec((ent_q.globalmv_fam && gmt(ref0) > TRANSLATION) ? g_col[0] : e_mv0c);
-            cand_r1 = lower_prec((ent_q.globalmv_fam && gmt(ref1) > TRANSLATION) ? g_row[1] : e_mv1r);
-            cand_c1 = lower_prec((ent_q.globalmv_fam && gmt(ref1) > TRANSLATION) ? g_col[1] : e_mv1c);
+            sp_ok = wr_q && ent_q.is_inter && (ent_q.ref0 == ref0_q) && (ent_q.ref1 == ref1_q);
+            cand_r0 = lower_prec((ent_q.globalmv_fam && gbig0_q) ? g_row[0] : e_mv0r);
+            cand_c0 = lower_prec((ent_q.globalmv_fam && gbig0_q) ? g_col[0] : e_mv0c);
+            cand_r1 = lower_prec((ent_q.globalmv_fam && gbig1_q) ? g_row[1] : e_mv1r);
+            cand_c1 = lower_prec((ent_q.globalmv_fam && gbig1_q) ? g_col[1] : e_mv1c);
         end
         // temporal / extra candidates replace the spatial one
         if (st == M_TPL_ADD) begin cand_r0 = tc_r0; cand_c0 = tc_c0; cand_r1 = tc_r1; cand_c1 = tc_c1; end
@@ -290,6 +298,21 @@ module mv_stack
     logic allow_ext;
     assign allow_ext = (bh4 >= 6'd2) && (bh4 < 6'd16) && (bw4 >= 6'd2) && (bw4 < 6'd16);
 
+    always_ff @(posedge clk)
+        if (st == M_IDLE && start) begin
+            ref0_q <= ref0; ref1_q <= ref1; comp <= is_comp;
+            gbig0_q <= gmt(ref0) > TRANSLATION; gbig1_q <= gmt(ref1) > TRANSLATION;
+            hp_q <= ihdr.allow_hp_mv; fint_q <= ihdr.force_integer_mv;
+        end
+`ifndef SYNTHESIS
+    // the condition the registered copies rest on: the inputs hold from start to the end of the search
+    always_ff @(posedge clk)
+        if (!rst && st != M_IDLE && st != M_DONE &&
+            (ref0 != ref0_q || ref1 != ref1_q || is_comp != comp || ihdr.allow_hp_mv != hp_q || ihdr.force_integer_mv != fint_q ||
+             (gmt(ref0) > TRANSLATION) != gbig0_q || (gmt(ref1) > TRANSLATION) != gbig1_q))
+            $fatal(1, "mv_stack: ref0 / ref1 / is_comp / the header changed during the search (state %0d)", st);
+`endif
+
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin
@@ -307,7 +330,7 @@ module mv_stack
             // ---- setup_global_mv (7.10.2.1) for list g_sel: 3 cycles (parameters / products / sum, round, lower)
             M_GM_A: begin
                 logic [3:0] rf;
-                rf = g_sel ? ref1 : ref0;
+                rf = g_sel ? ref1_q : ref0_q;
                 g_typ <= (rf == 4'd0) ? 2'd0 : gmt(rf);                    // intra block copy: IDENTITY
                 for (int j = 0; j < 6; j++) gp[j] <= gmp(rf, j);              // (0 outside 1 .. 7, as before)
                 g_x <= 17'(signed'({2'b0, c, 2'b0})) + 17'(signed'({10'b0, blk_w(bs) >> 1})) - 17'sd1;   // MiCol * 4 + bw / 2 - 1
@@ -544,7 +567,7 @@ module mv_stack
                     end else begin
                         for (int l = 0; l < 2; l++) begin
                             logic [3:0] rl;
-                            rl = l[0] ? ref1 : ref0;
+                            rl = l[0] ? ref1_q : ref0_q;
                             if (ex_ref == rl && id_cnt[l] != 2'd2) begin
                                 id_r[l][id_cnt[l][0]] <= ex_mr; id_c[l][id_cnt[l][0]] <= ex_mc; id_cnt[l] <= id_cnt[l] + 2'd1;
                             end else if (ex_ref != rl && diff_cnt[l] != 2'd2) begin
