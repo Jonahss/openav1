@@ -105,6 +105,10 @@ host-side step once the register path is proven; it is not needed to decode.
 
 ## Day one checklist
 
+(2026-12-03: this list is the U200's day one as it was written in October. A card arriving now is checked by
+`bin/card_arrival.sh <card>`, which does these steps and more and says PASS or FAIL: `docs/u250-arrival.md`. The
+flow takes the card as an argument since then: `build.sh --card`, `program.sh --card`, `fpga/u200/cards.txt`.)
+
 1. Card in the P620: a PCIe x16 slot (Gen3 is what the card does; the P620's slots are Gen4), the 8-pin PCIe
    auxiliary lead (the card draws up to 225 W; the fan variant has its own fan), the slim micro-USB cable on the
    bracket for JTAG (a normal plug does not fit past the shroud). `lspci -d 10ee:` after power-up shows whatever is

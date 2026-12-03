@@ -19,6 +19,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `card_measure.sh <bitstream> <tag> [4K clip id ...]` | programs an image into the card its name says (`u250-...`: the U250), decodes the two 1080p clips checked and unchecked with the host software of the image's own commit, and for a 4K image the 4K clips through `clips4k.sh`; a bit-exact, timing-clean image stays on the card, otherwise the previous one is put back |
 | `clips4k.sh [--card u200\|u250] [--host <dir>] [clip id ...]` | the 4K clips through the image on the card: unchecked fps twice, per-frame counters by frame size class (`tools/host/perf_classes.py`), checked against dav1d; the 4K scoreboard, headline `4thTTlsnjFo` |
 | `idle_measure.sh <bitfile> <tag> [4K clip id ...]` | the same on an idle host (other jobs paused meanwhile); refuses while the card is in use; `--list` shows what it would pause |
+| `card_arrival.sh <card> [jtag\|load-memtest\|pcie\|board\|ddr4\|decoder\|soak\|watch ...]` | is a card that was just put in sound: JTAG identity and FPGA monitor, the test image (`--design memtest`), PCIe link, board health, all four DDR4 banks, the decoder bit-exact, a two-hour soak; log `~/logs/arrival-<card>-<date>.txt` (`docs/u250-arrival.md`) |
 | `dec.sh <stream>` | a stream through the card with every picture on the panel |
 | `wt_setup.sh <dir> <ref>` | a worktree with everything the suites need that is not in git |
 | `vk ...` | the ticket hook the scripts above call |
