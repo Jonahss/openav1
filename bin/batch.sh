@@ -18,7 +18,7 @@
 # Every verb prints what it read or did. Nothing here touches the card: measuring a built image is bin/card_measure.sh.
 set -uo pipefail
 R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
-STANDING="--size 4k --te 4 --ring 16 --strategy Performance_Explore"      # u200-k4bx80-3a22c6e (2026-12-01)
+STANDING="--size 4k --te 4 --ring 16 --rch2 1 --strategy Performance_Explore"      # u200-k4r290q-574fe11 (2026-12-03)
 h() { git -C "$N" rev-parse --short HEAD; }
 nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
 running() { pgrep -u "$USER" -f "tools/nightly.sh next-" > /dev/null; }
