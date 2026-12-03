@@ -561,8 +561,11 @@ async def dec_host_inter_vs_model(dut):
                         slot = ph.ref_frame_idx[i]
                         assert slot in store, f"{tag}: reference {i + 1} points at empty slot {slot}"
                         st = store[slot]
-                        if st["mem"] is None:
-                            # a picture the RTL never flushed: in the AXI memory at this slot's own address (once per entry per slot)
+                        if st["mem"] is None or TI.packed(st["hdr"]):
+                            # a picture the RTL never flushed: in the AXI memory at this slot's own address (once per entry per slot).
+                            # PK10=1, before the flush packs (K60-164 stage 1, the what-if): the flush still writes 16-bit
+                            # samples, so a 10-bit reference the RTL did flush is loaded here too, packed, from the model's
+                            # picture (which flush_compare found equal to the flush)
                             if slot_mem.get(slot, (None,))[0] != st["gen"]:
                                 TI.load_slot(mem, st["hdr"], slot, st["planes"])
                                 slot_mem[slot] = (st["gen"], [(TI.SLOT_BASE + slot * TI.SLOT_STRIDE + p * TI.PLANE_STRIDE, stride)
@@ -572,7 +575,7 @@ async def dec_host_inter_vs_model(dut):
                         else:
                             planes_at = st["mem"]
                         ref_store[slot] = dict(planes=planes_at, upscaled_width=st["upscaled_width"], frame_height=st["frame_height"])
-                    await write_seq(ax, HR.ref_seq(ph, ref_store, fmt16))
+                    await write_seq(ax, HR.ref_seq(ph, ref_store, fmt16, pk10=TI.packed(th0)))
                     stats["inter_frames"] += 1
                 elif ctx.prev_segment_ids is not None or True:
                     pass                                     # intra frames read neither band
@@ -725,5 +728,5 @@ async def dec_host_inter_vs_model(dut):
     # the 64-byte read channels as the memory model saw them (K60-162): beats and reads a channel, clocks a beat waited
     # for the controller's rate (TS_AXI_RATE; 0 with one channel and a rate of 1 or more)
     dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)
-                  + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')}")
+                  + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')} PK10 {os.environ.get('PK10', '0')}")
     dut._log.info(f"OK: {stats}")

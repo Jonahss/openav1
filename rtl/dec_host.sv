@@ -5,7 +5,8 @@
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
-//   0x004 CFG       R   {4'd0, TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], 1'd0, EOS_PER_ENGINE, SB128, FRAME_URAM}
+//   0x004 CFG       R   {4'd0, TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, EOS_PER_ENGINE, SB128, FRAME_URAM}
+//                       (bit 3: the build reads packed 10-bit reference pictures, REF_CFG bit 1; docs/packed-ref.md)
 //                       (bit 2: a CTRL write with bit 8 ends the stream of the engine CTRL[27:24] selects, as soon as that
 //                       engine's bytes are in; images without it end every engine's stream with one write at the end)
 //   0x008 CTRL      RW  bit 0 rst (decoder + FIFO reset while set), 8 eos (no more bytes for this tile: in_eos once
@@ -45,7 +46,9 @@
 //   0x400 + 0x40 s + 0x30     slot s SIZE {frame height[31:16], upscaled width[15:0]} in luma samples
 //   0x400 + 0x40 s + 0x34     slot s SCALE {yScale[31:16], xScale[15:0]} of 7.11.3.3 for the current frame
 //                             (((RefUpscaledWidth << 14) + FrameWidth / 2) / FrameWidth; 16384 = unscaled)
-//   0x600 REF_SLOT  RW  the slot of LAST_FRAME + i at [3i +: 3] (ref_frame_idx)      0x604 REF_CFG  RW  bit 0 fmt16
+//   0x600 REF_SLOT  RW  the slot of LAST_FRAME + i at [3i +: 3] (ref_frame_idx)      0x604 REF_CFG  RW  bit 0 fmt16,
+//                             bit 1 with bit 0 in a PK10 build: the references are stored packed, 51 10-bit samples a 64-byte beat,
+//                             their strides the packed ones (docs/packed-ref.md; ignored when CFG bit 3 is clear)
 //   Picture DMA (the decoded frame into DDR through the write channel of m_rf_axi, 512-bit data, 40-bit address;
 //   until 2026-12-01 it used m_axi's 64-bit one, which now carries the frame state alone: K60-101):
 //   0x180 DMA_CFG   RW  bit 0 fmt16 (16-bit little-endian samples; else one byte per sample, 8-bit pictures),
@@ -99,6 +102,7 @@ module dec_host
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
     parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
+    parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0                   // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
 ) (
     input  logic        clk,
@@ -296,7 +300,7 @@ module dec_host
     logic [55:0]    mf_dst_dist;
     logic [215:0]   cur_planes;                              // the current picture's flush layout for intra block copy
     logic           fmt16;                                  // DMA_CFG bit 0, declared ahead of the core instance that takes it (cur_fmt16)
-    dec_top #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2)) u_dec (
+    dec_top #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_dec (
         .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_sel(sv_busy ? sv_eng : eng_sel), .rb_data,
@@ -305,7 +309,7 @@ module dec_host
         // the motion-field and segment-map write ports are the dec_top testbenches' (builds without the loader); here the card loads both
         .mf_we(7'd0), .mf_wy8('0), .mf_wx8('0), .mf_wvalid(1'b0), .mf_wrow('0), .mf_wcol('0),
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
-        .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .cur_planes, .cur_fmt16(fmt16),
+        .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(1'b0),
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .m_rf_axi_araddr, .m_rf_axi_arlen, .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid, .m_rf_axi_arready,
@@ -879,7 +883,7 @@ module dec_host
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
                     10'h00E: s_axi_rdata <= 32'(eng_mask_r);
-                    10'h001: s_axi_rdata <= {4'd0, 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'd0, 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 2: EOS per engine
+                    10'h001: s_axi_rdata <= {4'd0, 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 2: EOS per engine; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {16'(f_free), f_empty_sel, f_ovf || f_badw, in_ready_sel, 8'd0,
                                              frame_done_lvl, frame_busy, unsupported, tile_done_lvl, tile_busy};

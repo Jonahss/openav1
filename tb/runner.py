@@ -82,6 +82,9 @@ if top in ("dec_top", "dec_host") and os.environ.get("REF_RING"):
 # HW8=1: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store and horizontal pass; K60-153)
 if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane") and os.environ.get("HW8"):
     params["HW8"] = int(os.environ["HW8"])
+# PK10=1: the reference fetches read packed 10-bit pictures (ref_fetch PK10, docs/packed-ref.md; K60-164)
+if top in ("dec_top", "dec_host", "recon_top", "ref_fetch", "mc_lane") and os.environ.get("PK10"):
+    params["PK10"] = int(os.environ["PK10"])
 # RCH2=1: a read channel per reference fetcher (recon_top without rf_axi_mux; K60-162)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("RCH2"):
     params["RCH2"] = int(os.environ["RCH2"])
@@ -110,7 +113,7 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
                               + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
-                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_tw{params['TW']}" if "TW" in params else ""))
+                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_tw{params['TW']}" if "TW" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)

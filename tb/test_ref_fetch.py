@@ -12,6 +12,9 @@ in order. Env: RF_PIPE_REQS (default 400).
 HW8=1 (the build parameter, tb/runner.py): the writer delivers eight words a cycle. Both tests check the shape of
 every write: from a word that is a multiple of the words a cycle, and as many words as the row has left up to that
 number, so a row of n words is ceil(n / 4) writes (HW8: ceil(n / 8)).
+PK10=1 (the build parameter): more than half of the pictures are packed 10-bit ones (docs/packed-ref.md: 51 samples a
+64-byte beat, every row on a beat, up to 400 wide so rows start in any beat and span one to three), read with req_pk10;
+the test also checks ref_fetch's divide constant for every 16-bit column.
 RF_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py).
 """
 import os
@@ -25,6 +28,8 @@ import intra_model as im
 from port_trace import PortTrace
 
 SIZES = [2, 4, 8, 16, 32, 64]
+PK10 = os.environ.get("PK10", "0") == "1"                   # the build reads packed 10-bit pictures (ref_fetch PK10)
+assert all((x * 41121) >> 21 == x // 51 for x in range(1 << 16)), "ref_fetch's divide by 51 (A_PREP) is not exact"
 NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (ref_fetch HW8)
 OUT_PORTS = ["req_ready", "done", "err", "perf_flags", "m_axi_araddr", "m_axi_arlen", "m_axi_arsize", "m_axi_arburst",
              "m_axi_arcache", "m_axi_arprot", "m_axi_arvalid", "m_axi_rready",
@@ -59,16 +64,39 @@ def expected_words(pic, W, H, x0, y0, w, h, lst):
     return exp
 
 
+def pick_format(rng):
+    """False: bytes; True: 16-bit samples; 2 (PK10 builds, truthy: fmt16 is set too): packed 10-bit."""
+    fmt16 = rng.random() < 0.5
+    if PK10 and rng.random() < 0.6:
+        fmt16 = 2
+    return fmt16
+
+
 def random_picture(rng, mem, fmt16):
-    bd = 12 if fmt16 else 8
+    bd = 10 if fmt16 == 2 else 12 if fmt16 else 8
     mx = (1 << bd) - 1
     W, H = rng.randint(1, 90), rng.randint(1, 90)
     bps = 2 if fmt16 else 1
     stride = ((W * bps + 7) // 8) * 8 + rng.choice([0, 8, 64])
     base = rng.randrange(0, 1 << 20, 8) + (rng.choice([0, 1 << 32]))     # exercise 40-bit addresses
+    if fmt16 == 2:
+        # packed: rows of whole beats (the stride may be longer), the plane on a beat
+        if rng.random() < 0.5:
+            W = rng.randint(91, 400)
+        stride = -(-W // 51) * 64 + rng.choice([0, 64])
+        base &= ~63
     pic = [[rng.randint(0, mx) for _ in range(W)] for _ in range(H)]
     mem.mem.clear()
     for y in range(H):
+        if fmt16 == 2:
+            row = bytearray()
+            for i in range(0, W, 51):
+                v = rng.getrandbits(2) << 510                 # the two spare bits: anything
+                for k, s in enumerate(pic[y][i:i + 51]):
+                    v |= s << (10 * k)
+                row += v.to_bytes(64, "little")
+            mem.load(base + y * stride, bytes(row))
+            continue
         row = bytearray()
         for v in pic[y]:
             row += v.to_bytes(bps, "little")
@@ -89,7 +117,7 @@ def random_unit(rng, W, H):
 
 
 def drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf):
-    dut.req_lst.value = lst; dut.req_fmt16.value = int(fmt16); dut.req_base.value = base; dut.req_stride.value = stride
+    dut.req_lst.value = lst; dut.req_fmt16.value = int(bool(fmt16)); dut.req_pk10.value = int(fmt16 == 2); dut.req_base.value = base; dut.req_stride.value = stride
     dut.req_lastx.value = W - 1; dut.req_lasty.value = H - 1
     dut.req_x0.value = x0; dut.req_y0.value = y0; dut.req_w.value = w; dut.req_h.value = h
     dut.req_r_lo.value = 0; dut.req_r_hi.value = 0
@@ -118,10 +146,10 @@ async def ref_fetch_regions(dut):
     mem = AxiMem(dut, dut.clk, seed=seed, stall=0.3)
     cocotb.start_soon(mem.run_read())
     await reset(dut)
-    stats = {"units": 0, "words": 0, "clamped": 0, "fmt16": 0}
+    stats = {"units": 0, "words": 0, "clamped": 0, "fmt16": 0, "pk10": 0, "pk10_beats": {}}
     tr = port_trace(dut)
     for it in range(iters):
-        fmt16 = rng.random() < 0.5
+        fmt16 = pick_format(rng)
         pic, W, H, base, stride = random_picture(rng, mem, fmt16)
         w, h, x0, y0 = random_unit(rng, W, H)
         lst = rng.randint(0, 1)
@@ -129,7 +157,8 @@ async def ref_fetch_regions(dut):
         ngrp = (w + 3) >> 2
         if x0 - 3 < 0 or x0 - 3 + 4 * (ngrp + 2) > W or y0 - 3 < 0 or y0 + h + 4 > H:
             stats["clamped"] += 1
-        stats["fmt16"] += int(fmt16)
+        stats["fmt16"] += int(bool(fmt16)); stats["pk10"] += int(fmt16 == 2)
+        beats0 = mem.read_beats
         # request
         drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf)
         dut.req_valid.value = 1
@@ -170,6 +199,13 @@ async def ref_fetch_regions(dut):
                 raise AssertionError(f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16} stride {stride}: word {k} rtl {gl} exp {el}")
         stats["units"] += 1
         stats["words"] += len(exp)
+        if fmt16 == 2:
+            # the packed read pattern: each row is the beats floor(cx_lo / 51) .. floor(cx_hi / 51) of its picture row
+            cx_lo = im.clip3(0, W - 1, x0 - 3); cx_hi = im.clip3(0, W - 1, x0 - 3 + 4 * (ngrp + 2) - 1)
+            nb = cx_hi // 51 - cx_lo // 51 + 1
+            assert mem.read_beats - beats0 == (h + 7) * nb, f"iter {it}: {mem.read_beats - beats0} beats read, the packed layout has {(h + 7) * nb} ({nb} a row)"
+            stats["pk10_beats"][nb] = stats["pk10_beats"].get(nb, 0) + 1
+    assert not PK10 or (stats["pk10"] > 0 and len(stats["pk10_beats"]) >= 2), f"PK10: packed rows of one length only: {stats}"
     dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}{trace_line(tr)}")
 
 
@@ -187,7 +223,7 @@ async def ref_fetch_pipelined(dut):
     k = 0
     while k < nreq:
         # one picture per group, several requests on it issued back to back (one memory image at a time)
-        fmt16 = rng.random() < 0.5
+        fmt16 = pick_format(rng)
         pic, W, H, base, stride = random_picture(rng, mem, fmt16)
         n = min(rng.randint(2, 12), nreq - k)
         reqs = []

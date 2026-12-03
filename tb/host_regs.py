@@ -260,10 +260,11 @@ def dma_layout(hdr, base, visible=True):
     return planes, off
 
 
-def ref_seq(ph, store, fmt16):
+def ref_seq(ph, store, fmt16, pk10=False):
     """The reference slot table (0x400: per slot and plane the picture's base / stride in DDR, per slot its size and
     the 7.11.3.3 scale factors for this frame) and REF_SLOT / REF_CFG for the inter frame ph. store[slot] =
-    dict(planes=[(base, stride) per plane], upscaled_width, frame_height), as the flush left the pictures."""
+    dict(planes=[(base, stride) per plane], upscaled_width, frame_height), as the flush left the pictures. pk10: the
+    pictures are packed 10-bit ones (REF_CFG bit 1, a PK10 build: CFG bit 3; docs/packed-ref.md), the strides theirs."""
     seq = []
     ref_slot = 0
     for i in range(7):
@@ -277,7 +278,7 @@ def ref_seq(ph, store, fmt16):
         ysc = ((st["frame_height"] << 14) + ph.FrameHeight // 2) // ph.FrameHeight
         seq += [(R_SLOT + 0x40 * slot + 0x30, st["upscaled_width"] | (st["frame_height"] << 16)),
                 (R_SLOT + 0x40 * slot + 0x34, xsc | (ysc << 16))]
-    seq += [(R_REF_SLOT, ref_slot), (R_REF_CFG, 1 if fmt16 else 0)]
+    seq += [(R_REF_SLOT, ref_slot), (R_REF_CFG, (1 if fmt16 else 0) | (2 if pk10 else 0))]
     return seq
 
 

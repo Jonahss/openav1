@@ -50,6 +50,13 @@
 // consecutive samples from one shifter (four levels), with the first and the last sample of the row for the lanes
 // that clamp. HW8 = 0 is the four-word writer, unchanged.
 //
+// Packed 10-bit pictures (PK10 = 1 and req_pk10; 2026-12-03, K60-164, docs/packed-ref.md). A picture row is whole
+// beats of 51 samples (sample k of a beat at bits [10 k +: 10], bits 510 and 511 spare), so the stride the request
+// names is the packed one. Column x is sample x mod 51 of beat floor(x / 51) of its row: the quotient of the row's
+// first column comes from a multiply by 41,121 in A_PREP (exact for 16-bit x), its remainder in A_ADDR, and a row is
+// one to three beats (lead <= 50, at most 76 samples). The line buffer keeps the beats as they came, as before; the
+// writer's row is cut from them at 10 bits a sample, and the lead is in samples. PK10 = 0 builds none of it.
+//
 // 64 bytes a beat (2026-11-22, K60-37). The read channel is the DDR4 controller's own width and reference fetch has
 // it to itself (the loaders keep the 64-bit channel). At 8 bytes a beat a 64-wide luma row was 10 to 11 beats and the
 // data side set the pace of the whole prediction path once the block stage no longer idled (timeline of 2026-11-22:
@@ -59,7 +66,8 @@
 module ref_fetch #(
     parameter int PW = 12,
     parameter int RING = 16,                              // line buffers = rows in flight ahead of the writer
-    parameter int HW8 = 0                                 // 1: the writer delivers eight patch words a cycle (K60-153); 0: four
+    parameter int HW8 = 0,                                // 1: the writer delivers eight patch words a cycle (K60-153); 0: four
+    parameter int PK10 = 0                                // 1: reads packed 10-bit pictures too (req_pk10, K60-164); 0: req_pk10 is ignored
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -68,6 +76,7 @@ module ref_fetch #(
     output logic          req_ready,
     input  logic          req_lst,
     input  logic          req_fmt16,            // 16-bit samples in memory (else one byte each)
+    input  logic          req_pk10,             // with req_fmt16 in a PK10 build: the picture is stored packed, 51 10-bit samples a 64-byte beat (docs/packed-ref.md)
     input  logic [39:0]   req_base,             // plane base (8-aligned)
     input  logic [31:0]   req_stride,           // plane stride in bytes (multiple of 8)
     input  logic [15:0]   req_lastx,            // last sample column of the plane (((RefUpscaledWidth + subX) >> subX) - 1)
@@ -122,6 +131,9 @@ module ref_fetch #(
 
     // request copy (per patch)
     logic        q_lst, q_fmt16, q_buf;
+    logic        q_pk;                                    // the request's picture is packed (PK10 builds; else constant 0)
+    logic [15:0] pk_q;                                    // packed: floor(cx_lo / 51), the beat of the row its first column is in
+    logic [5:0]  q_plead;                                 // packed: cx_lo mod 51, the samples before it in that beat
     logic [39:0] q_base;
     logic [31:0] q_stride;
     logic [15:0] q_lasty;
@@ -150,7 +162,7 @@ module ref_fetch #(
     // lanes: as a three-dimensional array Vivado took it for a RAM with one write port a lane (Synth 8-11357) and its
     // elaboration alone ran 42 minutes and 40 GB (2026-11-22)
     logic [4*512-1:0] row_raw;                            // the writer's row as it arrived: beats 0 .. 3 (g_beat)
-    logic w_fmt16;                                        // ... and its sample format
+    logic w_fmt16, w_pk;                                  // ... and its sample format
     logic [LINE*PW-1:0] row_w;                            // the writer's row
     logic [5:0]  row_lead  [0:RING-1];                    // per slot: bytes before the first wanted byte in the row's first beat
     logic [15:0] row_beats [0:RING-1];                    // per slot: beats of the row
@@ -158,6 +170,7 @@ module ref_fetch #(
     logic [CW-1:0] rows_ready;                            // rows fully received and not yet taken by the writer
     // per slot: the row's request geometry (rows of consecutive requests share the ring)
     logic        s_fmt16 [0:RING-1];
+    logic        s_pk    [0:RING-1];
     logic        s_lst   [0:RING-1];
     logic        s_buf   [0:RING-1];
     logic [2:0]  s_seq   [0:RING-1];
@@ -220,8 +233,13 @@ module ref_fetch #(
     assign req_empty = !(req_r_lo < ((req_r_hi == 7'd0) ? req_h + 7'd7 : req_r_hi));
     assign req_ready = (ast == A_IDLE) && (!req_empty || (!wr_busy && (rows_alloc == CW'(0))));
     assign m_axi_arsize  = 3'b110;                        // 64 bytes
-    assign lead_c  = row_a[5:0];
-    assign beats_c = 16'((16'(row_a[5:0]) + q_nbytes + 16'd63) >> 6);
+    // packed: the lead is in samples and the same for every row of the request (a row starts on a beat); one beat per
+    // 51 samples from the beat's first
+    logic [7:0] pk_span;
+    assign pk_span = 8'(q_plead) + 8'(nsamp);             // <= 50 + 76
+    assign lead_c  = q_pk ? q_plead : row_a[5:0];
+    assign beats_c = q_pk ? ((pk_span > 8'd102) ? 16'd3 : (pk_span > 8'd51) ? 16'd2 : 16'd1)
+                          : 16'((16'(row_a[5:0]) + q_nbytes + 16'd63) >> 6);
     assign m_axi_arburst = 2'b01;                         // INCR
     assign m_axi_arcache = 4'b0011;
     assign m_axi_arprot  = 3'b000;
@@ -282,7 +300,7 @@ module ref_fetch #(
         logic [7:0] w_nr;                                 // nl + nsamp: the first lane right of the picture
         logic [7:0] w_li;                                 // the row's last sample in the line buffer: lead + nsamp - 1
         logic [5:0] tk_lead;                              // samples before the first wanted one in the row being taken (w_lead's next value)
-        assign tk_lead = s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
+        assign tk_lead = (s_fmt16[slot_tk] && !s_pk[slot_tk]) ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
         always_ff @(posedge clk) begin
             if (!rst && accept) q_nl <= (req_x0 >= 17'sd3) ? 7'd0 : (req_x0 < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_x0);
             if (!rst && alloc) begin s_nl[slot_ar] <= q_nl; s_ns1[slot_ar] <= 7'(nsamp - 16'd1); end
@@ -342,10 +360,12 @@ module ref_fetch #(
                 word_d[l*PW +: PW] = (nlo > 9'(l)) ? first : (nro <= 9'(l)) ? last : s4[l*PW +: PW];
         end
     end
-    // sample i of the row: byte i, or the 16-bit word i (a 16-bit row is four beats = 128 samples at most)
+    // sample i of the row: byte i, or the 16-bit word i (a 16-bit row is four beats = 128 samples at most), or of a
+    // packed row the 10 bits of sample i mod 51 in beat i / 51 (three beats = 153 samples at most)
     always_comb begin
         for (int i = 0; i < LINE; i++) begin
-            if (w_fmt16) row_w[i*PW +: PW] = (i < 128) ? PW'(row_raw[(i & 127)*16 +: 16]) : PW'(0);
+            if (w_pk) row_w[i*PW +: PW] = (i < 153) ? PW'(row_raw[((i < 153) ? (i / 51) * 512 + (i % 51) * 10 : 0) +: 10]) : PW'(0);
+            else if (w_fmt16) row_w[i*PW +: PW] = (i < 128) ? PW'(row_raw[(i & 127)*16 +: 16]) : PW'(0);
             else row_w[i*PW +: PW] = PW'(row_raw[i*8 +: 8]);
         end
     end
@@ -376,6 +396,7 @@ module ref_fetch #(
                 nw = 5'((req_w + 7'd3) >> 2) + 5'd2;
                 nrow = (req_r_hi == 7'd0) ? req_h + 7'd7 : req_r_hi;
                 yy = 18'(req_y0) - 18'sd3 + 18'(signed'({11'd0, req_r_lo}));
+                q_pk <= (PK10 != 0) && req_pk10 && req_fmt16;
                 q_lst <= req_lst; q_fmt16 <= req_fmt16; q_buf <= req_buf; q_seq <= req_seq; q_base <= req_base; q_stride <= req_stride;
                 q_lasty <= req_lasty;
                 q_nw <= nw; q_nrow <= nrow;
@@ -387,11 +408,13 @@ module ref_fetch #(
             A_PREP: begin                                                     // the first row's address: the multiply
                 nsamp <= cx_hi - cx_lo + 16'd1;
                 mul <= 40'(48'(src_y) * 48'(q_stride));
+                pk_q <= (PK10 != 0) ? 16'((32'(cx_lo) * 32'd41121) >> 21) : 16'd0;   // floor(cx_lo / 51), exact for every 16-bit value (51 x 41,121 = 2^21 + 19)
                 ast <= A_ADDR;
             end
             A_ADDR: begin
                 logic [39:0] a_lo;
-                a_lo = q_base + mul + (q_fmt16 ? {23'd0, cx_lo, 1'b0} : {24'd0, cx_lo});
+                a_lo = q_base + mul + (q_pk ? {18'd0, pk_q, 6'd0} : q_fmt16 ? {23'd0, cx_lo, 1'b0} : {24'd0, cx_lo});
+                q_plead <= 6'(cx_lo - 16'(pk_q * 16'd51));
                 q_nbytes <= q_fmt16 ? {nsamp[14:0], 1'b0} : nsamp;
                 row_a <= a_lo;
                 ast <= A_ROW;
@@ -401,7 +424,7 @@ module ref_fetch #(
                 beats_left <= beats_c;
                 row_lead[slot_ar] <= lead_c;
                 row_beats[slot_ar] <= beats_c;
-                s_fmt16[slot_ar] <= q_fmt16;
+                s_fmt16[slot_ar] <= q_fmt16; s_pk[slot_ar] <= q_pk;
                 s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
                 s_row[slot_ar] <= r_ar; s_last[slot_ar] <= (r_ar == q_nrow - 7'd1);
                 ast <= A_AR;
@@ -467,8 +490,8 @@ module ref_fetch #(
                 wr_busy <= 1'b1; w4 <= 5'd0; slot_wr <= slot_tk;
                 w_lst <= s_lst[slot_tk]; w_buf <= s_buf[slot_tk]; w_seq <= s_seq[slot_tk]; w_last <= s_last[slot_tk]; w_row <= s_row[slot_tk];
                 w_nw <= s_nw[slot_tk];
-                w_lead <= s_fmt16[slot_tk] ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
-                w_fmt16 <= s_fmt16[slot_tk];
+                w_lead <= (s_fmt16[slot_tk] && !s_pk[slot_tk]) ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
+                w_fmt16 <= s_fmt16[slot_tk]; w_pk <= s_pk[slot_tk];
             end else if (wr_busy) begin
                 if (wr_last) begin
                     wr_busy <= 1'b0; slot_wr <= slot_next(slot_wr);

@@ -41,13 +41,35 @@ def ref_planes_of(hdr, planes):
     return srm.upscale(hdr, planes)
 
 
+PK10 = int(os.environ.get("PK10", "0"))      # the build reads packed 10-bit references (ref_fetch PK10, docs/packed-ref.md)
+PK_SAMPLES = 51                              # 10-bit samples a 64-byte beat of a packed picture
+
+
+def packed(hdr):
+    """This picture is stored packed: a PK10 build and 10 bits a sample (8-bit pictures stay bytes, 12-bit ones 16-bit)."""
+    return bool(PK10) and hdr.BitDepth == 10
+
+
+def pack_row(row):
+    """A picture row as packed beats: sample k of a beat at bits [10 k +: 10] of its 64 bytes (little-endian), 51 a
+    beat, the last beat's missing samples zero."""
+    out = bytearray()
+    for i in range(0, len(row), PK_SAMPLES):
+        v = 0
+        for k, s in enumerate(row[i:i + PK_SAMPLES]):
+            v |= int(s) << (10 * k)
+        out += v.to_bytes(64, "little")
+    return bytes(out)
+
+
 def plane_geometry(hdr, planes):
-    """(width, height, stride bytes) per plane of a stored picture, in the DMA flush layout."""
+    """(width, height, stride bytes) per plane of a stored picture, in the DMA flush layout (packed pictures: whole
+    beats of 51 samples a row)."""
     bps = 2 if hdr.BitDepth > 8 else 1
     out = []
     for p in range(hdr.NumPlanes):
         w, h = len(planes[p][0]), len(planes[p])
-        out.append((w, h, ((w * bps + 7) // 8) * 8))
+        out.append((w, h, -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8))
     return out
 
 
@@ -59,7 +81,9 @@ def load_slot(mem, hdr, slot, planes):
         assert h * stride <= PLANE_STRIDE, f"slot {slot} plane {p}: {w}x{h} ({h * stride} bytes) overruns its {PLANE_STRIDE}-byte window"
         for y in range(h):
             row = planes[p][y]
-            if bps == 1:
+            if packed(hdr):
+                data = pack_row(row)
+            elif bps == 1:
                 data = bytes(row)
             else:
                 data = b"".join(v.to_bytes(2, "little") for v in row)
@@ -243,7 +267,7 @@ async def dec_inter_vs_model(dut):
         cocotb.start_soon(phase_gen())
     for s in ("in_valid", "in_eos", "def_we", "tile_start", "hdr", "ihdr", "rh", "lh", "ch",
               "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y", "mf_we", "sp_we",
-              "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16"):
+              "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16", "ref_pk10", "cur_pk10"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
     # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 for a
@@ -345,6 +369,7 @@ async def dec_inter_vs_model(dut):
                 dut.ref_dims.value = ref_dims
                 dut.ref_scales.value = ref_scales
                 dut.ref_fmt16.value = 1 if th0.BitDepth > 8 else 0
+                dut.ref_pk10.value = int(packed(th0))        # the model's pictures were loaded packed (load_slot)
                 stats["inter_frames"] += 1
             rows = M.rows_of(ctx.cdfs) if ctx.cdfs is not None else M.default_rows(th0.base_q_idx)
             # ---- tiles: the model decodes each, the RTL follows, records compared

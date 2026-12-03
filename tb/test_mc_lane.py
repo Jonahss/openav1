@@ -33,15 +33,27 @@ OUT_PORTS = ["req_acc", "start", "start_par", "done", "done_par", "pend", "v_act
              "m_axi_araddr", "m_axi_arlen", "m_axi_arvalid", "m_axi_rready"]
 
 
+PK10 = os.environ.get("PK10", "0") == "1"       # the build reads packed 10-bit pictures (mc_lane / ref_fetch PK10): every 10-bit plane is one
+
+
 def load_picture(rng, mem, bd):
-    """A random plane in memory, one byte a sample at 8 bits and 16-bit little-endian samples above."""
+    """A random plane in memory, one byte a sample at 8 bits and 16-bit little-endian samples above (PK10=1: a 10-bit
+    plane packed, 51 samples a 64-byte beat, docs/packed-ref.md)."""
     bps = 1 if bd == 8 else 2
     W, H = rng.randint(8, 90), rng.randint(8, 90)
     stride = ((W * bps + 7) // 8) * 8 + rng.choice([0, 8, 64])
     base = rng.randrange(0, 1 << 20, 8) + rng.choice([0, 1 << 32])
+    if PK10 and bd == 10:
+        stride = -(-W // 51) * 64 + rng.choice([0, 64]); base &= ~63
     pic = [[rng.randint(0, (1 << bd) - 1) for _ in range(W)] for _ in range(H)]
     mem.mem.clear()
     for y in range(H):
+        if PK10 and bd == 10:
+            row = bytearray()
+            for i in range(0, W, 51):
+                row += sum(v << (10 * k) for k, v in enumerate(pic[y][i:i + 51])).to_bytes(64, "little")
+            mem.load(base + y * stride, bytes(row))
+            continue
         row = bytearray()
         for v in pic[y]:
             row += v.to_bytes(bps, "little")
@@ -123,7 +135,8 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
 
 
 def drive_strip(dut, s, fmt16, base, stride, W, H):
-    dut.req_lst.value = s["lst"]; dut.req_fmt16.value = int(fmt16); dut.req_base.value = base; dut.req_stride.value = stride
+    dut.req_pk10.value = int(fmt16 == 2)                     # 2: a packed 10-bit plane (load_picture)
+    dut.req_lst.value = s["lst"]; dut.req_fmt16.value = int(bool(fmt16)); dut.req_base.value = base; dut.req_stride.value = stride
     dut.req_lastx.value = W - 1; dut.req_lasty.value = H - 1
     dut.req_x0.value = s["x0"]; dut.req_y0.value = s["y0"]; dut.req_w.value = s["rw"]; dut.req_h.value = s["rh"]
     dut.req_r_lo.value = 0; dut.req_r_hi.value = 0
@@ -228,7 +241,7 @@ async def mc_lane_vs_model(dut):
                 for _ in range(rng.choice([0, 0, 0, 1, 3, rng.randint(4, 300)])):      # the block FSM is not always ready with the next strip
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
-                drive_strip(dut, s, bd != 8, base, stride, W, H)
+                drive_strip(dut, s, 2 if (PK10 and bd == 10) else bd != 8, base, stride, W, H)
                 dut.req_valid.value = 1
                 col.pending.append(s)
                 waited = 0

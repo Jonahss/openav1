@@ -19,7 +19,8 @@ module mc_lane #(
     parameter int FBX = 10,
     parameter int FBY = 9,
     parameter int RING = 16,                                 // ref_fetch line buffers
-    parameter int HW8 = 0                                    // 1: eight patch words a cycle from the fetch into the filter (ref_fetch / mc_filt HW8, K60-153)
+    parameter int HW8 = 0,                                   // 1: eight patch words a cycle from the fetch into the filter (ref_fetch / mc_filt HW8, K60-153)
+    parameter int PK10 = 0                                   // 1: the fetch reads packed 10-bit pictures too (ref_fetch PK10, K60-164)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -29,6 +30,7 @@ module mc_lane #(
     output logic          req_acc,                           // accepted this cycle (there was room for the strip)
     input  logic          req_lst,
     input  logic          req_fmt16,
+    input  logic          req_pk10,                          // the reference is stored packed (ref_fetch req_pk10; PK10 builds)
     input  logic [39:0]   req_base,
     input  logic [31:0]   req_stride,
     input  logic [15:0]   req_lastx,
@@ -142,7 +144,7 @@ module mc_lane #(
     // accepted into this FIFO at once (SQ entries) and goes to the engine from its head.
     localparam int SQ = 4;
     typedef struct packed {
-        logic lst, fmt16; logic [39:0] base; logic [31:0] stride; logic [15:0] lastx, lasty; logic signed [16:0] x0, y0;
+        logic lst, fmt16, pk10; logic [39:0] base; logic [31:0] stride; logic [15:0] lastx, lasty; logic signed [16:0] x0, y0;
         logic [6:0] w, h, r_lo, r_hi;
         logic chase, warp; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
         logic signed [15:0] wa, wb, wg, wd; logic [15:0] wsx, wsy; logic [2:0] mode; logic [4:0] wt0, wt1;
@@ -175,7 +177,7 @@ module mc_lane #(
         if (rst) begin sq_h <= '0; sq_t <= '0; sq_n <= '0; end
         else begin
             if (req_acc) begin
-                sq[sq_t] <= '{lst: req_lst, fmt16: req_fmt16, base: req_base, stride: req_stride, lastx: req_lastx, lasty: req_lasty, x0: req_x0, y0: req_y0,
+                sq[sq_t] <= '{lst: req_lst, fmt16: req_fmt16, pk10: (PK10 != 0) && req_pk10, base: req_base, stride: req_stride, lastx: req_lastx, lasty: req_lasty, x0: req_x0, y0: req_y0,
                               w: req_w, h: req_h, r_lo: req_r_lo, r_hi: req_r_hi, chase: q_chase, warp: q_warp, sw: q_sw, sh: q_sh, i0: q_i0, i1: q_i1,
                               xf0: q_xf0, yf0: q_yf0, xs: q_xs, ys: q_ys, wa: q_wa, wb: q_wb, wg: q_wg, wd: q_wd, wsx: q_wsx, wsy: q_wsy,
                               mode: q_mode, wt0: q_wt0, wt1: q_wt1, px: q_px, py: q_py, pl: q_pl, par: q_par};
@@ -220,8 +222,8 @@ module mc_lane #(
         end
     end
 
-    ref_fetch #(.PW(PW), .RING(RING), .HW8(HW8)) u_rf (.clk, .rst,
-        .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_base(sh_.base), .req_stride(sh_.stride),
+    ref_fetch #(.PW(PW), .RING(RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
+        .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_pk10(sh_.pk10), .req_base(sh_.base), .req_stride(sh_.stride),
         .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
         .buf_busy, .done(rf_done), .err, .perf_flags(rf_pf),
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
