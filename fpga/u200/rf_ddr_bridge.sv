@@ -337,8 +337,14 @@ module rf_ddr_bridge #(
         assign s_rf1_arready = c_arready[1]; assign s_rf1_rvalid = c_rvalid[1]; assign s_rf1_rdata = c_rdata[1]; assign s_rf1_rlast = c_rlast[1]; assign s_rf1_rresp = 2'b00;
         wire [1:0]      af_full, af_empty, af_wr_busy, af_rd_busy, af_pop;
         wire [AW+7:0]   af_dout [2];
-        wire [1:0]      df_full, df_empty, df_wr_busy, df_rd_busy, df_wr;
+        wire [1:0]      df_full, df_empty, df_wr_busy, df_rd_busy;
+        reg  [1:0]      df_wr;
         wire [LGD:0]    df_fill [2];
+        // the controller's reference beats (ID 1, always taken) cross one register stage on their way to the data
+        // FIFOs, the owner's write enable with them: the controller's read valid no longer drives the write enables of
+        // two 513-bit memories in its own clock (k4r2h90-574fe11: -0.553 ns there at 300 MHz, 95 % of it route)
+        reg  [511:0]    rb_data;
+        reg             rb_last;
         wire [512:0]    df_dout [2];
         genvar g;
         for (g = 0; g < 2; g = g + 1) begin : g_ch
@@ -360,7 +366,7 @@ module rf_ddr_bridge #(
                 .FULL_RESET_VALUE(1), .DOUT_RESET_VALUE("0"), .ECC_MODE("no_ecc"), .SIM_ASSERT_CHK(0), .WAKEUP_TIME(0),
                 .RD_DATA_COUNT_WIDTH(LGD + 1), .WR_DATA_COUNT_WIDTH(LGD + 1), .PROG_EMPTY_THRESH(5), .PROG_FULL_THRESH(5)
             ) u_df (
-                .rst(urst), .wr_clk(uclk), .wr_en(df_wr[g]), .din({m_rlast, m_rdata}), .full(df_full[g]), .wr_rst_busy(df_wr_busy[g]), .wr_data_count(df_fill[g]),
+                .rst(urst), .wr_clk(uclk), .wr_en(df_wr[g]), .din({rb_last, rb_data}), .full(df_full[g]), .wr_rst_busy(df_wr_busy[g]), .wr_data_count(df_fill[g]),
                 .rd_clk(dclk), .rd_en(c_rvalid[g] && c_rready[g]), .dout(df_dout[g]), .empty(df_empty[g]), .rd_rst_busy(df_rd_busy[g]),
                 .sleep(1'b0), .injectsbiterr(1'b0), .injectdbiterr(1'b0),
                 .almost_empty(), .almost_full(), .data_valid(), .dbiterr(), .sbiterr(), .overflow(), .underflow(), .prog_empty(), .prog_full(),
@@ -373,22 +379,33 @@ module rf_ddr_bridge #(
         // ---- owners of the outstanding ID-1 bursts, oldest first (the controller answers ID 1 in order)
         reg             own_q [0:255];
         reg  [8:0]      own_wp, own_rp;
-        wire            own_full = (own_wp[8] != own_rp[8]) && (own_wp[7:0] == own_rp[7:0]);
         wire            own_head = own_q[own_rp[7:0]];
         wire            rf_beat  = m_rvalid && m_rid[0];
-        assign df_wr = {rf_beat && own_head, rf_beat && !own_head};
+        always @(posedge uclk) begin
+            rb_data <= m_rdata; rb_last <= m_rlast;
+            df_wr   <= urst ? 2'b00 : {rf_beat && own_head, rf_beat && !own_head};
+        end
+        // almost full, by more than the picks a registered check can be late for
+        reg             own_afull;
+        always @(posedge uclk) own_afull <= urst ? 1'b0 : ((own_wp - own_rp) >= 9'd248);
 
         // ---- the credits: beats issued on a channel that have not arrived yet
         reg  [LGD+1:0]  owed [2];
         wire [8:0]      rf_beats [2];
         wire [LGD+2:0]  need [2];
-        wire [1:0]      rf_ok;
+        reg  [1:0]      rf_ok;                               // registered: the sum below is a clock old when it is used
+        wire [1:0]      rf_ok_d;
         assign rf_beats[0] = {1'b0, af_dout[0][AW+7:AW]} + 9'd1;
         assign rf_beats[1] = {1'b0, af_dout[1][AW+7:AW]} + 9'd1;
         assign need[0] = (LGD+3)'(owed[0]) + (LGD+3)'(df_fill[0]) + (LGD+3)'(rf_beats[0]) + (LGD+3)'(4);
         assign need[1] = (LGD+3)'(owed[1]) + (LGD+3)'(df_fill[1]) + (LGD+3)'(rf_beats[1]) + (LGD+3)'(4);
-        assign rf_ok[0] = !af_empty[0] && !af_rd_busy[0] && !df_wr_busy[0] && (need[0] <= (1 << LGD)) && !own_full;
-        assign rf_ok[1] = !af_empty[1] && !af_rd_busy[1] && !df_wr_busy[1] && (need[1] <= (1 << LGD)) && !own_full;
+        // a channel's check is a clock old (k4r280-574fe11: fill count -> sum -> turn -> owed was 9 levels, -0.640 ns at
+        // 300 MHz). That is safe: beats on their way only move from owed to the fill count (the 4 covers the count's
+        // delay as before), the decoder's reads only lower the fill, and the one thing that raises the sum, this
+        // channel's own pick, clears the check for the clock in which owed and the address FIFO's head are still old.
+        assign rf_ok_d[0] = !af_empty[0] && !af_rd_busy[0] && !df_wr_busy[0] && (need[0] <= (1 << LGD)) && !own_afull && !af_pop[0];
+        assign rf_ok_d[1] = !af_empty[1] && !af_rd_busy[1] && !df_wr_busy[1] && (need[1] <= (1 << LGD)) && !own_afull && !af_pop[1];
+        always @(posedge uclk) rf_ok <= urst ? 2'b00 : rf_ok_d;
 
         // ---- read addresses: one register stage; three sources in turn (channel 0, channel 1, smartconnect), the one
         // after the last winner first
