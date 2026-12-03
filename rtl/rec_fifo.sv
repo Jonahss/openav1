@@ -93,27 +93,54 @@ module rec_fifo
     // (the scan is a long priority chain) and validated against the live flags, so a stale pointer never reads as valid
     logic [AW-1:0] nb_scan, nb_idx, sb_scan, nb_sbi;
     logic          nb_found, sb_passed;
+    // The scan (timing, K60-163, 2026-12-03): the stop rules below, walked from the head, give the same answer as two
+    // one-hot picks over the absolute slots: the first and the second event of the queue in queue order (a block record,
+    // taken or not, or a superblock start; transform records are passed over). The first is the record when it is an
+    // untaken block record; when it is a start that may be passed, the second is, if it is an untaken block record;
+    // anything else stops the scan. The walk this replaces (for k: i = rd + k, a 32-way select per step) was a
+    // 35-level path rd -> nb_idx in the four engines' queues of u200-k4b590-2fdcb8e (-0.006 ns at 90 MHz). The rules,
+    // as the walk had them: stop at a superblock event, and at a block record already taken early: the transform
+    // events before it belong to the block whose parity the next record would reuse (bq[par]), so that record may be
+    // taken only once the head has passed them (one block ahead of event consumption at most). One superblock start
+    // may be passed: not the head itself (reconstruction takes that one the usual way), and only a start of the row
+    // being decoded, so every hold that acts on a superblock row (the frame window, the row store, the engine
+    // arbiter's row order) has already let this row through. A stream of one 64x64 block per superblock had every
+    // record behind a start: the block FSM idled 27 % of each block (2026-11-21).
+    // Queue order from the head: slots rd .. DEPTH-1, then 0 .. rd-1 (first_from: the lowest set bit at or above rd,
+    // else the lowest set bit).
+    function automatic logic [DEPTH-1:0] first_from(input logic [DEPTH-1:0] v, input logic [DEPTH-1:0] hi);
+        logic [DEPTH-1:0] a;
+        a = v & hi;
+        return (a != '0) ? (a & (~a + 1'b1)) : (v & (~v + 1'b1));
+    endfunction
+    function automatic logic [AW-1:0] onehot_idx(input logic [DEPTH-1:0] oh);
+        logic [AW-1:0] r;
+        r = '0;
+        for (int j = 0; j < DEPTH; j++) if (oh[j]) r = r | AW'(j);
+        return r;
+    endfunction
+    logic [DEPTH-1:0] sc_hi, sc_head, sc_s, sc_b, sc_t, sc_r, sc_ev, sc_f1, sc_f2;
+    logic             sc_b1, sc_b2;
     always_comb begin
-        logic stop;
-        nb_found = 1'b0; nb_scan = rd; stop = 1'b0; sb_passed = 1'b0; sb_scan = rd;
-        for (int k = 0; k < DEPTH; k++) begin
-            logic [AW-1:0] i;
-            i = rd + AW'(k);
-            if (!nb_found && !stop && (AW + 1)'(k) < count) begin
-                // stop at a superblock event, and at a block record already taken early: the transform events before it
-                // belong to the block whose parity the next record would reuse (bq[par]), so that record may be taken
-                // only once the head has passed them (one block ahead of event consumption at most)
-                // One superblock start may be passed: not the head itself (reconstruction takes that one the usual way), and
-                // only a start of the row being decoded, so every hold that acts on a superblock row (the frame window, the
-                // row store, the engine arbiter's row order) has already let this row through. A stream of one 64x64 block
-                // per superblock had every record behind a start: the block FSM idled 27 % of each block (2026-11-21).
-                if (kind_q[i] == 2'd2) begin
-                    if (k != 0 && !sb_passed && srow_q[i]) begin sb_passed = 1'b1; sb_scan = i; end
-                    else stop = 1'b1;
-                end else if (kind_q[i] == 2'd1 && taken_q[i]) stop = 1'b1;
-                else if (kind_q[i] == 2'd1) begin nb_found = 1'b1; nb_scan = i; end
-            end
+        for (int j = 0; j < DEPTH; j++) begin
+            logic in_q;
+            in_q = (AW + 1)'(AW'(AW'(j) - rd)) < count;      // slot j holds an entry (queue position j - rd)
+            sc_hi[j]   = AW'(j) >= rd;
+            sc_head[j] = AW'(j) == rd;
+            sc_s[j] = in_q && (kind_q[j] == 2'd2);
+            sc_b[j] = in_q && (kind_q[j] == 2'd1) && !taken_q[j];
+            sc_t[j] = in_q && (kind_q[j] == 2'd1) && taken_q[j];
+            sc_r[j] = srow_q[j];
         end
+        sc_ev = sc_s | sc_b | sc_t;
+        sc_f1 = first_from(sc_ev, sc_hi);
+        sc_f2 = first_from(sc_ev & ~sc_f1, sc_hi);
+        sc_b1 = |(sc_f1 & sc_b);
+        sb_passed = |(sc_f1 & sc_s & sc_r & ~sc_head);
+        sc_b2 = sb_passed && |(sc_f2 & sc_b);
+        nb_found = sc_b1 || sc_b2;
+        nb_scan = sc_b1 ? onehot_idx(sc_f1) : sc_b2 ? onehot_idx(sc_f2) : rd;
+        sb_scan = sb_passed ? onehot_idx(sc_f1) : rd;
     end
     logic nb_q_valid, nb_sb_q;
     always_ff @(posedge clk) begin
