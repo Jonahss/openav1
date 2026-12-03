@@ -65,8 +65,10 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  max(64 / N, Lv / E) (load and store still one vector a clock); "itx_engines_maxn": the largest N the
                  extra engines serve (a small second engine: 16)
   "itx_load_k" / "itx_store_k": vectors a clock into / out of the engine (with itx_pipe; 1 today)
-  "itx_unrolled": {"stage": 1 or 2, "adst": true or false}: DCT passes (and ADST8 / ADST16 with "adst") through an
-                 unrolled network, one vector a clock like today's stream passes: count + 4 + ceil(Lv / stage)
+  "itx_unrolled": {"stage": 1 or 2, "adst": true or false, "maxn": N}: DCT passes (and ADST8 / ADST16 with "adst")
+                 through an unrolled network, one vector a clock like today's stream passes: count + 4 + ceil(Lv / stage);
+                 with "maxn" only passes of vectors up to N points (the others stay on the level engine: 32 = the
+                 64-point transform left folded). rtl/itx2d.sv with ITX_UNROLL = 1 is {"stage": 1, "adst": true}
   "itx_col_flat": clocks of the column pass of a block whose coefficients are all in row 0 (rext = 1) with a DCT
                  column transform and w <= 32: every column is Round2(2896 x, 12) of its one input, the same for all
                  rows (the 32 pre-scale multipliers of the row load do it)
@@ -188,7 +190,7 @@ def itx_pass(n_pts, cls, count, real, scale, overlap=None, rules=None, parts=Fal
     un = rules.get("itx_unrolled")
     if un:
         d = -(-lv // int(un.get("stage", 1)))
-        m = ~stream & ((cls == 0) | bool(un.get("adst")))
+        m = ~stream & ((cls == 0) | bool(un.get("adst"))) & (n_pts <= int(un.get("maxn", 64)))
         p_load = np.where(m, real, p_load); p_store = np.where(m, 0, p_store)
         p_lvl = np.where(m, d, p_lvl); p_fix = np.where(m, 4 + zcost, p_fix)
     p_load = np.where(stream, count, p_load); p_lvl = np.where(stream, 0, p_lvl)

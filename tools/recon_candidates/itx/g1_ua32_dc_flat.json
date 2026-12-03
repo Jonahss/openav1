@@ -1,0 +1,1 @@
+{"name": "UA to 32 + D + F", "desc": "the unrolled engine for vectors up to 32 points, the 64-point transform left on the level engine (pipe): what the full-width network buys", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": true, "maxn": 32}, "itx_dc": 4, "itx_col_flat": 4, "itx_dc_rect": 5}}

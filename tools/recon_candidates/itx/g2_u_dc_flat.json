@@ -1,0 +1,1 @@
+{"name": "U + D + F (ADST folded)", "desc": "the unrolled DCT network with ADST8 / ADST16 left on the level engine (pipe): what the ADST networks buy", "include": ["../T_landed.json"], "rules": {"itx_pipe": true, "itx_unrolled": {"stage": 1, "adst": false}, "itx_dc": 4, "itx_col_flat": 4, "itx_dc_rect": 5}}
