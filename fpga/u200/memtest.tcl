@@ -177,16 +177,6 @@ launch_runs impl_1 -to_step write_bitstream -jobs 8
 wait_on_run impl_1
 if {[get_property PROGRESS [get_runs impl_1]] ne "100%"} { puts "IMPL_FAILED"; exit 1 }
 open_run impl_1
-# the reports of build.tcl's reports.tcl, without the decoder's clk <-> clk2x hold gate (no such clocks here)
-report_timing_summary -max_paths 10 -file $out/impl_timing.rpt
-report_methodology -file $out/impl_methodology.rpt
-report_utilization -file $out/impl_util.rpt
-report_utilization -hierarchical -hierarchical_depth 3 -file $out/impl_util_hier.rpt
-report_utilization -slr -file $out/impl_util_slr.rpt
-report_route_status -file $out/impl_route_status.rpt
-foreach p [get_ports -filter {NAME =~ *refclk* || NAME =~ *perstn* || NAME =~ *300mhz* || NAME =~ *ddr4*_act_n || NAME =~ *ddr4*_reset_n || NAME =~ satellite*}] {
-    puts "PIN $p [get_property PACKAGE_PIN $p] [get_property IOSTANDARD $p]"
-}
-puts "PCIE block: [get_property LOC [get_cells -hier -filter {REF_NAME =~ PCIE40E4* || REF_NAME =~ PCIE4CE4*}]]"
+source $root/fpga/u200/reports.tcl
 puts "BUILD_DONE"
 exit
