@@ -66,6 +66,10 @@ module fc_top
     logic [5:0]            n_blk_c;
     hdr_t                  hq;               // the header through a register of the chain's own (it is still long before a band starts)
     always_ff @(posedge clk) hq <= hdr;
+    // The planes take hq, not hdr (K60-163 run 23): the host's header register bits each drove 221 loads across the die
+    // and hdr_w -> fc_plane's own header register was within 0.1 ns at 90 MHz in three images (0 logic levels, all wire,
+    // worst -0.067 ns); the planes register it again, so they see the header two clocks after a host write instead of
+    // one, long before a band starts.
     always_comb begin
         n_col_y = (CW+1)'(hq.mi_cols);
         n_col_c = (CW+1)'((hq.mi_cols + MIW'(hq.ssx)) >> hq.ssx);
@@ -78,7 +82,7 @@ module fc_top
             cd_hold[p] = (CW+2)'(cd_col[0]) < (((CW+2)'(cd_col[p]) << hq.ssx) + (CW+2)'(2)) && (cd_col[0] < n_col_y);
     end
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW)) u_pl (.clk, .rst, .hdr_i(hdr), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
+        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]),
