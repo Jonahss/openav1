@@ -57,18 +57,26 @@ module warp_setup
         return 24'(v);
     endfunction
     // resolve_divisor of a 64-bit signed d != 0: {divShift[5:0], divFactor[15:0] signed}
-    function automatic logic [21:0] resolve_div(input logic signed [63:0] d);
-        logic [63:0] a, e;
-        logic [5:0] n;
+    // resolve_divisor in two halves (K60-163 run 23): the magnitude and its floor log2 (resolve_abs), then the rest from
+    // those (resolve_fin). The local case registers the first half in W_DIVR and finishes in the next clock: det ->
+    // dfac in one clock was 30 to 35 logic levels, within 0.1 ns at 90 MHz in three images.
+    function automatic logic [21:0] resolve_fin(input logic [63:0] a, input logic [5:0] n, input logic neg);
+        logic [63:0] e;
         logic [8:0] f;
         logic signed [15:0] df;
-        a = d[63] ? 64'(-d) : 64'(d);
-        n = floor_log2_64(a);
         e = a - (64'd1 << n);
         if (n > 6'd8) f = 9'((e + (64'd1 << (n - 6'd9))) >> (n - 6'd8));           // Round2(e, n - DIV_LUT_BITS)
         else f = 9'(e << (6'd8 - n));
         df = 16'(DIV_LUT[f]);
-        return {6'(n + 6'd14), d[63] ? -df : df};
+        return {6'(n + 6'd14), neg ? -df : df};
+    endfunction
+    function automatic logic [63:0] resolve_abs(input logic signed [63:0] d);
+        return d[63] ? 64'(-d) : 64'(d);
+    endfunction
+    function automatic logic [21:0] resolve_div(input logic signed [63:0] d);
+        logic [63:0] a;
+        a = resolve_abs(d);
+        return resolve_fin(a, floor_log2_64(a), d[63]);
     endfunction
 
     // ---------------------------------------------------------------- state
@@ -92,10 +100,28 @@ module warp_setup
     logic signed [15:0] a0, b0, g0, d0;
     logic signed [40:0] t_xa, t_xb, t_ya, t_yb;           // the block centre's products for p0 / p1 (16 x 25 bits)
     logic lvalid;
+    logic [63:0] dv_a;                                    // |det| and its floor log2, registered in W_DIVR
+    logic [5:0]  dv_n;
+    logic        dv_neg, dv_go;                           // dv_go: finish the divisor this clock (W_N2's product wait)
     assign busy = st != W_IDLE;
 
     always_ff @(posedge clk) begin
         done <= 1'b0;
+        dv_go <= 1'b0;
+        // the second half of the local resolve_divisor, one clock after W_DIVR: that clock is W_N2's product wait (no
+        // state writes dsh / dfac there); dsh is first read in W_Q2, dfac in W_M5
+        if (dv_go) begin
+            logic [21:0] rd;
+            logic [5:0] sh;
+            rd = resolve_fin(dv_a, dv_n, dv_neg);
+            sh = rd[21:16];
+            // divShift -= WARPEDMODEL_PREC_BITS; a negative shift becomes a left shift of the factor
+            if (sh >= 6'd16) begin dsh <= sh - 6'd16; dfac <= 32'(signed'(rd[15:0])); end
+            else begin dsh <= 6'd0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
+`ifndef SYNTHESIS
+            if (!(st == W_N2 && !pw && !rst)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
+`endif
+        end
         if (rst) begin st <= W_IDLE; pw <= 1'b0; end
         else if (!pw && (st == W_DET || st == W_DIV || st == W_N2 || st == W_N3 || st == W_N4 || st == W_N5 || st == W_M2 || st == W_M3
                          || st == W_M4 || st == W_M5 || st == W_Q2 || st == W_Q3 || st == W_Q4 || st == W_Q5 || st == W_SG || st == W_SD1 || st == W_SD2))
@@ -114,14 +140,10 @@ module warp_setup
             W_DET: begin det <= prod; m_a <= 64'(ls_a01); m_b <= ls_a01; st <= W_DIV; end
             W_DIV: begin det <= det - prod; st <= W_DIVR; end
             W_DIVR: begin
-                logic [21:0] rd;
-                logic [5:0] sh;
-                rd = resolve_div(det);
-                sh = rd[21:16];
+                logic [63:0] a;
+                a = resolve_abs(det);
                 if (det == 64'sd0) lvalid <= 1'b0;
-                // divShift -= WARPEDMODEL_PREC_BITS; a negative shift becomes a left shift of the factor
-                if (sh >= 6'd16) begin dsh <= sh - 6'd16; dfac <= 32'(signed'(rd[15:0])); end
-                else begin dsh <= 6'd0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
+                dv_a <= a; dv_n <= floor_log2_64(a); dv_neg <= det[63]; dv_go <= 1'b1;
                 m_a <= 64'(ls_a11); m_b <= ls_bx0; st <= W_N2;
             end
             // numerators: each the difference of two products
