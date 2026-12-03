@@ -16,13 +16,23 @@ module itx_unr #(
 );
     logic [2:0] prog_q;
     logic signed [TW-1:0] clip_lo, clip_hi;
+    logic [TW-1:15]       ovm;        // bit j: j >= r - 1
     always_ff @(posedge clk) begin
         prog_q  <= prog;
         clip_lo <= -(TW'(1) <<< (r - 5'd1));
         clip_hi <=  (TW'(1) <<< (r - 5'd1)) - TW'(1);
+        for (int j = 15; j < TW; j++) ovm[j] <= (j + 1 >= 32'(r));
     end
+    // The Hadamard's clamp to r bits. A sum or difference (TW + 1 bits) fits r bits when its bits TW .. r - 1 are all
+    // equal: above the range if it is positive with one of them set, below if negative with one of them clear. r is 16
+    // or more (BitDepth + 8 for rows, max(BitDepth + 6, 16) for columns; itx2d's simulation guard), so only bits 15
+    // and up are looked at: two small reductions an output instead of two comparisons against the bounds (itx_pair's
+    // form; the same values for every r from 16 to TW).
     function automatic logic signed [TW-1:0] clp(input logic signed [TW:0] v);
-        return (v < (TW+1)'(clip_lo)) ? clip_lo : (v > (TW+1)'(clip_hi)) ? clip_hi : TW'(v);
+        logic pos, neg;
+        pos = !v[TW] && ((v[TW-1:15] & ovm) != '0);
+        neg =  v[TW] && ((~v[TW-1:15] & ovm) != '0);
+        return pos ? clip_hi : neg ? clip_lo : v[TW-1:0];
     endfunction
     logic signed [TW-1:0] in_e [32];
     always_comb for (int i = 0; i < 32; i++) in_e[i] = in_vec[i*TW +: TW];

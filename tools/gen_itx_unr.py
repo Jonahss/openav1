@@ -31,7 +31,8 @@ No path holds two multiplies: every level is register -> (sum) -> multiply -> (s
 The negation of the odd ADST outputs is folded into the last level: -Round2(x, 12) = (-x + 2047) >> 12.
 
 Values wrap to TW bits exactly as itx_pair's do (a rotation's result is truncated to TW bits, a Hadamard clamps to r
-bits), so the engine equals itx_lvl bit for bit on any input, conformant or not.
+bits), so the engine equals itx_lvl bit for bit on any input, conformant or not, for every clamp range r from 16 to TW
+(the clamp looks at bits 15 and up only; the 2D block's ranges are 16, 18 and 20).
 
 Usage: tools/gen_itx_unr.py > rtl/itx_unr.sv     --check: the network as emitted (levels, taps, the three rotation
 forms, zero lanes, folded negation), simulated in Python against the model on random vectors (after every change).
@@ -257,13 +258,23 @@ def emit():
     w(");")
     w("    logic [2:0] prog_q;")
     w("    logic signed [TW-1:0] clip_lo, clip_hi;")
+    w("    logic [TW-1:15]       ovm;        // bit j: j >= r - 1")
     w("    always_ff @(posedge clk) begin")
     w("        prog_q  <= prog;")
     w("        clip_lo <= -(TW'(1) <<< (r - 5'd1));")
     w("        clip_hi <=  (TW'(1) <<< (r - 5'd1)) - TW'(1);")
+    w("        for (int j = 15; j < TW; j++) ovm[j] <= (j + 1 >= 32'(r));")
     w("    end")
+    w("    // The Hadamard's clamp to r bits. A sum or difference (TW + 1 bits) fits r bits when its bits TW .. r - 1 are all")
+    w("    // equal: above the range if it is positive with one of them set, below if negative with one of them clear. r is 16")
+    w("    // or more (BitDepth + 8 for rows, max(BitDepth + 6, 16) for columns; itx2d's simulation guard), so only bits 15")
+    w("    // and up are looked at: two small reductions an output instead of two comparisons against the bounds (itx_pair's")
+    w("    // form; the same values for every r from 16 to TW).")
     w("    function automatic logic signed [TW-1:0] clp(input logic signed [TW:0] v);")
-    w("        return (v < (TW+1)'(clip_lo)) ? clip_lo : (v > (TW+1)'(clip_hi)) ? clip_hi : TW'(v);")
+    w("        logic pos, neg;")
+    w("        pos = !v[TW] && ((v[TW-1:15] & ovm) != '0);")
+    w("        neg =  v[TW] && ((~v[TW-1:15] & ovm) != '0);")
+    w("        return pos ? clip_hi : neg ? clip_lo : v[TW-1:0];")
     w("    endfunction")
     w(f"    logic signed [TW-1:0] in_e [{NIN}];")
     w(f"    always_comb for (int i = 0; i < {NIN}; i++) in_e[i] = in_vec[i*TW +: TW];")

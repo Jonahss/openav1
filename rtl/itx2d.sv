@@ -697,6 +697,8 @@ module itx2d #(
     always_ff @(posedge clk) begin
         if (!rst && UNR && state == S_ENG)
             $fatal(1, "itx2d: ITX_UNROLL and an engine pass (S_ENG)");
+        if (!rst && UNR && state == S_STRM && netp && (e_r < 5'd16 || 32'(e_r) > TW))
+            $fatal(1, "itx2d: clamp range %0d outside 16 .. TW (itx_unr's clamp)", e_r);
         if (!rst && UNR && state == S_STRM && sto_v && {1'b0, sto_i} >= ri)
             $fatal(1, "itx2d: vector %0d stored while the read is at %0d", sto_i, ri);
     end
