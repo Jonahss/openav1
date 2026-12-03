@@ -251,7 +251,19 @@ module frame_mem_uram #(
         if (|b_bwe) begin for (int by = 0; by < 9; by++) if (b_bwe[by]) mem[b_addr][by*8 +: 8] <= b_d[by*8 +: 8]; end
         else b_q_i <= mem[b_addr];
     end
-    always_ff @(posedge clk2x) if (!phase) begin a_q <= a_q_i; b_q <= b_q_i; end   // the OREG: captured at E_b, held
+    // A read port's data is defined for the cycle two after a request only (the port contract, tb/test_frame_mem_uram.py
+    // checks nothing else). While a port is idle this model holds its last read; the UltraRAM build shows the output
+    // register of whichever UltraRAM the idle address selects, i.e. that UltraRAM's own last read (block netlist
+    // replays differ there, 2026-12-03). +fm_poison (simulation only) puts random data on a port whose E_a slot did no
+    // read, so a suite proves that no consumer uses a port's data without a request.
+    logic a_rd, b_rd;
+    bit   fm_poison;
+    initial fm_poison = $test$plusargs("fm_poison");
+    always_ff @(posedge clk2x) if (phase) begin a_rd <= a_en; b_rd <= b_en; end
+    always_ff @(posedge clk2x) if (!phase) begin                                 // the OREG: captured at E_b, held
+        a_q <= (fm_poison && !a_rd) ? 72'({$urandom, $urandom, $urandom}) : a_q_i;
+        b_q <= (fm_poison && !b_rd) ? 72'({$urandom, $urandom, $urandom}) : b_q_i;
+    end
 `endif
 
     // ---------------------------------------------------------------- requests

@@ -137,4 +137,6 @@ plusargs = [f"+vis={os.environ['TS_VIS']}"] if os.environ.get("TS_VIS") else []
 # +verilator+rand+reset+2), to catch state the RTL reads before writing; hardware starts from whatever the last decode left
 if os.environ.get("TS_XINIT"):
     plusargs += ["+verilator+rand+reset+2", f"+verilator+seed+{int(os.environ['TS_XINIT'])}"]   # decode-progress trace (docs/vis-trace.md)
+# TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +fm_poison: frame_mem_uram's idle read ports return random data)
+plusargs += os.environ.get("TS_PLUSARGS", "").split()
 r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
