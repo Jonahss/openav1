@@ -48,17 +48,19 @@ module coef_rd
     localparam logic [1:0] CLS_2D = 2'd0, CLS_H = 2'd1, CLS_V = 2'd2;
 
     // ---------------------------------------------------------------- derived block parameters
-    logic [4:0] adj;
+    // Registered at start_a from cfg_tx (timing, K60-163): blk_syntax's p_txsz (fan-out 55 to 240, about 3 ns of wire
+    // out of the block level) went through bwl / hlog / tx_sz_ctx and the context engine into the CDF memory's address,
+    // 18 to 23 levels, -0.130 ns in u200-k4b590-2fdcb8e. cfg_tx holds from start_a to the end of phase B (the port's
+    // contract; blk_syntax sets p_txsz before S_RES_TX), so every state after S_IDLE sees the start's values. Only the
+    // all_zero request of the start cycle itself (a_txb_skip) reads cfg_tx directly, through tx_sz_ctx_now.
+    logic [4:0] adj_now, txq;
+    logic [2:0] tx_sz_ctx_now;
     logic [2:0] bwl, hlog, tx_sz_ctx, eob_ms;
     logic [1:0] cls;
     logic [10:0] area;                       // height << bwl (adjusted)
     always_comb begin
-        adj  = tx_adj(cfg_tx);
-        bwl  = tx_w_log2(adj);
-        hlog = tx_h_log2(adj);
-        tx_sz_ctx = 3'((4'(tx_sqr(cfg_tx)) + 4'(tx_sqr_up(cfg_tx)) + 4'd1) >> 1);
-        eob_ms = 3'(4'(tx_w_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_w_log2(cfg_tx)) +
-                    4'(tx_h_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_h_log2(cfg_tx)) - 4'd4);
+        adj_now = tx_adj(cfg_tx);
+        tx_sz_ctx_now = 3'((4'(tx_sqr(cfg_tx)) + 4'(tx_sqr_up(cfg_tx)) + 4'd1) >> 1);
         cls = (tx_type == 4'd10 || tx_type == 4'd12 || tx_type == 4'd14) ? CLS_V :
               (tx_type == 4'd11 || tx_type == 4'd13 || tx_type == 4'd15) ? CLS_H : CLS_2D;
         area = 11'd1 << (4'(bwl) + 4'(hlog));
@@ -71,6 +73,20 @@ module coef_rd
         P_SCAN, P_POS, P_POS2, P_CHK, P_SIGN_W, P_GLEN, P_GLEN_W, P_GDATA, P_GDATA_W, P_STORE, S_DONE
     } st_t;
     st_t st;
+    always_ff @(posedge clk)
+        if (st == S_IDLE && start_a) begin
+            txq <= cfg_tx;
+            bwl <= tx_w_log2(adj_now);
+            hlog <= tx_h_log2(adj_now);
+            tx_sz_ctx <= tx_sz_ctx_now;
+            eob_ms <= 3'(4'(tx_w_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_w_log2(cfg_tx)) +
+                         4'(tx_h_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_h_log2(cfg_tx)) - 4'd4);
+        end
+`ifndef SYNTHESIS
+    // the condition the registered copies rest on (phase B follows phase A of the same block with cfg_tx held)
+    always_ff @(posedge clk)
+        if (!rst && st != S_IDLE && cfg_tx != txq) $fatal(1, "coef_rd: cfg_tx changed from %0d to %0d in state %0d", txq, cfg_tx, st);
+`endif
     // cycle counter per state (simulation profiling; read through the hierarchy by the testbench)
     logic [31:0] perf_st [0:31];
     always_ff @(posedge clk) begin
@@ -137,7 +153,7 @@ module coef_rd
         else sidx = (c_nx + 11'd1 >= eob) ? c_nx : c_nx + 11'd1;
     end
     always_ff @(posedge clk) sidx_q <= sidx;
-    assign scan_addr = scan_base(cfg_tx) + SCAN_ROM_AW'(sidx);
+    assign scan_addr = scan_base(txq) + SCAN_ROM_AW'(sidx);
     scan_rom u_scan (.clk(clk), .addr(scan_addr), .data(scan_data));
     logic [9:0] pos_now;
     always_comb begin
@@ -188,7 +204,7 @@ module coef_rd
         pos_idx = 3'd0;
         if (cls == CLS_2D) begin
             if (row == 5'd0 && col == 5'd0) ctx_base_now = 6'd0;
-            else ctx_base_now = 6'(ctx_m) + coeff_base_ctx_offset(cfg_tx, row > 5'd4 ? 3'd4 : row[2:0], col > 5'd4 ? 3'd4 : col[2:0]);
+            else ctx_base_now = 6'(ctx_m) + coeff_base_ctx_offset(txq, row > 5'd4 ? 3'd4 : row[2:0], col > 5'd4 ? 3'd4 : col[2:0]);
         end else begin
             pos_idx = (cls == CLS_V) ? (row > 5'd2 ? 3'd2 : row[2:0]) : (col > 5'd2 ? 3'd2 : col[2:0]);
             ctx_base_now = 6'(ctx_m) + (pos_idx == 3'd0 ? 6'd26 : pos_idx == 3'd1 ? 6'd31 : 6'd36);
@@ -227,7 +243,7 @@ module coef_rd
     logic [3:0] n_eob_pt;
     logic [2:0] br_ctx_sz;
     always_comb begin
-        a_txb_skip = CDF_AW'(CDF_TXB_SKIP + mul5(tx_sz_ctx, CDF_TXB_SKIP_S0) + int'(az_ctx));
+        a_txb_skip = CDF_AW'(CDF_TXB_SKIP + mul5(tx_sz_ctx_now, CDF_TXB_SKIP_S0) + int'(az_ctx));
         case (eob_ms)
             3'd0: begin a_eob_pt = CDF_AW'(CDF_EOB_PT_16  + (cfg_ptype ? 2 : 0) + int'(cls != CLS_2D)); n_eob_pt = 4'(CDF_EOB_PT_16_N - 1); end
             3'd1: begin a_eob_pt = CDF_AW'(CDF_EOB_PT_32  + (cfg_ptype ? 2 : 0) + int'(cls != CLS_2D)); n_eob_pt = 4'(CDF_EOB_PT_32_N - 1); end
