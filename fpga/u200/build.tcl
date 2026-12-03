@@ -4,7 +4,7 @@
 # the Vivado hardware manager through a JTAG-to-AXI master. The decoder's AXI write/read master (picture flush,
 # reference fetch) and XDMA's AXI memory-mapped master (the host reading pictures, loading streams) share the
 # DDR4 bank. Driven by build.sh, which sets U200_ROOT (repo), U200_OUT (work dir), U200_SOURCES (the rtl list),
-# U200_BOARD_REPO (AMD's au200 board files) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8, U200_RCH2,
+# U200_BOARD_REPO (AMD's au200 board files) and what a build may choose: U200_FB, U200_MHZ, U200_TE, U200_REF_RING, U200_HW8, U200_RCH2, U200_ITXU,
 # U200_STRATEGY (empty: Vivado's default), U200_THREADS. The decoder's geometry is written below (one configuration).
 #
 # Address maps (docs/u200-bringup.md):
@@ -160,10 +160,10 @@ if {$twin} {
     # the one configuration: fb0 a window of 5 superblock rows, fb2 a ring of 3, both superblock sizes; the picture size
     # (U200_FB: 11 = 1080p, 12 = 4K) is build.sh's --size
     set fbx $::env(U200_FB); set fby $fbx; set win 5; set win2 3; set sb128 1
-    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2)
+    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2); set itxu $::env(U200_ITXU)
     set_property -dict [list CONFIG.FBX $fbx CONFIG.FBY $fby CONFIG.ITX_LANES {2} CONFIG.FRAME_URAM {1} CONFIG.FRAME_WIN $win \
-                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2] $host
-    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2"
+                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2 CONFIG.ITX_UNROLL $itxu] $host
+    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2[expr {$itxu ? " ITX_UNROLL $itxu" : ""}]"
     set pg [create_bd_cell -type module -reference phase_gen_v pg]
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins host/clk] [get_bd_pins pg/clk]
     connect_bd_net [get_bd_pins clkgen/clk_out2] [get_bd_pins host/clk2x] [get_bd_pins pg/clk2x]

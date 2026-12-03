@@ -58,6 +58,15 @@
 // The clocks of every block are held to the cost rule of tools/recon_whatif.py by tb/test_itx2d.py
 // (tools/recon_candidates/itx/c2_rtl_itx2d.json).
 //
+// v7 (throughput, 2026-12-03, K60-165, docs/itx-fast.md section 9): ITX_UNROLL = 1 replaces the level engine by the
+// unrolled engine (rtl/itx_unr.sv): every level its own hardware and register, one vector a clock. A DCT / ADST8 / ADST16
+// pass then runs like a streamed pass (S_STRM), with the engine's levels as the pipeline between the load register and
+// the store instead of the one stage of itx_row: a pass of v vectors takes v + 4 + levels clocks (S_GSZ, read, load, the
+// levels, the store's register) against s_0 + 3 + (m - 1) max(G, levels) + levels + s_last. A valid bit and the
+// vector's index travel beside the data (st_v / st_i, then g_uq's shift register); pk_in, pk_out, the loader / engine /
+// store controllers and itx_lvl are not built. S_DC, S_FLAT, the memory and the ports are unchanged, and so is
+// ITX_UNROLL = 0. Cost rule: tools/recon_candidates/itx/f1_rtl_itx2d_unroll.json, held by tb/test_itx2d.py.
+//
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
 // Element (i, j) lives in bank (i + j) mod 64 at address i, so row i is "all banks, address i" and column j
@@ -66,7 +75,9 @@
 // no second array is needed; a 32x32 valid bitmap stands in for clearing the coefficient array.
 module itx2d #(
     parameter int TW = 20,
-    parameter int NLANES = 4              // power of two, 1..32 (row groups must not straddle row 32)
+    parameter int NLANES = 4,             // power of two, 1..32 (row groups must not straddle row 32)
+    parameter int ITX_UNROLL = 0          // 1: DCT / ADST8 / ADST16 passes through the unrolled engine (itx_unr), one vector a
+                                          //    clock (v7); 0: the level engine (itx_lvl)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -273,6 +284,7 @@ module itx2d #(
 
     typedef enum logic [2:0] { S_IDLE, S_GSZ, S_ENG, S_STRM, S_FLAT, S_DC, S_DONE } state_t;
     state_t     state;
+    localparam bit UNR = (ITX_UNROLL != 0);   // no engine pass (S_ENG): the engine's passes stream through itx_unr
     // An engine pass (S_ENG): three groups in flight, one being read into pk_in, one in the engine, one being stored
     // from pk_out. Vectors are numbered 0 .. r_cnt-1 in the order they are read; groups are r_gmax vectors, the last
     // one what is left.
@@ -295,7 +307,7 @@ module itx2d #(
     // cycle), after `size` clocks the store of the group before has left pk_out for this group's result.
     logic [4:0] e_per;                  // clocks until the engine may start again, this one included (0: idle)
     logic       go;                     // the group in pk_in starts next cycle
-    assign go = (state == S_ENG) && (in_full || (ldp_v && ldp_last)) && (e_per <= 5'd1);
+    assign go = !UNR && (state == S_ENG) && (in_full || (ldp_v && ldp_last)) && (e_per <= 5'd1);
     // store: groups leave the engine in the order they were read
     logic       s_on;                   // a vector of pk_out is stored this cycle
     logic [4:0] s_g, s_gsz;             // vectors stored so far / size of the group in pk_out
@@ -323,9 +335,18 @@ module itx2d #(
         e_prog = (cls_l == 2'd0) ? 3'(n_l - 3'd2) : 3'(n_l + 3'd2);     // DCT n -> 0..4, ADST8 -> 5, ADST16 -> 6
         e_r    = col ? col_clamp : row_clamp;
     end
-    itx_lvl #(.TW(TW)) u_lvl (.clk, .rst, .start(e_start), .prog(e_prog), .r(e_r), .in_vec(pk_in),
-                              .busy(), .done(e_done), .out_vec(e_out));
     logic [64*TW-1:0] ld_vec_f;         // the loaded row as a flat vector
+    logic [64*TW-1:0] u_out;            // ITX_UNROLL: the unrolled engine's result for the vector loaded `lv` + 1 clocks before
+    if (!UNR) begin : g_lvl
+        itx_lvl #(.TW(TW)) u_lvl (.clk, .rst, .start(e_start), .prog(e_prog), .r(e_r), .in_vec(pk_in),
+                                  .busy(), .done(e_done), .out_vec(e_out));
+        assign u_out = '0;
+    end else begin : g_unr
+        // its input register is the stage of ld_row (ld_v); elements 32 .. 63 of a loaded vector are zero in both passes
+        itx_unr #(.TW(TW)) u_unr (.clk, .prog(e_prog), .r(e_r), .in_vec(ld_vec_f[32*TW-1:0]), .out_vec(u_out));
+        assign e_done = 1'b0;
+        assign e_out  = '0;
+    end
     // streamed rows (ADST4 / identity / WHT): a 4-stage pipeline, one row per clock —
     //   1 read row ri -> rd_r   2 rd_r -> mask / pre-scale -> ld_row   3 ld_row -> itx_row -> st_row
     //   4 st_row -> round/clamp -> write row st_i (which lands a cycle later through wr_*_r)
@@ -335,6 +356,31 @@ module itx2d #(
     logic             rd_v, ld_v, st_v;
     logic [6:0]       ri, ld_i, st_i;
     assign rk = l_lossless ? 2'd2 : (cls_l == 2'd2) ? 2'd1 : 2'd0;
+    // The store of a pass in S_STRM: after the one stage of itx_row (st_v / st_i), or with ITX_UNROLL, for a pass of the
+    // unrolled engine (netp), after its `lv` levels: st_v is then the valid bit of the engine's level 0 and uq_v[j] that
+    // of level j + 1, the index beside it.
+    logic       netp;                   // this pass runs through the unrolled engine
+    logic       sto_v;                  // a vector is stored this cycle
+    logic [6:0] sto_i;                  // ... this one
+    logic       uq_busy;                // vectors are inside the engine beyond level 0
+    assign netp = UNR && !stream;
+    if (UNR) begin : g_uq
+        logic [8:0] uq_v;
+        logic [6:0] uq_i [9];
+        always_ff @(posedge clk) begin
+            if (rst || state != S_STRM) uq_v <= '0;        // S_GSZ comes before every pass
+            else                        uq_v <= {uq_v[7:0], st_v};
+            uq_i[0] <= st_i;
+            for (int k = 1; k < 9; k++) uq_i[k] <= uq_i[k-1];
+        end
+        assign sto_v   = netp ? uq_v[lv - 4'd2] : st_v;
+        assign sto_i   = netp ? uq_i[lv - 4'd2] : st_i;
+        assign uq_busy = netp && ((uq_v & (9'h1FF >> (4'd10 - lv))) != 9'd0);   // levels 1 .. lv - 1
+    end else begin : g_nuq
+        assign sto_v   = st_v;
+        assign sto_i   = st_i;
+        assign uq_busy = 1'b0;
+    end
     itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row), .out_vec(rw_out));
 
     // Round2 helper with a variable shift (0..4)
@@ -410,7 +456,7 @@ module itx2d #(
     // engine load: a vector read by the loader lands in rd_r; the cycle after (ldp_v), it shifts into pk_in from the
     // top. The engine reads pk_in in its start cycle only, so the next group's first vector may shift in that cycle.
     always_ff @(posedge clk) begin
-        if (ldp_v) begin
+        if (ldp_v && !UNR) begin
             case (n_l)
                 3'd2:    pk_in <= {ld_vec_f[4*TW-1:0],  pk_in[64*TW-1:4*TW]};
                 3'd3:    pk_in <= {ld_vec_f[8*TW-1:0],  pk_in[64*TW-1:8*TW]};
@@ -421,11 +467,13 @@ module itx2d #(
         end
     end
 
-    // the row being stored: the top slot of pk_out (lanes 64-N .. 63) or the streamed row
+    // the row being stored: the top slot of pk_out (lanes 64-N .. 63), the streamed row, or the unrolled engine's result
     logic [TW-1:0] st_vec [64];
     always_comb begin
         for (int j = 0; j < 64; j++) st_vec[j] = '0;
-        if (state == S_STRM || fl) begin                                    // S_FLAT stores straight from ld_row
+        if (netp && !fl) begin
+            for (int j = 0; j < 64; j++) st_vec[j] = u_out[j*TW +: TW];
+        end else if (state == S_STRM || fl) begin                           // S_FLAT stores straight from ld_row
             for (int j = 0; j < 32; j++) st_vec[j] = fl ? ld_row[j*TW +: TW] : st_row[j*TW +: TW];
         end else begin
             case (n_l)
@@ -469,7 +517,7 @@ module itx2d #(
     // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM) ? st_i[5:0] : st_cur; wr_en = '0;
+        wr_col = col; wr_s = (state == S_STRM) ? sto_i[5:0] : st_cur; wr_en = '0;
         if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
@@ -480,7 +528,7 @@ module itx2d #(
         end
         case (state)
             S_ENG:  wr_en = s_on ? '1 : '0;
-            S_STRM: wr_en = st_v ? '1 : '0;
+            S_STRM: wr_en = sto_v ? '1 : '0;
             S_FLAT: wr_en = (fcnt == 3'd2) ? '1 : '0;
             S_DC:   wr_en = (fcnt == 3'd4) ? '1 : '0;
             S_IDLE: if (coef_we && !busy) begin
@@ -546,7 +594,7 @@ module itx2d #(
                     s_on    <= 1'b0;
                     s_nidx  <= '0;
                     fcnt    <= '0;
-                    state   <= flat_ok ? S_FLAT : stream ? S_STRM : S_ENG;
+                    state   <= flat_ok ? S_FLAT : (stream || UNR) ? S_STRM : S_ENG;
                     ri <= '0; rd_v <= 1'b0; ld_v <= 1'b0; st_v <= 1'b0;
                 end
                 // ---- streamed rows: the whole pass, one row per clock through the 3-stage pipeline
@@ -559,13 +607,13 @@ module itx2d #(
                     st_row  <= rw_out;
                     st_v    <= ld_v;
                     st_i    <= ld_i;
-                    if (ri >= real_cnt && !rd_v && !ld_v && !st_v) begin   // all rows read, pipeline drained
+                    if (ri >= real_cnt && !rd_v && !ld_v && !st_v && !uq_busy) begin   // all rows read, pipeline drained
                         if (col) state <= S_DONE;
                         else begin col <= 1'b1; state <= S_GSZ; end
                     end
                 end
                 // ---- an engine pass
-                S_ENG: begin
+                S_ENG: if (!UNR) begin
                     // loader: the vectors of a group one a clock; the next group begins in the cycle the one before
                     // is handed to the engine (its first vector shifts into pk_in in the engine's start cycle)
                     if (l_on) begin
@@ -643,5 +691,14 @@ module itx2d #(
     always_ff @(posedge clk)
         if (!rst && state == S_ENG && e_done && s_on && s_g + 5'd1 != s_gsz)
             $fatal(1, "itx2d: a group left the engine while vector %0d of %0d of the one before was being stored", s_g, s_gsz);
+    // ITX_UNROLL: there is no engine pass, and a streamed pass never stores a vector it has not read (the store is
+    // `lv` + 2 stages behind the read of the same vector; a store at or ahead of the read index would overwrite a row /
+    // column of the memory before the pass has loaded it)
+    always_ff @(posedge clk) begin
+        if (!rst && UNR && state == S_ENG)
+            $fatal(1, "itx2d: ITX_UNROLL and an engine pass (S_ENG)");
+        if (!rst && UNR && state == S_STRM && sto_v && sto_i >= ri)
+            $fatal(1, "itx2d: vector %0d stored while the read is at %0d", sto_i, ri);
+    end
 `endif
 endmodule

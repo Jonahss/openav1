@@ -4,7 +4,7 @@
 #   whatif_frame.sh --card <clip> <frame> <tag> [--image <image>] [VAR=value ...]
 #     The card's configuration and the card's counters: dec_host (tb/test_dec_host_inter.py, the card's register path,
 #     frame-state loader, fb2 ring and row flush) built with the decoder line of the image's build log
-#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .. [HW8 ..]"; HW8=1 as a VAR=value builds the wide patch path
+#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .. [HW8 ..]"; HW8=1 (or ITX_UNROLL=1, K60-165) as a VAR=value builds the wide patch path
 #     against an image without it: a what-if, K60-153), frame <frame> of ~/measure4k/<clip>.ivf on the RTL and
 #     every earlier frame by the model only; the counters read after each tile row as the card reads them
 #     (TS_PERF_CSV), then tools/perf_compare.py against the card's ~/measure4k/recon_<clip>_<image>.csv for the same
@@ -51,8 +51,8 @@ if [ "${1:-}" = "--card" ]; then
     # perf_compare.py reads the card's row of this frame at the end: check it is there before hours of simulation
     grep -q "^[^,]* frame $f\(,\| tile row\)" "$card" || { echo "whatif_frame: no row for frame $f in $card" >&2; exit 2; }
     dl=$(grep -m1 "^decoder: FBX" "$blog") || { echo "whatif_frame: no 'decoder:' line in $blog" >&2; exit 2; }
-    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1 [RCH2 1]]
-    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15, ($16 == "HW8" ? "HW8="$17 : ""), ($18 == "RCH2" ? "RCH2="$19 : "")}') "$@"
+    # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1 [RCH2 1 [ITX_UNROLL 1]]]
+    set -- $(echo "$dl" | awk '{print "FBX="$3, "FBY="$5, "FRAME_WIN="$7, "FRAME_WIN2="$9, "SB128="$11, "TE="$13, "REF_RING="$15, ($16 == "HW8" ? "HW8="$17 : ""), ($18 == "RCH2" ? "RCH2="$19 : ""), ($20 == "ITX_UNROLL" ? "ITX_UNROLL="$21 : "")}') "$@"
     mhz=$(grep -m1 "^MMCM: .* clk = VCO" "$blog" | sed -E 's/.*clk = VCO\/[0-9.]+ = ([0-9]+) Hz.*/\1/')
     mhz=$(( ${mhz:-80000000} / 1000000 ))
     out=/tmp/whatif_$tag; rm -rf $out; mkdir -p $out && touch $out/.w || { echo "whatif_frame: cannot write $out" >&2; exit 2; }

@@ -21,6 +21,7 @@ module recon_top
 #(
     parameter int FBX = 9,                   // frame buffer x address bits
     parameter int ITX_LANES = 4,             // 1-D transform engines (rows, then columns, at once): 4 for throughput, 2 fits the K26
+    parameter int ITX_UNROLL = 0,            // 1: the inverse transform's unrolled engine, one vector a clock (itx2d ITX_UNROLL, K60-165)
     parameter int FBY = 9,
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols)
     parameter int ML2C = 8,
@@ -1544,7 +1545,7 @@ module recon_top
     // itx2d
     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [11:0] res_addr; logic [4*TW-1:0] res_data4;
     logic signed [7:0] res_off; logic [16*TW-1:0] res_data16; logic [15:0] res_be16;   // the residual of a run of 16 picture samples (K60-139)
-    itx2d #(.TW(TW), .NLANES(ITX_LANES)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
+    itx2d #(.TW(TW), .NLANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
                             .start(itx_start), .tx_sz(t.txsz), .tx_type(t.lossless ? 4'd0 : t.txtype), .bit_depth(hdr.bit_depth), .lossless(t.lossless),
                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);

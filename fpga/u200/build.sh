@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Alveo U200 bitstream of the decoder behind the AXI-Lite host interface, with the host side over PCIe
 # (XDMA): dec_host, its register map and host protocol (tb/host_regs.py).
-#   fpga/u200/build.sh <tag> [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--strategy NAME] [--threads N] [--board-repo DIR]
+#   fpga/u200/build.sh <tag> [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--itxu 0|1] [--strategy NAME] [--threads N] [--board-repo DIR]
 #   fpga/u200/build.sh --print [options]        the configuration line and nothing else
 # There is one decoder configuration but for its picture size: the frame memory a window of 5 superblock rows, the
 # final picture a ring of 3, the inter decoder, 64x64 and 128x128 superblocks, XDMA kept in the PCIe clock regions
@@ -15,6 +15,7 @@
 #   --ring 16       ref_fetch line buffers (reference rows in flight)
 #   --hw8 0         1: reference patches eight words a clock (dec_host HW8, K60-153); the configuration line names it only when set
 #   --rch2 0        1: a read channel per reference fetcher (dec_host and rf_ddr_bridge RCH2, K60-162); named like --hw8
+#   --itxu 0        1: the inverse transform's unrolled engine (dec_host ITX_UNROLL, K60-165); named like --hw8
 #   --strategy Performance_ExtraTimingOpt   implementation strategy ("default" = Vivado's own)
 #   --threads 8     general.maxThreads (16 helps synthesis; place/route stay at 8)
 #   --board-repo ~/vivado-dl/boards         directory holding au200/<ver>/ (AMD's au200_board_files zip, unpacked)
@@ -25,10 +26,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-size=1080p; te=2; mhz=100; ring=16; hw8=0; rch2=0; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; bdonly=0
+size=1080p; te=2; mhz=100; ring=16; hw8=0; rch2=0; itxu=0; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; bdonly=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --size) size=$2; shift 2;; --te) te=$2; shift 2;; --mhz) mhz=$2; shift 2;; --ring) ring=$2; shift 2;; --hw8) hw8=$2; shift 2;; --rch2) rch2=$2; shift 2;; --strategy) strategy=$2; shift 2;;
+    --size) size=$2; shift 2;; --te) te=$2; shift 2;; --mhz) mhz=$2; shift 2;; --ring) ring=$2; shift 2;; --hw8) hw8=$2; shift 2;; --rch2) rch2=$2; shift 2;; --itxu) itxu=$2; shift 2;; --strategy) strategy=$2; shift 2;;
     --threads) threads=$2; shift 2;; --board-repo) board_repo=$2; shift 2;; --print) print=1; shift;; --bd-only) bdonly=1; shift;;
     -*) echo "build.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$tag" ] || { echo "build.sh: one tag, got '$tag' and '$1'" >&2; exit 2; }; tag=$1; shift;;
@@ -39,22 +40,24 @@ case "$size" in 1080p) fb=11;; 4k) fb=12;; *) echo "build.sh: --size is 1080p or
 case "$strategy" in default|Performance_*|Area_*|Congestion_*|Flow_*|Power_*) ;; *) echo "build.sh: unknown strategy $strategy (Performance_Explore, Performance_ExtraTimingOpt, ..., or default)" >&2; exit 2;; esac
 case "$hw8" in 0|1) ;; *) echo "build.sh: --hw8 is 0 or 1, not $hw8" >&2; exit 2;; esac
 case "$rch2" in 0|1) ;; *) echo "build.sh: --rch2 is 0 or 1, not $rch2" >&2; exit 2;; esac
+case "$itxu" in 0|1) ;; *) echo "build.sh: --itxu is 0 or 1, not $itxu" >&2; exit 2;; esac
 h8=""; if [ "$hw8" = 1 ]; then h8=" HW8=1"; fi
 if [ "$rch2" = 1 ]; then h8="$h8 RCH2=1"; fi
+if [ "$itxu" = 1 ]; then h8="$h8 ITX_UNROLL=1"; fi
 config="$size TE=$te RING=$ring$h8 $mhz MHz $strategy"
 if [ $print = 1 ]; then echo "$config"; exit 0; fi
-[ -n "$tag" ] || { echo "usage: build.sh <tag> [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options]" >&2; exit 2; }
+[ -n "$tag" ] || { echo "usage: build.sh <tag> [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--itxu 0|1] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options]" >&2; exit 2; }
 out=$HOME/openav1-synth/u200-$tag
 # build.tcl's inputs, every one set here
 unset U200_TWIN U200_BD_ONLY
 [ $bdonly = 1 ] && export U200_BD_ONLY=1
-export U200_ROOT=$root U200_OUT=$out U200_MHZ=$mhz U200_FB=$fb U200_TE=$te U200_REF_RING=$ring U200_HW8=$hw8 U200_RCH2=$rch2 U200_THREADS=$threads U200_BOARD_REPO=$board_repo
+export U200_ROOT=$root U200_OUT=$out U200_MHZ=$mhz U200_FB=$fb U200_TE=$te U200_REF_RING=$ring U200_HW8=$hw8 U200_RCH2=$rch2 U200_ITXU=$itxu U200_THREADS=$threads U200_BOARD_REPO=$board_repo
 [ "$strategy" = default ] && export U200_STRATEGY= || export U200_STRATEGY=$strategy
 [ -d "$U200_BOARD_REPO/au200" ] || { echo "no board files at $U200_BOARD_REPO/au200 (unpack au200_board_files_*.zip there)" >&2; exit 1; }
 mkdir -p "$out/work"
 # the rtl list = synth/vivado/run.sh's plus dec_host and phase_gen
 files="cdf_map_pkg tx_tables_pkg blk_tables_pkg q_tables_pkg syn_pkg scan_rom cdf_store msac sym_seq sym_path coef_rd blk_ctx
-       pal_syntax mv_mem mf_band seg_band mv_stack blk_syntax lr_syntax tile_syntax itx_pair itx_lvl itx_row itx2d ipred cfl qm_rom
+       pal_syntax mv_mem mf_band seg_band mv_stack blk_syntax lr_syntax tile_syntax itx_pair itx_lvl itx_unr itx_row itx2d ipred cfl qm_rom
        mc_tables_pkg mc_filt fb_fetch ref_fetch rf_axi_mux mc_lane warp_setup frame_mem_w edge_line frame_mem_uram frame_mem_uram_pc frame_mem_uram_w recon_top cdef_pkg lr_pkg mi_store frame_state_w fs_load mf_project rec_fifo tile_engines lf_cbuf lf_filt lf_edge lf_feed lf_stream cdef_row cdef_dir cdef_str cdef_stream lr_wiener_pkg lr_wiener_h lr_wiener_v lr_sgr_ab lr_sgr_f lr_stream lr_bconv lr_bstore sr_stream fc_lfifo fc_plane fc_top fc_rstore fc_out dec_top
        dec_host phase_gen"
 sources="$root/synth/vivado/frame_mem_pr.sv"
