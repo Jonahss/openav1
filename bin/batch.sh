@@ -12,13 +12,16 @@
 #                                      batch that grew; the reason goes on the ticket)
 #   batch.sh images <tag> [CHG-n,..]   the image pair u200-<tag>80-<commit> / u200-<tag>90-<commit> with the standing
 #                                      image's options (STANDING below), through bin/image.sh; not held for the nightly
+#   batch.sh standing                  print the standing image's build.sh options (STANDING below; bin/gate.sh reads them)
 #   batch.sh land                      main := next (fast-forward; the push is the Pi's), only when the nightly of next's commit reads
 #                                      DONE rc=0 with no FAIL line
 #
 # Every verb prints what it read or did. Nothing here touches the card: measuring a built image is bin/card_measure.sh.
 set -uo pipefail
 R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
-STANDING="--size 4k --te 4 --ring 16 --rch2 1 --strategy Performance_Explore"      # u200-k4r290q-574fe11 (2026-12-03)
+# the standing image's options: the one copy. bin/gate.sh reads them (batch.sh standing) and builds its decoder with the
+# same feature parameters (build.sh --print names them), so the gate replays what the card runs (WF-45)
+STANDING="--size 4k --te 4 --ring 16 --rch2 1 --pk10 1 --itxu 1 --strategy Performance_Explore"      # u200-k4b790-5de5f28 (2026-12-04)
 h() { git -C "$N" rev-parse --short HEAD; }
 nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
 running() { pgrep -u "$USER" -f "tools/nightly.sh next-" > /dev/null; }
@@ -79,6 +82,7 @@ case "$verb" in
     done
     echo "launched u200-${tag}80-$(h) and u200-${tag}90-$(h) ($STANDING); lines will be in ~/logs/u200-builds.log"
     bash -lc "ramq ps" | grep -- "-$(h)" | cut -c1-100;;
+  standing) echo "$STANDING";;
   land)
     [ -f "$(nlog)" ] || { echo "batch.sh: no nightly of next's commit $(h): $(nlog) is missing" >&2; exit 1; }
     grep -q "^DONE rc=0" "$(nlog)" || { echo "batch.sh: the nightly of $(h) has no 'DONE rc=0' line" >&2; exit 1; }
@@ -100,5 +104,5 @@ case "$verb" in
     echo "main is $(git -C "$R" rev-parse --short main)"
     # atium holds no credentials for origin (2026-12-01, three batches): the push is the Pi's, from its mirror
     echo "not pushed: from the Pi, cd ~/openav1-pi && git fetch <atium>:openav1 main && git push origin FETCH_HEAD:main";;
-  *) sed -n 2,19p "$0"; exit 2;;
+  *) sed -n 2,20p "$0"; exit 2;;
 esac
