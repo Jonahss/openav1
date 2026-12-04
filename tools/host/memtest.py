@@ -3,20 +3,31 @@
 --design memtest): every byte of every bank written over XDMA's H2C channel with a pattern derived from its address,
 read back over C2H and compared, then the same with the complement.
 
-    memtest.py --dev N [--banks 0,1,2,3] [--quick] [--passes 2] [--chunk-mb 64] [--piece-mb 1]
+    memtest.py --dev N [--banks 0,1,2,3] [--bank-gb 16] [--quick] [--passes 2] [--chunk-mb 64] [--piece-mb 1]
                [--xfer-seconds 30] [--max-seconds N]
 
 --dev N is the xdma driver's number of the card (fpga/u200/card.sh <card> xdma memtest). What it does, in order:
   1. the status word (BAR0 offset 0): the image must be the test image (0x4D54 in the top half), and says which
      banks calibrated. A bank that did not calibrate is reported and left alone (a transfer to it would hang).
   2. each calibrated bank's ECC registers: ECC must be on; the corrected-error count is cleared.
+  2a. each bank's SIZE, found, not assumed: a block is written at the bank's start and at every power of two above it
+     and the start read back each time. When the start then reads as the block of bank + 2^k, address bit k has no
+     effect and the bank is 2^k bytes that repeat. The test image's controllers are configured for the board files'
+     16 GB single-rank part and its address map gives a bank 16 GB whatever is in the socket: on the U200 of atium
+     (2026-12-04) every bank read its address + 8 GB at its start, that is 8 GB a bank, twice. The passes test the
+     size found; the bank FAILS unless that is --bank-gb (default 16).
   3. a pass: ALL banks written, then ALL banks read back (so a fault in the address decode between banks shows as
      well as one inside a bank). The pattern of a 64-bit word is a hash of its card address / 8: every word of the
      64 GB is different, so a stuck or shorted address line is seen, not only a stuck data bit. Pass 2 writes the
      complement: every bit of every word has held a 0 and a 1.
   4. the ECC registers again. The DIMMs are 72 bits wide with a single-error-correcting code: ONE stuck data bit
      is corrected by the controller and the compare passes. The corrected-error count is the only place it
-     shows, so a bank passes only with zero bad words AND zero corrected errors.
+     shows, so a bank passes only with zero bad words AND zero corrected errors. The counters are read and cleared
+     once more AFTER THE FIRST PASS'S WRITES, and what they held then is printed and not judged: the controller reads
+     before it writes (read-modify-write, to merge a partial beat), that read is checked too, and a cell nothing has
+     written since power-up fails the check. On the U200 every bank had status 3 and a saturated count after the
+     writes, the first error's address with its read-modify-write flag set (bit 44). Once every cell of the windows
+     has been written, an error is a memory's.
 Per bank: megabytes a second written and read, bad words, the first failing address with what was expected and
 read. --quick tests three 256 MB windows of each bank (start, middle, end) instead of all of it: the one-minute
 answer before the full run. Exit status 0 only when every bank asked for passed.
@@ -32,10 +43,11 @@ through its asynchronous path, and a synchronous preadv there is a kernel BUG (f
 first version of this file read with os.preadv and did exactly that on the U200, three times, on 2026-12-04; its
 unit test ran on ordinary files, where preadv works.
 
-The ECC register offsets are PG150's "ECC control/status" map as I remember it, not yet read against the document
-(ECC_STATUS 0x0: two bits, a corrected and an uncorrected error seen, cleared by writing 1s; ECC_ON_OFF 0x8; CE_CNT
-0xC, 8 bits; CE_FFA 0x1C0 / 0x1C4 the first corrected error's address). ECC_ON_OFF reading 1 on every calibrated
-bank is the check that the map is right (the U200's standing image reads 1 there: docs/u250-arrival.md)."""
+The ECC registers, read 2026-12-04 from the controller's own source as the test image was built with it
+(ddr4_v2_2_axi_ctrl_top.sv, _reg_bank.sv, mc_ecc_dec_fix.sv under the build's sys_ddr0_0/rtl): ECC_STATUS 0x0, bit 1
+a corrected (single-bit) error seen, bit 0 an uncorrectable one, cleared by writing 1s; ECC_ON_OFF 0x8; CE_CNT 0xC,
+8 bits, saturating, writable; CE_FFA 0x1C0 / 0x1C4 the first corrected error: bits 63:56 which of the beat's eight
+words, 44 the read was a read-modify-write's, 43:24 row, 23:8 column, 7:4 rank, 3:0 bank group and bank."""
 import argparse
 import os
 import queue
@@ -52,6 +64,18 @@ BANK_BYTES = 16 << 30
 MAGIC = 0x4D54
 CARDS = {0x20: "u200", 0x25: "u250"}
 ECC_STATUS, ECC_ON_OFF, CE_CNT, CE_FFA = 0x0, 0x8, 0xC, 0x1C0
+ST_UE, ST_CE = 1, 2                     # ECC_STATUS bits
+PROBE = 4096                            # bytes of a size-probe block
+
+
+def status_text(st):
+    return f"0x{st:x}" + (" (" + ", ".join(n for b, n in ((ST_CE, "corrected error seen"), (ST_UE, "uncorrectable error seen")) if st & b) + ")" if st & 3 else "")
+
+
+def ffa_text(v):
+    """The first-error address register, taken apart (mc_ecc_dec_fix.sv: addr_fifo_load_value)."""
+    return (f"0x{v:016x}: words 0x{v >> 56:02x} of the beat, {'a read-modify-write read' if v >> 44 & 1 else 'a read'}, "
+            f"row 0x{v >> 24 & 0xFFFFF:x}, column 0x{v >> 8 & 0xFFFF:x}, rank {v >> 4 & 15}, group/bank 0x{v & 15:x}")
 MUL, SHIFT = np.uint64(0x9E3779B97F4A7C15), np.uint64(31)
 
 
@@ -116,12 +140,44 @@ def status(regs):
     return CARDS.get((s >> 8) & 0xFF, f"card code 0x{(s >> 8) & 0xFF:02x}"), [bool(s >> b & 1) for b in range(4)], [bool(s >> (4 + b) & 1) for b in range(4)]
 
 
-def windows(bank, quick):
+def windows(bank, quick, size=None):
+    """What a pass covers of a bank of `size` bytes (default: the address map's BANK_BYTES)."""
     base = bank * BANK_BYTES
-    if not quick:
-        return [(base, BANK_BYTES)]
+    size = BANK_BYTES if size is None else size
     w = 256 << 20
-    return [(base, w), (base + BANK_BYTES // 2 - w // 2, w), (base + BANK_BYTES - w, w)]
+    if not quick or size < 3 * w:
+        return [(base, size)]
+    return [(base, w), (base + size // 2 - w // 2, w), (base + size - w, w)]
+
+
+def probe_size(g, h2c, c2h, bank):
+    """The bank's size as its addresses decode: the lowest address bit k (PROBE <= 2^k < BANK_BYTES) that has no effect
+    makes the bank 2^k bytes; none makes it BANK_BYTES. Sets bank.size, or bank.error when the start block reads as
+    neither itself nor the block just written."""
+    base = bank.n * BANK_BYTES
+
+    def block(a):
+        return pattern(a, PROBE, False).tobytes()
+    try:
+        g.call(lambda: PWRITE(h2c, block(base), base), f"the size probe's write of bank {bank.n} at 0x{base:x}")
+        k = PROBE.bit_length() - 1
+        while 1 << k < BANK_BYTES:
+            a = base + (1 << k)
+            g.call(lambda: PWRITE(h2c, block(a), a), f"the size probe's write of bank {bank.n} at 0x{a:x}")
+            got = g.call(lambda: PREAD(c2h, PROBE, base), f"the size probe's read of bank {bank.n} at 0x{base:x}")
+            if got == block(a):
+                bank.size = 1 << k
+                return
+            if got != block(base):
+                bank.error = (f"size probe: after a write at 0x{a:x} the block at 0x{base:x} reads as neither its own nor that one "
+                              f"(first word 0x{int.from_bytes(got[:8], 'little'):016x}, written 0x{int.from_bytes(block(base)[:8], 'little'):016x})")
+                return
+            k += 1
+        bank.size = BANK_BYTES
+    except Stuck as e:
+        bank.error = str(e)
+    except OSError as e:
+        bank.error = f"size probe failed: {e}"
 
 
 class Bank:
@@ -130,10 +186,12 @@ class Bank:
         self.wr_bytes = self.rd_bytes = 0
         self.wr_s = self.rd_s = 0.0
         self.ce = self.ecc_status = self.ecc_on = self.ce_addr = None
+        self.size = None                 # bytes, as the addresses decode (probe_size)
+        self.expect = BANK_BYTES         # bytes the bank should have (--bank-gb)
 
     def ok(self):
         return (self.error is None and self.bad_words == 0 and not self.ce and not (self.ecc_status or 0) & 3
-                and self.wr_bytes > 0 and self.rd_bytes == self.wr_bytes)
+                and self.wr_bytes > 0 and self.rd_bytes == self.wr_bytes and self.size == self.expect)
 
 
 def write_range(g, h2c, bank, addr, n, invert, chunk, piece):
@@ -210,8 +268,9 @@ def say(line):
     print(line, flush=True)
 
 
-def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 << 20, out=say, xfer_s=30.0, max_s=None):
-    """The test proper, on open devices: returns the Bank records. (tools/host/test_memtest.py calls it on files.)"""
+def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 << 20, out=say, xfer_s=30.0, max_s=None, expect=None):
+    """The test proper, on open devices: returns the Bank records. (tools/host/test_memtest.py calls it on files.)
+    expect: the bytes a bank should have (default BANK_BYTES)."""
     g = Guard(xfer_s, max_s if max_s is not None else (600 if quick else 7200))
     card, calib, in_reset = status(regs)
     out(f"status word 0x{regs.rd(0):08x}: test image on a {card}; calibrated: "
@@ -225,17 +284,26 @@ def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 <<
     res = [Bank(b) for b in banks]
     live = []
     for r in res:
+        r.expect = BANK_BYTES if expect is None else expect
         if not calib[r.n]:
             r.error = "calibration did not complete" + (" (controller in reset: no 300 MHz clock or no lock)" if in_reset[r.n] else "")
             continue
         ecc_read(regs, r)
-        out(f"bank {r.n} ECC before: on {r.ecc_on}, status 0x{r.ecc_status:x}, corrected-error count {r.ce}")
+        out(f"bank {r.n} ECC before: on {r.ecc_on}, status {status_text(r.ecc_status)}, corrected-error count {r.ce}")
         if not r.ecc_on:
             r.error = "ECC_ON_OFF does not read 1: ECC off, or the ECC register map is not what memtest.py assumes"
             continue
         ecc_clear(regs, r)
         ecc_read(regs, r)
-        out(f"bank {r.n} ECC cleared: status 0x{r.ecc_status:x}, corrected-error count {r.ce}")
+        out(f"bank {r.n} ECC cleared: status {status_text(r.ecc_status)}, corrected-error count {r.ce}")
+        probe_size(g, h2c, c2h, r)
+        if r.error:
+            out(f"bank {r.n} size: {r.error}")
+            continue
+        out(f"bank {r.n} size: {r.size >> 20} MB as its addresses decode"
+            + ("" if r.size == BANK_BYTES else f": address bit {r.size.bit_length() - 1} has no effect, 0x{r.n * BANK_BYTES:x} and "
+               f"0x{r.n * BANK_BYTES + r.size:x} are one place (the address map gives the bank {BANK_BYTES >> 20} MB)")
+            + ("" if r.size == r.expect else f"; expected {r.expect >> 20} MB: the passes test what is there"))
         live.append(r)
     for p in range(passes):
         invert = bool(p & 1)
@@ -244,17 +312,28 @@ def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 <<
             if r.error:
                 continue
             w0, s0 = r.wr_bytes, r.wr_s
-            for a, n in windows(r.n, quick):
+            for a, n in windows(r.n, quick, r.size):
                 write_range(g, h2c, r, a, n, invert, chunk, piece)
                 if r.error:
                     break
             out(f"bank {r.n} {name}: wrote {(r.wr_bytes - w0) >> 20} MB at {(r.wr_bytes - w0) / max(r.wr_s - s0, 1e-9) / 1e6:.0f} MB/s"
                 + (f"; {r.error}" if r.error else ""))
+        if p == 0:
+            # what the first writes left in the counters is the controller's read-before-write of cells nothing had
+            # written (module text): printed, cleared, not judged. From here every cell of the windows is written.
+            for r in live:
+                ecc_read(regs, r)
+                out(f"bank {r.n} ECC after the first writes (not judged): status {status_text(r.ecc_status)}, corrected-error count {r.ce}"
+                    + (f", first at {ffa_text(r.ce_addr)}" if r.ce else ""))
+                ecc_clear(regs, r)
+                ecc_read(regs, r)
+                if r.ce or r.ecc_status & 3:
+                    out(f"bank {r.n} ECC did not clear: status {status_text(r.ecc_status)}, corrected-error count {r.ce}")
         for r in live:
             if r.error:
                 continue
             r0, s0, b0 = r.rd_bytes, r.rd_s, r.bad_words
-            for a, n in windows(r.n, quick):
+            for a, n in windows(r.n, quick, r.size):
                 read_range(g, c2h, r, a, n, invert, chunk, piece)
                 if r.error:
                     break
@@ -262,28 +341,45 @@ def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 <<
                 f"{r.bad_words - b0} bad words" + (f"; {r.error}" if r.error else ""))
     for r in live:
         ecc_read(regs, r)
-        out(f"bank {r.n} ECC after: status 0x{r.ecc_status:x}, corrected-error count {r.ce}"
-            + (f" (255 = at least; first at controller address 0x{r.ce_addr:x})" if r.ce else ""))
+        out(f"bank {r.n} ECC after: status {status_text(r.ecc_status)}, corrected-error count {r.ce}"
+            + (f" (255 = at least; first at {ffa_text(r.ce_addr)})" if r.ce else ""))
     return res
+
+
+def alias_text(addr, got):
+    """When a bad word is the word of the address with one bit changed (either pass's), says which bit."""
+    for k in range(3, 36):
+        other = addr ^ (1 << k)
+        for inv in (False, True):
+            if int(pattern(other & ~7, 8, inv)[0]) == got:
+                return (f": that is the {'complement ' if inv else ''}word written at 0x{other:x}, the address with bit {k} changed "
+                        "(an address bit that is not decoded)")
+    return ""
 
 
 def report(res, out=say):
     for r in res:
         if r.ok():
-            out(f"bank {r.n}: PASS  {r.rd_bytes >> 20} MB compared over the passes, write {r.wr_bytes / max(r.wr_s, 1e-9) / 1e6:.0f} MB/s, "
+            out(f"bank {r.n}: PASS  {r.size >> 20} MB bank, {r.rd_bytes >> 20} MB compared over the passes, write {r.wr_bytes / max(r.wr_s, 1e-9) / 1e6:.0f} MB/s, "
                 f"read {r.rd_bytes / max(r.rd_s, 1e-9) / 1e6:.0f} MB/s, 0 bad words, 0 corrected errors")
             continue
         why = []
         if r.error:
             why.append(r.error)
+        if r.size is not None and r.size != r.expect:
+            why.append(f"the bank is {r.size >> 20} MB, not {r.expect >> 20} MB: address bit {r.size.bit_length() - 1} has no effect "
+                       f"(a smaller or a two-rank DIMM under a controller set for the board files' part; --bank-gb {r.size >> 30} accepts it)"
+                       if r.size < r.expect else f"the bank is {r.size >> 20} MB, not the {r.expect >> 20} MB asked for (--bank-gb)")
         if r.bad_words:
             a, want, got = r.first
             why.append(f"{r.bad_words} bad words, first at 0x{a:x} (bank offset 0x{a - r.n * BANK_BYTES:x}): expected 0x{want:016x}, "
-                       f"read 0x{got:016x}, differing bits 0x{want ^ got:016x}")
+                       f"read 0x{got:016x}, differing bits 0x{want ^ got:016x}" + alias_text(a, got))
         if (r.ecc_status or 0) & 3 and not r.ce:
-            why.append(f"ECC status 0x{r.ecc_status:x} after the passes (an error was seen by the controller)")
+            why.append(f"ECC status {status_text(r.ecc_status)} after the passes")
         if r.ce:
-            why.append(f"{r.ce} corrected ECC errors (a weak or stuck data bit the 72-bit code hides from the compare), first at controller address 0x{r.ce_addr:x}")
+            why.append(f"{r.ce} corrected ECC errors after every cell was written (a weak or stuck data bit the 72-bit code hides from the compare), first at {ffa_text(r.ce_addr)}")
+        if r.size is not None and r.size != r.expect and not r.bad_words and not r.ce and not r.error and r.rd_bytes == r.wr_bytes > 0:
+            why.append(f"what is there is sound: {r.rd_bytes >> 20} MB compared, 0 bad words, 0 corrected errors")
         out(f"bank {r.n}: FAIL  " + "; ".join(why))
         for a, want, got in r.examples[1:]:
             out(f"bank {r.n}:       also 0x{a:x}: expected 0x{want:016x}, read 0x{got:016x}, differing bits 0x{want ^ got:016x}")
@@ -294,7 +390,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dev", type=int, required=True, metavar="N", help="the card's xdma device: /dev/xdmaN_user, _h2c_0, _c2h_0")
     ap.add_argument("--banks", default="0,1,2,3", help="the DDR4 banks to test (default all four)")
-    ap.add_argument("--quick", action="store_true", help="three 256 MB windows a bank instead of all 16 GB")
+    ap.add_argument("--bank-gb", type=int, default=16, help="the size a bank should have (default 16); the size found is tested either way")
+    ap.add_argument("--quick", action="store_true", help="three 256 MB windows a bank instead of all of it")
     ap.add_argument("--passes", type=int, default=2, help="1: the pattern only; 2 (default): then its complement")
     ap.add_argument("--chunk-mb", type=int, default=64, help="megabytes generated and compared at a time")
     ap.add_argument("--piece-mb", type=int, default=1, help="megabytes a pwrite / pread (3 MB in one pwrite returned EIO on the U200, 2026-10-27)")
@@ -308,7 +405,8 @@ def main():
     regs = XdmaRegs(a.dev, span=0x100000)
     h2c, c2h = os.open(prefix + "_h2c_0", os.O_WRONLY), os.open(prefix + "_c2h_0", os.O_RDONLY)
     t0 = time.time()
-    res = run(regs, h2c, c2h, banks, a.quick, a.passes, a.chunk_mb << 20, a.piece_mb << 20, xfer_s=a.xfer_seconds, max_s=a.max_seconds)
+    res = run(regs, h2c, c2h, banks, a.quick, a.passes, a.chunk_mb << 20, a.piece_mb << 20, xfer_s=a.xfer_seconds, max_s=a.max_seconds,
+              expect=a.bank_gb << 30)
     good = report(res)
     say(f"memtest {'quick ' if a.quick else ''}{'PASS' if good else 'FAIL'}: banks sound: {' '.join(str(r.n) for r in res if r.ok()) or 'none'}; "
           f"not sound: {' '.join(str(r.n) for r in res if not r.ok()) or 'none'}; {time.time() - t0:.0f} s")
