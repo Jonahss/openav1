@@ -88,8 +88,12 @@ stage_jtag() {
     [ "$(echo $dna | tr ' ' '\n' | sort -u | wc -l)" = "$(echo $dna | wc -w)" ] || why="$why two SLRs report the same DNA;"
     [ -n "$rd" ] || { verdict jtag FAIL "$why no system monitor reading"; return; }
     set -- $rd; t=$5; vint=$9; vaux=${11}; vbram=${13}
-    # limits: the stop temperature of this script; the rails +-3 % of 0.85 / 1.8 / 0.85 V (DS923's recommended operating
-    # range as I remember it: 0.825-0.876 and 1.746-1.854; not read from the data sheet)
+    # limits: the stop temperature of this script; the rails by DS923 (Virtex UltraScale+ data sheet, revision 1.20 of
+    # 2024-08-09, Recommended Operating Conditions, read 2026-12-04 from docs.amd.com): VCCINT 0.825 / 0.850 / 0.876 V,
+    # VCCBRAM the same, VCCAUX 1.746 / 1.800 / 1.854 V. A -2LE device may instead be run at VCCINT 0.72 V (0.698 ..
+    # 0.742): not here. Vivado times the U250's part (xcu250-figd2104-2L-e) at 0.850 V, MIN/MAX_OPERATING_VOLTAGE
+    # 0.825 / 0.876 (part properties, read the same day), so a card that reads about 0.72 V FAILS this stage, rightly:
+    # our images are not timed for it.
     between "$t" 1 "$stopc" || why="$why FPGA temperature $t C outside 1..$stopc;"
     between "$vint" 0.825 0.876 || why="$why VCCINT $vint V outside 0.825..0.876;"
     between "$vaux" 1.746 1.854 || why="$why VCCAUX $vaux V outside 1.746..1.854;"
