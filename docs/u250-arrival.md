@@ -75,7 +75,8 @@ work, then the newcomer:
 ```
 source /opt/Xilinx/2025.2.1/Vivado/settings64.sh; nohup hw_server -s tcp::3121 > /dev/null 2>&1 &
 lspci -d 10ee: -nn                                     # what the two cards say before anything is loaded
-bin/card_arrival.sh u200 restore                       # the standing image back: the one ~/measure1080/card_image.txt names
+cat ~/measure1080/card_image.txt                       # READ it: restore programs whatever this names
+bin/card_arrival.sh u200 restore pcie                  # the standing image back (the one that file names), and its link
 bin/card_arrival.sh u250 jtag watch                    # 1: is it the right chip, is it cool while idle (5 min)
 bin/card_arrival.sh u250 load-memtest pcie board ddr4  # 2: test image; link, board health, 64 GB twice
 bin/card_arrival.sh u250 decoder                       # 3: the decoder image, 1080p + six 4K clips bit-exact
@@ -86,6 +87,17 @@ bin/card_arrival.sh u250 soak                          # 4: two hours of 4K deco
 (what it read) and one `STAGE <name>: PASS | FAIL | SKIP` line; the run is appended to
 `~/logs/arrival-u250-<date>.txt`, the temperature samples go to `~/logs/arrival-u250-<date>-<time>-soak.csv`.
 The first hour is steps 1 to 3; the soak is the second and third hour.
+
+A FAIL ends the run: the stages after it are not run (the script says which). A card whose rails read wrong is not
+programmed; a card whose memory fails is not soaked. A stage named on its own is run whatever an earlier run said.
+Nothing waits without a limit: the JTAG reading 3 minutes, a programming run 5 (it takes about 35 s), `board` 2,
+`ddr4` 11 minutes quick and 2 h 13 min in full, the temperature sampler its stage's time plus a margin. A programming
+run that does not end is left behind and the run ends there: see the incident below before doing anything else.
+Stage `decoder` is `bin/card_measure.sh`, whose own programming run has no such limit.
+
+Stage `decoder` loads the U250's NEWEST decoder image that met timing (`~/logs/u200-builds.log`), or `--decoder-bit`.
+That is right for a card that has no standing image yet. On the U200 it is not the way back to the standing image
+(the newest image there is whatever was built last): that is `restore`.
 
 Both JTAG cables hang off one `hw_server`; a card is found by its device name (`xcu250_0`), not by the order of the
 cables, and on PCIe by the subsystem id our images carry (`fpga/u200/cards.txt`: U200 decoder 0001, U200 test image
@@ -152,7 +164,10 @@ frame rate. PASS means every picture identical and the image kept on the card.
 
 **soak** loops the two heaviest 4K clips against their reference pictures for two hours, FPGA temperature and
 rails every 10 s. It stops the decoding by itself above 85 C; that leaves the design idle but the card powered.
+It stops the decoding the same way when the watch itself stops (no sample for 90 s: Vivado, `hw_server` or the cable):
+a passive card is not left decoding unwatched.
 PASS: every picture of every loop identical, no stop, no PCIe error counted.
+- The temperature watch stopped: nothing is known about the card; look at `hw_server` and the cable, run `jtag`.
 - Stopped itself: the cooling does not hold the load. Duct, fan direction, or the heatsink's contact.
 - A mismatch after an hour that was not there at the start: marginal timing when hot, or memory; the log says which
   loop and which clip.
@@ -174,6 +189,15 @@ The rules since:
   driver reload, no programming in between. `bin/card_arrival.sh` reads the kernel log before the first stage and
   after every stage, ends the run at the first new fault line, and does not start on a kernel that has had a fault.
 - `memtest.py` cannot hang whatever the cause: 30 s a transfer, 600 s (quick) or 7200 s a run.
+- A `program.sh` that has not ended after 5 minutes is left where it is (in that incident it sat in the kernel's
+  removal of the PCIe function, where nothing can end it): `load-memtest` / `restore` FAIL and the run ends. Read
+  where it is (`ps`, `sudo cat /proc/<pid>/stack`) before anything else; no second programming run beside it.
+
+- Trying `card_arrival.sh` without a card (stub tools in a copy): the stubs must not be NAMED like the card tools.
+  `card_measure.sh`, `clips4k.sh` and `idle_measure.sh` decide "card busy" from process names (`tools/host/decode.py`,
+  `fpga/u200/program.sh`); on 2026-12-04 a stub `decode.py` that only slept, started by a sandbox copy of the soak
+  stage, made a real measurement of the U200 abort with "card busy" and two more refuse to start. The stage functions
+  cannot be run one by one outside the script today; a trial copy takes its tool paths from stubs with other names.
 
 ## Proving the memory test on the U200 first (needs Claw's say)
 
@@ -181,9 +205,15 @@ The test image is built for the U200 as well (four banks there too). Loading it 
 the standing image is put back:
 
 ```
-bin/card_arrival.sh u200 load-memtest pcie board ddr4
-bin/card_arrival.sh u200 restore                       # the standing image back: the one ~/measure1080/card_image.txt names
+cat ~/measure1080/card_image.txt                                # READ it: this is what restore will put back
+bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick   # the one-minute answer first
+bin/card_arrival.sh u200 ddr4                                   # then all 64 GB twice (the test image is still on the card)
+bin/card_arrival.sh u200 restore pcie                           # the image that file names back, and its link
 ```
+
+After every one of them: `sudo dmesg | tail` (the script reads the kernel log itself and ends the run on a fault
+line; read it all the same the first time a tool meets a card). If `load-memtest` or a later stage FAILS the test image
+stays on the card: `restore` is run by hand, unless the FAIL was a kernel fault or a programming run that did not end.
 
 (`~/measure1080/card_image.txt` is not touched by `load-memtest`: it keeps naming the decoder image that goes back.) A reason to do it beyond the proof: the U200's
 bank 1 reads ECC status 3 and a corrected-error count of 255 (saturated) under the standing image (read 2026-12-03).
@@ -192,4 +222,17 @@ fault; the memory test clears the counters and settles it.
 
 ## The images
 
-(The build results of the U250's decoder image and of the two test images are added here when they are routed.)
+Lines of `~/logs/u200-builds.log` (read 2026-12-04; an image is used only when its line says `rc=0` and `MET`):
+
+| image | what | line |
+|---|---|---|
+| `u250-mt-9a84dec` | U250 test image | `rc=0 WNS -0.009 TNS -0.009 failing 1 WHS 0.009 WPWS 0.000 NOT-MET` |
+| `u250-mtq-9a84dec` | its post-route repair: the U250 test image `load-memtest` picks | `rc=0 WNS 0.055 TNS 0.000 failing 0 WHS 0.009 WPWS 0.000 MET` |
+| `u200-mt-29e9807` | U200 test image (loaded on the U200 on 2026-12-03: `pcie`, `board` PASS) | `rc=0 WNS 0.019 TNS 0.000 failing 0 WHS 0.010 WPWS 0.000 MET` |
+| `u250-k4r90-29e9807` | U250 decoder, no placement boxes | `rc=0 WNS -0.062 TNS -0.158 failing 3 WHS 0.010 WPWS 0.000 NOT-MET` |
+| `u250-k4rb90-519f3b7` | U250 decoder with the boxes, 4K, 4 tile engines, 90 MHz, before packed 10-bit pictures and the unrolled transform | `rc=0 WNS 0.007 TNS 0.000 failing 0 WHS 0.010 WPWS 0.000 MET` |
+
+The U250 decoder image with the U200 standing image's options of 2026-12-04 (`--pk10 1 --itxu 1` added) is
+`u250-k4b790-<commit>`; its line is in the build log when it is routed. The images above were built from commits of
+this branch before it was rebased onto main (2026-12-04); those commits are kept by the branch `u250-pre-rebase`,
+which `card_measure.sh` and the soak need for an image's host software: it stays until those images are retired.
