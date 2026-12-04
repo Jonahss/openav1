@@ -40,9 +40,17 @@
 # /proc/sys/kernel/tainted): the machine is rebooted first. (2026-12-04: a kernel BUG in the xdma driver's worker,
 # brought on by this flow's own memtest.py, left the U200 off the PCIe bus and a later program.sh stuck in the kernel
 # for good; docs/u250-arrival.md.)
-# No stage can hang: board ends within 2 minutes, ddr4 within 11 minutes (--quick) or 2 h 12 min (the full run), by
+# No stage can hang: board ends within 2 minutes, ddr4 within 11 minutes (--quick) or 2 h 13 min (the full run), by
 # the tools' own limits (tools/host/memtest.py: 30 s a transfer, 600 / 7200 s a run) and a timeout around them here;
-# their lines appear as they are printed (python -u).
+# their lines appear as they are printed (python -u). The JTAG reading of stage jtag ends within 3 minutes, the
+# temperature sampler of watch / soak within its stage's time plus a margin, a programming run (load-memtest, restore)
+# within 5 minutes: one that has not ended by then is left behind, the stage FAILS and the run ends (on 2026-12-03 a
+# program.sh sat for good in the kernel's removal of the PCIe function; nothing can kill that, it can only be left).
+# Stage decoder is bin/card_measure.sh: its decodes have their own limits, its programming run has none.
+# A FAIL ends the run: the stages after it are not run (a card whose rails read wrong is not programmed, a card whose
+# memory fails is not soaked). To run one all the same, name it.
+# The soak stops decoding when the temperature watch stops: no sample for 90 s (the sampler died, JTAG stopped
+# answering) is a FAIL like a hot card, because a passive card is then decoding with nothing watching it.
 set -u
 W=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
@@ -68,7 +76,7 @@ command -v vivado > /dev/null || { echo "card_arrival: no vivado on the PATH"; e
 export PYTHONPATH=$W/tools:$W/tb:$W/tools/host
 echo "===== card_arrival $card:$stages   $(date -Is)   checkout $W at $(git rev-parse --short HEAD)   log $LOG"
 
-verdicts=""; failed=0
+verdicts=""; failed=0; stoprun=""     # stoprun: why no further stage may run whatever its kind (a fault, a run left behind)
 verdict() {   # verdict <stage> PASS|FAIL|SKIP <text>
     echo "STAGE $1: $2 $3"; verdicts="$verdicts$1=$2 "; [ "$2" = PASS ] || [ "$2" = SKIP ] || failed=1
 }
@@ -88,8 +96,9 @@ aer() {       # the three AER totals of the card's function: "cor N nonfatal N f
 between() { awk -v v="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(v + 0 >= lo && v + 0 <= hi) }'; }
 
 stage_jtag() {
-    local out id rd idcode want dna t vint vaux vbram why=""
-    out=$(fpga/u200/temp.sh --card "$card" --id -n 1 2>&1); echo "$out" | sed 's/^/read: /'
+    local out rc id rd idcode want dna t vint vaux vbram why=""
+    out=$(timeout -k 10 180 fpga/u200/temp.sh --card "$card" --id -n 1 2>&1); rc=$?; echo "$out" | sed 's/^/read: /'
+    [ $rc = 124 ] || [ $rc = 137 ] && { verdict jtag FAIL "fpga/u200/temp.sh did not end within 180 s and was stopped (hw_server or the JTAG cable does not answer)"; return; }
     id=$(echo "$out" | grep "^ID " | head -1); rd=$(echo "$out" | grep " temp " | head -1)
     [ -n "$id" ] || { verdict jtag FAIL "no $($C "$card" field part | cut -d- -f1) device on any JTAG cable (cable in the bracket's micro-USB? card powered? hw_server running?)"; return; }
     idcode=$(echo "$id" | sed -E 's/.* idcode ([0-9A-Fa-f]+) .*/\1/' | tr A-F a-f); want=$($C "$card" field idcode)
@@ -113,14 +122,26 @@ stage_jtag() {
     [ -z "$why" ] && verdict jtag PASS "IDCODE $idcode, $(echo $dna | wc -w) SLR DNAs read, $t C, VCCINT $vint VCCAUX $vaux VCCBRAM $vbram" || verdict jtag FAIL "$why"
 }
 
+program() {      # program <stage> <bitstream>: fpga/u200/program.sh under a time bound; its output in $pout, printed. Returns 1 (verdict given) when not programmed
+    local pf rc; pf=$(mktemp)
+    # to a file, not a pipe: a program.sh child stuck in the kernel would hold a pipe open for good
+    timeout -k 10 300 fpga/u200/program.sh --card "$card" "$2" > "$pf" 2>&1; rc=$?
+    pout=$(cat "$pf"); rm -f "$pf"; echo "$pout" | sed 's/^/read: /'
+    if [ $rc = 124 ] || [ $rc = 137 ]; then
+        stoprun="a programming run did not end"
+        verdict "$1" FAIL "fpga/u200/program.sh did not end within 300 s (it takes about 35) and was left behind. THE RUN ENDS HERE. Read where it is (ps, sudo cat /proc/<pid>/stack of its tee) before anything else; do not program, rescan or reload the driver: if it sits in the removal of the PCIe function, atium is rebooted first, with Jonah at the machine"
+        return 1
+    fi
+    echo "$pout" | grep -q PROGRAMMED || { verdict "$1" FAIL "the card was not programmed"; return 1; }
+}
+
 stage_load_memtest() {
-    local bit=${mbit:-$(newest memtest)} img out
+    local bit=${mbit:-$(newest memtest)} img
     [ -n "$bit" ] && [ -f "$bit" ] || { verdict load-memtest FAIL "no test image for the $card: none in ~/logs/u200-builds.log with rc=0 and MET, and no --memtest-bit (bin/image.sh <worktree> mt --card $card --design memtest)"; return; }
     img=$(basename $(dirname $(dirname $(dirname $(dirname $(readlink -f "$bit"))))))
     echo "read: test image $bit"; grep " $img rc=" ~/logs/u200-builds.log | tail -1 | sed 's/^/read: build log: /'
     echo "read: the decoder image to put back afterwards: $(cat "$($C "$card" image-file)" 2>/dev/null || echo "none recorded for the $card") ($($C "$card" image-file); bin/card_arrival.sh $card restore)"
-    out=$(fpga/u200/program.sh --card "$card" "$bit" 2>&1); echo "$out" | sed 's/^/read: /'
-    echo "$out" | grep -q PROGRAMMED || { verdict load-memtest FAIL "the card was not programmed"; return; }
+    program load-memtest "$bit" || return
     # (card.sh's image-file is not rewritten: it names the DECODER image card_measure.sh last kept on the card, which is
     # what goes back after the tests)
     if [ "$($C "$card" design 2>/dev/null)" = memtest ] && $C "$card" xdma memtest > /dev/null 2>&1; then
@@ -156,13 +177,12 @@ stage_pcie() {
 }
 
 stage_restore() {
-    local f img bit out; f=$($C "$card" image-file); img=$(cat "$f" 2>/dev/null)
+    local f img bit; f=$($C "$card" image-file); img=$(cat "$f" 2>/dev/null)
     [ -n "$img" ] || { verdict restore FAIL "$f names no image: nothing was kept on the $card by bin/card_measure.sh"; return; }
     bit=$HOME/openav1-synth/$img/sys_wrapper.bit
     [ -f "$bit" ] || { verdict restore FAIL "$f names $img, and $bit is not there"; return; }
     echo "read: $f names $img"; grep " $img rc=" ~/logs/u200-builds.log | tail -1 | sed 's/^/read: build log: /'
-    out=$(fpga/u200/program.sh --card "$card" "$bit" 2>&1); echo "$out" | sed 's/^/read: /'
-    echo "$out" | grep -q PROGRAMMED || { verdict restore FAIL "the card was not programmed"; return; }
+    program restore "$bit" || return
     [ "$($C "$card" design 2>/dev/null)" = decoder ] && verdict restore PASS "$img back on the $card, PCIe function $($C "$card" pci decoder) (stage pcie checks the link; bin/dec.sh or card_measure.sh a decode)" \
         || verdict restore FAIL "programmed, but no PCIe function with the decoder's subsystem id came up"
 }
@@ -206,11 +226,17 @@ stage_decoder() {
     else verdict decoder FAIL "not kept by bin/card_measure.sh: $(grep -E "NOT GOOD|restored|PF_CARD_ABORT" "$L" | tail -1 | cut -c1-160) ($L)"; fi
 }
 
-sample() {       # sample <csv> <stop file> <hot file>: temp.sh every 10 s into the CSV until the stop file exists; the hot file appears above --stop-c
+sample() {       # sample <csv> <stop file> <hot file> <seconds>: temp.sh every 10 s into the CSV until the stop file exists (or, a Vivado that no longer answers, until <seconds> have passed); the hot file appears above --stop-c
     echo "time,fpga_c,max_c,vccint,vccaux,vccbram" > "$1"
-    fpga/u200/temp.sh --card "$card" -n 0 -s 10 --stop-file "$2" 2>&1 | while read -r t cable dev _ c _ mx _ vi _ va _ vb; do
+    { echo $BASHPID > "$2.pid"; exec timeout -k 10 "$4" fpga/u200/temp.sh --card "$card" -n 0 -s 10 --stop-file "$2"; } 2>&1 | while read -r t cable dev _ c _ mx _ vi _ va _ vb; do
         case "$c" in [0-9]*) echo "$t,$c,$mx,$vi,$va,$vb" >> "$1"; awk -v c="$c" -v s="$stopc" 'BEGIN { exit !(c + 0 > s) }' && touch "$3";; *) echo "read: sampler: $t $cable $dev $c";; esac
     done
+}
+end_sample() {   # end_sample <sampler's pid> <stop file>: asks the sampler to end (the stop file), waits a minute, then stops its Vivado
+    local n=0; touch "$2"
+    while kill -0 "$1" 2>/dev/null && [ $n -lt 30 ]; do sleep 2; n=$((n + 1)); done
+    if kill -0 "$1" 2>/dev/null; then echo "read: sampler: still reading a minute after it was told to end: stopped"; kill "$(cat "$2.pid" 2>/dev/null)" 2>/dev/null; fi
+    wait "$1"; rm -f "$2" "$2.pid"
 }
 csv_summary() {  # the CSV's extremes in one line
     awk -F, 'NR > 1 { n++; if (n == 1 || $2 < lo) lo = $2; if ($2 > hi) hi = $2; if (n == 1 || $4 < vlo) vlo = $4; if ($4 > vhi) vhi = $4 }
@@ -219,19 +245,20 @@ csv_summary() {  # the CSV's extremes in one line
 
 stage_watch() {
     local csv=~/logs/arrival-$card-$(date +%F-%H%M)-watch.csv stop hot; stop=$(mktemp -u); hot=$(mktemp -u)
-    sample "$csv" "$stop" "$hot" & local sp=$!
+    sample "$csv" "$stop" "$hot" $(( watchmin * 60 + 120 )) & local sp=$!
     local end=$(( $(date +%s) + watchmin * 60 ))
     while [ $(date +%s) -lt $end ] && [ ! -e "$hot" ] && kill -0 $sp 2>/dev/null; do sleep 5; done
-    touch "$stop"; wait $sp; rm -f "$stop"
+    end_sample $sp "$stop"
     echo "read: $csv: $(csv_summary "$csv")"; tail -2 "$csv" | sed 's/^/read: /'
     if [ -e "$hot" ]; then rm -f "$hot"; verdict watch FAIL "FPGA above $stopc C with nothing running: the card is not being cooled"
     elif [ "$(wc -l < "$csv")" -lt 2 ]; then verdict watch FAIL "no reading (see the sampler lines above)"
+    elif [ "$(wc -l < "$csv")" -le $(( watchmin * 3 )) ]; then verdict watch FAIL "only $(( $(wc -l < "$csv") - 1 )) samples in $watchmin min (one every 10 s is expected): the sampler stopped reading (lines above); $(csv_summary "$csv")"
     else verdict watch PASS "$(csv_summary "$csv") over $watchmin min ($csv)"; fi
 }
 
 stage_soak() {
     need_design soak decoder || return
-    local img sha H xn xc csv stop hot sp end loops=0 bad="" clip ivf ref raw rc ni nd a0 a1 bdf dp
+    local img sha H xn xc csv stop hot sp end loops=0 bad="" blind="" clip ivf ref raw rc ni nd a0 a1 bdf dp
     img=$(cat "$($C "$card" image-file)" 2>/dev/null); sha=${img##*-}
     git rev-parse -q --verify "$sha^{commit}" > /dev/null || { verdict soak FAIL "$($C "$card" image-file) names '$img': its commit is not in this checkout, the image's host software cannot be taken"; return; }
     H=$(mktemp -d); git archive "$sha" tools tb | tar -x -C "$H"
@@ -240,26 +267,36 @@ stage_soak() {
     xn=$($C "$card" xdma decoder); xc=""; [ "$xn" = 0 ] || xc="--card $xn"; bdf=$($C "$card" pci decoder); a0=$(aer "$bdf")
     csv=~/logs/arrival-$card-$(date +%F-%H%M)-soak.csv; stop=$(mktemp -u); hot=$(mktemp -u)
     echo "read: image $img, host software of $sha, /dev/xdma${xn}_user, AER before: $a0; samples to $csv; stop above $stopc C"
-    sample "$csv" "$stop" "$hot" & sp=$!
+    # the sampler's own end: the soak's time, one more clip run (1800 s) and the making of a reference, with room
+    sample "$csv" "$stop" "$hot" $(( soakmin * 60 + 5400 )) & sp=$!
     end=$(( $(date +%s) + soakmin * 60 ))
     while [ $(date +%s) -lt $end ] && [ -z "$bad" ] && [ ! -e "$hot" ]; do
         for clip in 4thTTlsnjFo taras-YGehldC-PA; do
             ivf=~/measure4k/$clip.ivf; ref=~/measure4k/ref/$clip.yuv; raw=~/logs/arrival-$card-soak-$clip.log
             [ -f "$ref" ] || prefix-trace/bin/dav1d -q -i "$ivf" -o "$ref" --threads 1 --filmgrain 0 > /dev/null 2>&1
             ( export PYTHONPATH=$H/tools:$H/tb:$H/tools/host; exec timeout 1800 python $H/tools/host/decode.py "$ivf" $xc --max-bad 3 --ref "$ref" > "$raw" 2>&1 ) & dp=$!
-            while kill -0 $dp 2>/dev/null; do [ -e "$hot" ] && kill $dp 2>/dev/null; sleep 2; done
+            while kill -0 $dp 2>/dev/null; do
+                [ -e "$hot" ] && kill $dp 2>/dev/null
+                # the watch itself: a sample every 10 s (the first some 30 s after the start; the file is made at once)
+                if [ -z "$blind" ] && [ $(( $(date +%s) - $(stat -c %Y "$csv") )) -gt 90 ]; then
+                    blind="no temperature sample for $(( $(date +%s) - $(stat -c %Y "$csv") )) s"; kill $dp 2>/dev/null
+                fi
+                sleep 2
+            done
             wait $dp; rc=$?
             ni=$(grep -c "identical to the reference" "$raw"); nd=$(grep -E "shown #" "$raw" | grep -vc "identical to the reference")
             loops=$((loops + 1))
             echo "read: $(date +%H:%M:%S) loop $loops $clip: rc=$rc identical $ni other $nd; FPGA $(tail -1 "$csv" | cut -d, -f2) C"
             [ -e "$hot" ] && break
+            [ -n "$blind" ] && { bad="$blind"; break; }
             [ "$rc" = 0 ] && [ "$ni" -gt 0 ] && [ "$nd" = 0 ] || { bad="loop $loops $clip: rc=$rc identical $ni other $nd ($raw)"; break; }
             [ $(date +%s) -lt $end ] || break
         done
     done
-    touch "$stop"; wait $sp; rm -f "$stop"; rm -rf "$H"; a1=$(aer "$bdf")
+    end_sample $sp "$stop"; rm -rf "$H"; a1=$(aer "$bdf")
     echo "read: $csv: $(csv_summary "$csv"); AER after: $a1"
     if [ -e "$hot" ]; then rm -f "$hot"; verdict soak FAIL "stopped itself: FPGA above $stopc C after $loops clip runs ($(csv_summary "$csv")). The decoder is idle now; the card is still powered"
+    elif [ -n "$blind" ]; then verdict soak FAIL "the temperature watch stopped ($blind; sampler lines above, $csv) and the decoding was stopped with it after $loops clip runs: the card was not being watched. The decoder is idle now"
     elif [ -n "$bad" ]; then verdict soak FAIL "not bit-exact: $bad"
     elif [ "$a0" != "$a1" ]; then verdict soak FAIL "bit-exact over $loops clip runs, but PCIe errors were counted during the soak (before: $a0; after: $a1)"
     elif [ "$(wc -l < "$csv")" -lt $(( soakmin * 3 )) ]; then verdict soak FAIL "bit-exact over $loops clip runs, but only $(( $(wc -l < "$csv") - 1 )) temperature samples in $soakmin min: the watch was not running"
@@ -287,6 +324,12 @@ for s in $stages; do
     if [ -n "$new" ]; then
         echo "$new" | head -5 | cut -c1-220 | sed 's/^/read: kernel log: /'
         verdict "$s" FAIL "the kernel reported a fault during this stage (above, $(echo "$new" | wc -l) lines). THE RUN ENDS HERE: no further stage, nothing more programmed. Do not rescan, unload the driver or program a card: atium is rebooted first, with Jonah at the machine"
+        break
+    fi
+    [ -z "$stoprun" ] || break
+    if [ $failed = 1 ]; then
+        rest=${stages#*" $s"}
+        [ -z "$rest" ] || echo "read: stage $s failed: not run after it:$rest (name a stage to run it all the same)"
         break
     fi
 done
