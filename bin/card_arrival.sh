@@ -15,8 +15,9 @@
 #                 damaged edge connector shows as x8 or x4), AER error counters, the xdma driver bound, a register read
 #   board         the board beyond the FPGA's own monitor, through AMD's card management subsystem in the test image
 #                 (tools/host/cms.py): board rails and currents, board / DIMM temperatures, fan, serial number, MAC
-#   ddr4          all four DDR4 banks through the test image (tools/host/memtest.py): calibration, a quick pass, then
-#                 every byte of the 64 GB written and read back twice (pattern, complement), ECC counters
+#   ddr4          all four DDR4 banks through the test image (tools/host/memtest.py): calibration, each bank's size as
+#                 its addresses decode (FAIL unless --bank-gb, default 16: the U200 of atium has 8 a bank), a quick
+#                 pass, then every byte written and read back twice (pattern, complement), ECC counters
 #   decoder       the card's decoder image (bin/card_measure.sh programs it): the 1080p clips and the six 4K clips
 #                 bit-exact; then the pcie stage's link check again
 #   soak          the decoder looping 4K clips against their reference pictures for --soak-minutes (default 120), FPGA
@@ -29,7 +30,7 @@
 #                 idle baseline, or a look at the cooling. Not part of the default run
 #
 # Options: --memtest-bit FILE, --decoder-bit FILE (default: the card's newest image of that design in
-# ~/logs/u200-builds.log whose line says rc=0 and MET), --quick (ddr4: the quick pass only), --soak-minutes N,
+# ~/logs/u200-builds.log whose line says rc=0 and MET), --quick (ddr4: the quick pass only), --bank-gb N, --soak-minutes N,
 # --watch-minutes N, --stop-c N.
 # A stage that needs an image the card does not carry says so and FAILs; nothing is programmed but by load-memtest and
 # decoder. Every stage refuses (SKIP) while something else is using a card: a measurement, a decode, a programming run.
@@ -53,13 +54,13 @@
 # answering) is a FAIL like a hot card, because a passive card is then decoding with nothing watching it.
 set -u
 W=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--bank-gb N] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
 card=$1; shift
-stages=""; mbit=""; dbit=""; quick=0; soakmin=120; watchmin=5; stopc=85
+stages=""; mbit=""; dbit=""; quick=0; bgb=16; soakmin=120; watchmin=5; stopc=85
 while [ $# -gt 0 ]; do
     case "$1" in
         jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch) stages="$stages $1"; shift;;
-        --memtest-bit) mbit=$2; shift 2;; --decoder-bit) dbit=$2; shift 2;; --quick) quick=1; shift;;
+        --memtest-bit) mbit=$2; shift 2;; --decoder-bit) dbit=$2; shift 2;; --quick) quick=1; shift;; --bank-gb) bgb=$2; shift 2;;
         --soak-minutes) soakmin=$2; shift 2;; --watch-minutes) watchmin=$2; shift 2;; --stop-c) stopc=$2; shift 2;;
         *) echo "card_arrival.sh: unknown stage or option $1" >&2; exit 2;;
     esac
@@ -204,13 +205,13 @@ stage_board() {
 stage_ddr4() {
     need_design ddr4 memtest || return
     local n rc; n=$($C "$card" xdma memtest)
-    timeout 660 python -u tools/host/memtest.py --dev "$n" --quick | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
+    timeout 660 python -u tools/host/memtest.py --dev "$n" --bank-gb "$bgb" --quick | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
     [ "$rc" = 124 ] && { verdict ddr4 FAIL "the quick pass did not end within 660 s and was stopped (memtest.py's own limits should have ended it: say so)"; return; }
-    [ "$rc" = 0 ] || { verdict ddr4 FAIL "the quick pass (three 256 MB windows a bank) already fails: the bank lines above say which banks are sound"; return; }
-    [ $quick = 1 ] && { verdict ddr4 PASS "quick pass only (--quick): four banks calibrated, 3 x 256 MB a bank twice, no bad word, no corrected error"; return; }
-    timeout 7320 python -u tools/host/memtest.py --dev "$n" | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
+    [ "$rc" = 0 ] || { verdict ddr4 FAIL "the quick pass (three 256 MB windows a bank) already fails: the bank lines above say which banks are sound, and a 'size' line says when a bank is not $bgb GB (--bank-gb accepts another size)"; return; }
+    [ $quick = 1 ] && { verdict ddr4 PASS "quick pass only (--quick): four banks calibrated, each $bgb GB, 3 x 256 MB a bank twice, no bad word, no corrected error"; return; }
+    timeout 7320 python -u tools/host/memtest.py --dev "$n" --bank-gb "$bgb" | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
     [ "$rc" = 124 ] && { verdict ddr4 FAIL "the full run did not end within 7320 s and was stopped"; return; }
-    [ "$rc" = 0 ] && verdict ddr4 PASS "all four banks: every byte of 64 GB written and read back twice, no bad word, no corrected error" || verdict ddr4 FAIL "see the bank lines above: they name the sound banks, the first failing address and the differing bits (the decoder uses bank 1 alone today)"
+    [ "$rc" = 0 ] && verdict ddr4 PASS "all four banks, $bgb GB each: every byte written and read back twice, no bad word, no corrected error" || verdict ddr4 FAIL "see the bank lines above: they name the sound banks, the first failing address and the differing bits (the decoder uses bank 1 alone today)"
 }
 
 stage_decoder() {

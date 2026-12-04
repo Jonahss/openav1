@@ -145,10 +145,17 @@ temperatures, fan, serial number, MAC addresses, the controller's firmware versi
 - What cannot be had this way at all: the fan's speed (ours are not the card's), anything about the regulators
   beyond voltage and current, the flash contents.
 
-**ddr4** is the stage only this image can do (`tools/host/memtest.py`): the four calibration bits, then three 256 MB
-windows of each bank, then every byte of the 64 GB written with a pattern made from its address and read back, and
-again with the complement; the ECC counters before and after, because one stuck data bit is corrected by the
-72-bit code and would pass the compare. The last lines name the sound banks.
+**ddr4** is the stage only this image can do (`tools/host/memtest.py`): the four calibration bits, each bank's size
+as its addresses decode, then three 256 MB windows of each bank, then every byte written with a pattern made from its
+address and read back, and again with the complement; the ECC counters, because one stuck data bit is corrected by
+the 72-bit code and would pass the compare. The last lines name the sound banks.
+- A bank smaller than 16 GB (`bank n size: 8192 MB ... address bit 33 has no effect`): the DIMM in that socket is not
+  the board files' 16 GB single-rank part (an 8 GB one, or a two-rank one of which the controller selects one rank).
+  The memory there is tested and may be sound; the card has less memory than sold. `--bank-gb 8` accepts it. The
+  decoder uses 2 GB at 0x1000_0000 of bank 1 and does not notice.
+- The counters after the first pass's writes are printed and not judged (`ECC after the first writes (not judged)`):
+  the controller reads a cell before writing it and checks that read, and a cell nothing wrote since power-up fails
+  the check. What counts is what is counted after that.
 - A bank does not calibrate: a DIMM, its socket, or the FPGA's I/O bank. The DIMMs are ordinary RDIMMs in sockets
   (from memory): swap two and run again; if the fault moves with the stick it is a 16 GB RDIMM to replace.
 - Bad words or corrected errors on one bank: the same swap test.
@@ -199,6 +206,25 @@ The rules since:
   stage, made a real measurement of the U200 abort with "card busy" and two more refuse to start. The stage functions
   cannot be run one by one outside the script today; a trial copy takes its tool paths from stubs with other names.
 
+## What the U200 rehearsal of 2026-12-04 found
+
+`ddr4 --quick` failed in 15 s on all four banks, with no hang and no kernel fault. What was read, and what it was:
+- `33554432 bad words` a pass a bank, `first at 0x0 ... expected 0x0000000000000000, read 0x5fd29f05ffa53e0a`. That
+  word is the pattern of address 0x2_0000_0000: on every bank an address and the address 8 GB above it are one place.
+  The same numbers come out of `memtest.py` on a sparse file when address bit 33 is given no effect, and none when
+  it has (`test_memtest.py`). In simulation the controller as built, with AMD's model of the 16 GB part, keeps 0,
+  4, 8 and 12 GB apart (`bin/memtwin.sh direct`, `read check: 0 bad beats of 6`). The bit is the row address's top
+  one (A16; `ddr4_v2_2_ui_cmd.sv`, address order ROW_COLUMN_BANK_INTLV). So the U200's DIMMs answer as 8 GB: NOT
+  SEEN BY EYE: the labels on the four DIMMs say which part they are. The interconnect of the test image was not
+  simulated; its ports carry all 34 address bits.
+- `ECC after: status 0x3, corrected-error count 255 (first at controller address 0xff0010000000280f)`. The register
+  map was right (read from the controller's source in the build). Bit 44 of that address is the controller's
+  read-modify-write flag: the errors were counted on the reads it makes before writing, of cells never written. The
+  standing decoder image's `status 3, count 255` on bank 1 has this cause or the one given below (reads of memory
+  never written); either way it is not a fault of the memory.
+`memtest.py` now finds each bank's size first and tests that, and clears the counters after the first writes. For the
+U200 as it is: `--bank-gb 8`.
+
 ## Proving the memory test on the U200 first (needs Claw's say)
 
 The test image is built for the U200 as well (four banks there too). Loading it stops the decoder on the U200 until
@@ -206,8 +232,8 @@ the standing image is put back:
 
 ```
 cat ~/measure1080/card_image.txt                                # READ it: this is what restore will put back
-bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick   # the one-minute answer first
-bin/card_arrival.sh u200 ddr4                                   # then all 64 GB twice (the test image is still on the card)
+bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick --bank-gb 8   # the one-minute answer first (8: this U200's banks)
+bin/card_arrival.sh u200 ddr4 --bank-gb 8                       # then every byte twice (the test image is still on the card)
 bin/card_arrival.sh u200 restore pcie                           # the image that file names back, and its link
 ```
 
