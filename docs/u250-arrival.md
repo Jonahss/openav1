@@ -75,7 +75,7 @@ work, then the newcomer:
 ```
 source /opt/Xilinx/2025.2.1/Vivado/settings64.sh; nohup hw_server -s tcp::3121 > /dev/null 2>&1 &
 lspci -d 10ee: -nn                                     # what the two cards say before anything is loaded
-fpga/u200/program.sh --card u200 ~/openav1-synth/u200-k4r290q-574fe11/sys_wrapper.bit     # the standing image back
+bin/card_arrival.sh u200 restore                       # the standing image back: the one ~/measure1080/card_image.txt names
 bin/card_arrival.sh u250 jtag watch                    # 1: is it the right chip, is it cool while idle (5 min)
 bin/card_arrival.sh u250 load-memtest pcie board ddr4  # 2: test image; link, board health, 64 GB twice
 bin/card_arrival.sh u250 decoder                       # 3: the decoder image, 1080p + six 4K clips bit-exact
@@ -164,7 +164,7 @@ the standing image is put back:
 
 ```
 bin/card_arrival.sh u200 load-memtest pcie board ddr4
-fpga/u200/program.sh --card u200 ~/openav1-synth/u200-k4r290q-574fe11/sys_wrapper.bit     # the standing image back
+bin/card_arrival.sh u200 restore                       # the standing image back: the one ~/measure1080/card_image.txt names
 ```
 
 (`~/measure1080/card_image.txt` is not touched by `load-memtest`: it keeps naming the decoder image that goes back.) A reason to do it beyond the proof: the U200's

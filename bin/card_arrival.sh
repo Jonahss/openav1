@@ -22,6 +22,9 @@
 #   soak          the decoder looping 4K clips against their reference pictures for --soak-minutes (default 120), FPGA
 #                 temperature and rails every 10 s to a CSV; stops itself above --stop-c (default 85); PASS only if
 #                 every picture of every loop was identical
+#   restore       programs the decoder image the card carried before the tests: the one named in the card's image file
+#                 (fpga/u200/card.sh <card> image-file, written by bin/card_measure.sh when it keeps an image). Not
+#                 part of the default run (there, stage decoder puts a decoder image on the card)
 #   watch         temperature and rails every 10 s for --watch-minutes (default 5) with nothing started on the card: the
 #                 idle baseline, or a look at the cooling. Not part of the default run
 #
@@ -31,14 +34,17 @@
 # A stage that needs an image the card does not carry says so and FAILs; nothing is programmed but by load-memtest and
 # decoder. Every stage refuses (SKIP) while something else is using a card: a measurement, a decode, a programming run.
 # Read-only stages (safe on a card in use by nobody, whatever its image): jtag, pcie, watch.
+# No stage can hang: board ends within 2 minutes, ddr4 within 11 minutes (--quick) or 2 h 12 min (the full run), by
+# the tools' own limits (tools/host/memtest.py: 30 s a transfer, 600 / 7200 s a run) and a timeout around them here;
+# their lines appear as they are printed (python -u).
 set -u
 W=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
 card=$1; shift
 stages=""; mbit=""; dbit=""; quick=0; soakmin=120; watchmin=5; stopc=85
 while [ $# -gt 0 ]; do
     case "$1" in
-        jtag|load-memtest|pcie|board|ddr4|decoder|soak|watch) stages="$stages $1"; shift;;
+        jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch) stages="$stages $1"; shift;;
         --memtest-bit) mbit=$2; shift 2;; --decoder-bit) dbit=$2; shift 2;; --quick) quick=1; shift;;
         --soak-minutes) soakmin=$2; shift 2;; --watch-minutes) watchmin=$2; shift 2;; --stop-c) stopc=$2; shift 2;;
         *) echo "card_arrival.sh: unknown stage or option $1" >&2; exit 2;;
@@ -106,6 +112,7 @@ stage_load_memtest() {
     [ -n "$bit" ] && [ -f "$bit" ] || { verdict load-memtest FAIL "no test image for the $card: none in ~/logs/u200-builds.log with rc=0 and MET, and no --memtest-bit (bin/image.sh <worktree> mt --card $card --design memtest)"; return; }
     img=$(basename $(dirname $(dirname $(dirname $(dirname $(readlink -f "$bit"))))))
     echo "read: test image $bit"; grep " $img rc=" ~/logs/u200-builds.log | tail -1 | sed 's/^/read: build log: /'
+    echo "read: the decoder image to put back afterwards: $(cat "$($C "$card" image-file)" 2>/dev/null || echo "none recorded for the $card") ($($C "$card" image-file); bin/card_arrival.sh $card restore)"
     out=$(fpga/u200/program.sh --card "$card" "$bit" 2>&1); echo "$out" | sed 's/^/read: /'
     echo "$out" | grep -q PROGRAMMED || { verdict load-memtest FAIL "the card was not programmed"; return; }
     # (card.sh's image-file is not rewritten: it names the DECODER image card_measure.sh last kept on the card, which is
@@ -142,6 +149,18 @@ stage_pcie() {
     [ -z "$why" ] && verdict pcie PASS "x16 at 8 GT/s, xdma bound, register read $word ($design image)" || verdict pcie FAIL "$why"
 }
 
+stage_restore() {
+    local f img bit out; f=$($C "$card" image-file); img=$(cat "$f" 2>/dev/null)
+    [ -n "$img" ] || { verdict restore FAIL "$f names no image: nothing was kept on the $card by bin/card_measure.sh"; return; }
+    bit=$HOME/openav1-synth/$img/sys_wrapper.bit
+    [ -f "$bit" ] || { verdict restore FAIL "$f names $img, and $bit is not there"; return; }
+    echo "read: $f names $img"; grep " $img rc=" ~/logs/u200-builds.log | tail -1 | sed 's/^/read: build log: /'
+    out=$(fpga/u200/program.sh --card "$card" "$bit" 2>&1); echo "$out" | sed 's/^/read: /'
+    echo "$out" | grep -q PROGRAMMED || { verdict restore FAIL "the card was not programmed"; return; }
+    [ "$($C "$card" design 2>/dev/null)" = decoder ] && verdict restore PASS "$img back on the $card, PCIe function $($C "$card" pci decoder) (stage pcie checks the link; bin/dec.sh or card_measure.sh a decode)" \
+        || verdict restore FAIL "programmed, but no PCIe function with the decoder's subsystem id came up"
+}
+
 need_design() {  # need_design <stage> <design>: the card must carry that image
     local have; have=$($C "$card" design 2>/dev/null)
     [ "$have" = "$2" ] && return 0
@@ -151,17 +170,20 @@ need_design() {  # need_design <stage> <design>: the card must carry that image
 stage_board() {
     need_design board memtest || return
     local n rc; n=$($C "$card" xdma memtest)
-    python tools/host/cms.py --dev "$n" --check | sed 's/^/read: /'; rc=${PIPESTATUS[0]}
+    timeout 120 python -u tools/host/cms.py --dev "$n" --check | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
+    [ "$rc" = 124 ] && { verdict board FAIL "tools/host/cms.py did not end within 120 s and was stopped"; return; }
     [ "$rc" = 0 ] && verdict board PASS "the satellite controller answers; rails, temperatures and board information above" || verdict board FAIL "tools/host/cms.py --check: see the last line above (if the subsystem does not answer at all, nothing of the board's own health can be had: the FPGA monitor of stage jtag is then all there is)"
 }
 
 stage_ddr4() {
     need_design ddr4 memtest || return
     local n rc; n=$($C "$card" xdma memtest)
-    python tools/host/memtest.py --dev "$n" --quick | sed 's/^/read: /'; rc=${PIPESTATUS[0]}
+    timeout 660 python -u tools/host/memtest.py --dev "$n" --quick | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
+    [ "$rc" = 124 ] && { verdict ddr4 FAIL "the quick pass did not end within 660 s and was stopped (memtest.py's own limits should have ended it: say so)"; return; }
     [ "$rc" = 0 ] || { verdict ddr4 FAIL "the quick pass (three 256 MB windows a bank) already fails: the bank lines above say which banks are sound"; return; }
     [ $quick = 1 ] && { verdict ddr4 PASS "quick pass only (--quick): four banks calibrated, 3 x 256 MB a bank twice, no bad word, no corrected error"; return; }
-    python tools/host/memtest.py --dev "$n" | sed 's/^/read: /'; rc=${PIPESTATUS[0]}
+    timeout 7320 python -u tools/host/memtest.py --dev "$n" | sed -u 's/^/read: /'; rc=${PIPESTATUS[0]}
+    [ "$rc" = 124 ] && { verdict ddr4 FAIL "the full run did not end within 7320 s and was stopped"; return; }
     [ "$rc" = 0 ] && verdict ddr4 PASS "all four banks: every byte of 64 GB written and read back twice, no bad word, no corrected error" || verdict ddr4 FAIL "see the bank lines above: they name the sound banks, the first failing address and the differing bits (the decoder uses bank 1 alone today)"
 }
 
@@ -242,7 +264,7 @@ for s in $stages; do
     echo "----- stage $s   $(date -Is)"
     b=$(busy)
     if [ -n "$b" ]; then echo "read: in use: $b"; verdict "$s" SKIP "a card is in use (above): not touched; run the stage again when it is free"; continue; fi
-    case "$s" in jtag) stage_jtag;; load-memtest) stage_load_memtest;; pcie) stage_pcie;; board) stage_board;; ddr4) stage_ddr4;; decoder) stage_decoder;; soak) stage_soak;; watch) stage_watch;; esac
+    case "$s" in jtag) stage_jtag;; load-memtest) stage_load_memtest;; pcie) stage_pcie;; board) stage_board;; ddr4) stage_ddr4;; decoder) stage_decoder;; soak) stage_soak;; restore) stage_restore;; watch) stage_watch;; esac
 done
 echo "===== card_arrival $card: $verdicts  $(date -Is)"
 [ $failed = 0 ] && case "$verdicts" in *SKIP*) echo "ARRIVAL $card: INCOMPLETE (a stage was skipped)"; exit 3;; *) echo "ARRIVAL $card: PASS (the stages run)";; esac || { echo "ARRIVAL $card: FAIL"; exit 1; }

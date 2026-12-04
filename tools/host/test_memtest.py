@@ -7,12 +7,18 @@ one), a bank that did not calibrate, corrected ECC errors, the decoder's image i
 import os
 import sys
 import tempfile
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import memtest  # noqa: E402
 
 memtest.BANK_BYTES = 64 << 20
 CHUNK, PIECE = 8 << 20, 1 << 20
+
+
+def guard():
+    return memtest.Guard(30, 600)
 
 
 class Regs:
@@ -67,14 +73,14 @@ def test_a_flipped_bit_is_found_with_its_address():
         prefix, _, h2c, c2h = fake(tmp)
         bank = memtest.Bank(1)
         base = memtest.BANK_BYTES
-        memtest.write_range(h2c, bank, base, memtest.BANK_BYTES, False, CHUNK, PIECE)
+        memtest.write_range(guard(), h2c, bank, base, memtest.BANK_BYTES, False, CHUNK, PIECE)
         at = base + (37 << 20) + 0x1238
         with open(prefix + "_h2c_0", "r+b") as f:
             f.seek(at + 5)
             byte = f.read(1)[0]
             f.seek(at + 5)
             f.write(bytes([byte ^ 0x10]))
-        memtest.read_range(c2h, bank, base, memtest.BANK_BYTES, False, CHUNK, PIECE)
+        memtest.read_range(guard(), c2h, bank, base, memtest.BANK_BYTES, False, CHUNK, PIECE)
         assert bank.bad_words == 1 and bank.first[0] == at and bank.first[1] ^ bank.first[2] == 0x10 << 40
         lines = []
         assert not memtest.report([bank], out=lines.append)
@@ -85,13 +91,13 @@ def test_two_megabytes_that_are_one_are_found():
     with tempfile.TemporaryDirectory() as tmp:
         prefix, _, h2c, c2h = fake(tmp)
         bank = memtest.Bank(0)
-        memtest.write_range(h2c, bank, 0, memtest.BANK_BYTES, False, CHUNK, PIECE)
+        memtest.write_range(guard(), h2c, bank, 0, memtest.BANK_BYTES, False, CHUNK, PIECE)
         with open(prefix + "_h2c_0", "r+b") as f:      # address bit 20 not decoded: megabyte 3 holds what megabyte 2 was sent
             f.seek(2 << 20)
             mb = f.read(1 << 20)
             f.seek(3 << 20)
             f.write(mb)
-        memtest.read_range(c2h, bank, 0, memtest.BANK_BYTES, False, CHUNK, PIECE)
+        memtest.read_range(guard(), c2h, bank, 0, memtest.BANK_BYTES, False, CHUNK, PIECE)
         assert bank.bad_words == (1 << 20) // 8 and bank.first[0] == 3 << 20
 
 
@@ -142,6 +148,47 @@ def test_the_decoder_image_is_refused():
         else:
             raise AssertionError("ran on the decoder's image")
 
+
+def test_a_read_that_never_returns_is_a_fail_not_a_hang():
+    """The first read of bank 1 blocks for ever (the U200 rehearsal of 2026-12-04, where it was the driver): the run
+    ends within the transfer limit, bank 1 names the address, the banks after it are reported as not tested, and
+    bank 0, read before it, keeps its result."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        real = memtest.PREAD
+
+        def pread(fd, n, off):
+            if off >= memtest.BANK_BYTES:
+                threading.Event().wait()
+            return real(fd, n, off)
+        memtest.PREAD = pread
+        try:
+            lines = []
+            t0 = time.monotonic()
+            res = memtest.run(regs, h2c, c2h, [0, 1, 2, 3], passes=1, chunk=CHUNK, piece=PIECE, out=lines.append, xfer_s=0.5)
+            took = time.monotonic() - t0
+        finally:
+            memtest.PREAD = real
+        assert took < 20, took
+        assert not memtest.report(res, out=lines.append)
+        assert f"the read of bank 1 at 0x{memtest.BANK_BYTES:x} did not return within 0.5 s" in res[1].error, res[1].error
+        assert all("not done" in r.error and "bank 1" in r.error for r in res[2:]), [r.error for r in res]
+        assert res[0].error is None and res[0].rd_bytes == memtest.BANK_BYTES and res[0].bad_words == 0
+
+
+def test_the_run_stops_at_its_time_bound():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        lines = []
+        res = memtest.run(regs, h2c, c2h, [0, 1, 2, 3], chunk=CHUNK, piece=PIECE, out=lines.append, max_s=0.0)
+        assert not memtest.report(res, out=lines.append)
+        assert all("time bound" in r.error for r in res), [r.error for r in res]
+
+
+def test_no_vectored_read_or_write_reaches_the_driver():
+    """preadv / readv / pwritev / writev go through the xdma driver's asynchronous path: a kernel BUG when synchronous."""
+    src = open(memtest.__file__).read().split('"""', 2)[2]
+    assert not any(f"os.{f}(" in src for f in ("preadv", "readv", "pwritev", "writev"))
 
 if __name__ == "__main__":
     n = 0
