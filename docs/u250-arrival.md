@@ -24,9 +24,9 @@ Where a fact comes from is said beside it. "Read" means read from Vivado 2025.2.
 | temperature limits | | warning 88 C, critical 97 C, the satellite controller cuts power at 107 C | data sheet, as noted on 2026-11-29 |
 
 On both cards the decoder's DDR4 bank (bank 1) and the PCIe block are in SLR1, so the decoder's shell is the same
-design. The U200's placement boxes (`pcie_pblock.xdc`) are its own clock regions and are NOT used on the U250: the
-first U250 image is placed freely, and a box is drawn only from a routed placement that shows it is needed (the
-U200's first box sat on the DDR4 controller and cost three timing misses).
+design. Each card has its own placement boxes, in its own clock regions (`cards.txt`): the U200's
+are `pcie_pblock.xdc`; the U250's, `pcie_pblock_u250.xdc`, were drawn from its first routed image, which was placed
+freely, put most of XDMA in SLR0 and missed by 0.062 ns on three paths into the PCIe block across the SLR boundary.
 
 ## Before the card arrives (done, 2026-12-03)
 
