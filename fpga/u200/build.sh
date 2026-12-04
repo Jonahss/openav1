@@ -10,7 +10,7 @@
 # only on the command line (nothing is read from the caller's environment: on 2026-11-17 two images were built with
 # a setting left in a shell):
 #   --card u200     the Alveo card, a line of fpga/u200/cards.txt: u200 (xcu200, in atium since October) or u250 (xcu250:
-#                   the same shell from AMD's au250 board files, no placement boxes yet). Output in
+#                   the same shell from AMD's au250 board files, its own placement boxes). Output in
 #                   ~/openav1-synth/<card>-<tag>/; the configuration line names the card when it is not the U200
 #   --design decoder   or memtest: the card's test image instead of the decoder (memtest.tcl: all four DDR4 banks behind
 #                   XDMA, their calibration bits, AMD's card management subsystem; docs/u250-arrival.md). Of the options
