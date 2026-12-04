@@ -157,6 +157,24 @@ PASS: every picture of every loop identical, no stop, no PCIe error counted.
 - A mismatch after an hour that was not there at the start: marginal timing when hot, or memory; the log says which
   loop and which clip.
 
+## The incident of 2026-12-03/04: only pread and pwrite on an xdma device
+
+The first rehearsal of the memory test on the U200 ended with the card off the PCIe bus until a reboot. The first
+version of `tools/host/memtest.py` read with `os.preadv`. The xdma driver (2025.2.0) serves vectored calls (`preadv`,
+`readv`, `pwritev`, `writev`) through its asynchronous path, and for a synchronous call that is a kernel BUG
+(`kernel BUG at fs/read_write.c:732!`, `do_iter_readv_writev`): the reading thread is killed inside the kernel, the
+driver's worker then faults too (`engine_service_work`, `async_io_handler`), later transfers time out
+(`xdma_xfer_submit ... timed out`), and a `program.sh` after that hung for good in the removal of the PCIe function.
+The tool's unit test ran on ordinary files, where `preadv` works.
+
+The rules since:
+- Host tools reach an xdma device with `os.pread` / `os.pwrite` only (`tools/host/xdma.py` always did). A test in
+  `tools/host/test_memtest.py` fails if any file under `tools/host` calls a vectored one.
+- After ANY kernel fault in the driver, atium is rebooted (with Jonah there) before another card run: no rescan, no
+  driver reload, no programming in between. `bin/card_arrival.sh` reads the kernel log before the first stage and
+  after every stage, ends the run at the first new fault line, and does not start on a kernel that has had a fault.
+- `memtest.py` cannot hang whatever the cause: 30 s a transfer, 600 s (quick) or 7200 s a run.
+
 ## Proving the memory test on the U200 first (needs Claw's say)
 
 The test image is built for the U200 as well (four banks there too). Loading it stops the decoder on the U200 until

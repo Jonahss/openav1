@@ -185,10 +185,24 @@ def test_the_run_stops_at_its_time_bound():
         assert all("time bound" in r.error for r in res), [r.error for r in res]
 
 
-def test_no_vectored_read_or_write_reaches_the_driver():
-    """preadv / readv / pwritev / writev go through the xdma driver's asynchronous path: a kernel BUG when synchronous."""
-    src = open(memtest.__file__).read().split('"""', 2)[2]
-    assert not any(f"os.{f}(" in src for f in ("preadv", "readv", "pwritev", "writev"))
+def test_no_vectored_read_or_write_in_tools_host():
+    """preadv / readv / pwritev / writev go through the xdma driver's asynchronous path: a kernel BUG when the call is
+    synchronous (2026-12-04, three on atium, the U200 off the bus after them). No file under tools/host may call one."""
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    call = re.compile(r"\b(preadv2?|pwritev2?|readv|writev)\s*\(")
+    found = []
+    for d, _, names in os.walk(here):
+        for n in names:
+            p = os.path.join(d, n)
+            if n.endswith((".pyc", ".so", ".o")) or os.path.samefile(p, __file__):
+                continue
+            try:
+                text = open(p, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            found += [f"{os.path.relpath(p, here)}:{k + 1}: {ln.strip()[:80]}" for k, ln in enumerate(text.splitlines()) if call.search(ln)]
+    assert not found, found
 
 if __name__ == "__main__":
     n = 0

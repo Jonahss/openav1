@@ -34,6 +34,12 @@
 # A stage that needs an image the card does not carry says so and FAILs; nothing is programmed but by load-memtest and
 # decoder. Every stage refuses (SKIP) while something else is using a card: a measurement, a decode, a programming run.
 # Read-only stages (safe on a card in use by nobody, whatever its image): jtag, pcie, watch.
+# The kernel log is read (sudo -n dmesg) before the first stage and after every stage: a new line matching
+# "kernel BUG|Oops|BUG:|xdma.*timed out" FAILS that stage with the line quoted and ENDS the run: no later stage, nothing
+# programmed. And nothing starts at all on a kernel that has already had a fault (the D bit, 128, of
+# /proc/sys/kernel/tainted): the machine is rebooted first. (2026-12-04: a kernel BUG in the xdma driver's worker,
+# brought on by this flow's own memtest.py, left the U200 off the PCIe bus and a later program.sh stuck in the kernel
+# for good; docs/u250-arrival.md.)
 # No stage can hang: board ends within 2 minutes, ddr4 within 11 minutes (--quick) or 2 h 12 min (the full run), by
 # the tools' own limits (tools/host/memtest.py: 30 s a transfer, 600 / 7200 s a run) and a timeout around them here;
 # their lines appear as they are printed (python -u).
@@ -260,11 +266,29 @@ stage_soak() {
     else verdict soak PASS "$loops clip runs in $soakmin min, every picture identical; $(csv_summary "$csv") ($csv)"; fi
 }
 
+KPAT='kernel BUG|Oops|BUG:|xdma.*timed out'
+klog() { sudo -n dmesg 2> /dev/null | grep -E "$KPAT"; return ${PIPESTATUS[0]}; }     # the fault lines of the kernel log; status: dmesg's
+taint=$(cat /proc/sys/kernel/tainted)
+if [ $(( taint & 128 )) != 0 ]; then
+    echo "read: /proc/sys/kernel/tainted = $taint: the D bit (128) is set, this kernel has had a fault (BUG / Oops) since it booted"
+    klog | tail -3 | cut -c1-200 | sed 's/^/read: kernel log: /'
+    echo "ARRIVAL $card: NOT STARTED: atium needs a reboot (with Jonah at the machine) before any card run"; exit 2
+fi
+K0=$(mktemp); K1=$(mktemp); trap 'rm -f "$K0" "$K1"' EXIT
+klog > "$K0" || { echo "ARRIVAL $card: NOT STARTED: the kernel log cannot be read (sudo -n dmesg)"; exit 2; }
+echo "read: kernel not tainted by a fault (tainted = $taint), $(wc -l < "$K0") earlier fault lines in the kernel log"
 for s in $stages; do
     echo "----- stage $s   $(date -Is)"
     b=$(busy)
     if [ -n "$b" ]; then echo "read: in use: $b"; verdict "$s" SKIP "a card is in use (above): not touched; run the stage again when it is free"; continue; fi
     case "$s" in jtag) stage_jtag;; load-memtest) stage_load_memtest;; pcie) stage_pcie;; board) stage_board;; ddr4) stage_ddr4;; decoder) stage_decoder;; soak) stage_soak;; restore) stage_restore;; watch) stage_watch;; esac
+    klog > "$K1" || { verdict "$s" FAIL "the kernel log could not be read after the stage (sudo -n dmesg)"; break; }
+    new=$(grep -vxFf "$K0" "$K1")
+    if [ -n "$new" ]; then
+        echo "$new" | head -5 | cut -c1-220 | sed 's/^/read: kernel log: /'
+        verdict "$s" FAIL "the kernel reported a fault during this stage (above, $(echo "$new" | wc -l) lines). THE RUN ENDS HERE: no further stage, nothing more programmed. Do not rescan, unload the driver or program a card: atium is rebooted first, with Jonah at the machine"
+        break
+    fi
 done
 echo "===== card_arrival $card: $verdicts  $(date -Is)"
 [ $failed = 0 ] && case "$verdicts" in *SKIP*) echo "ARRIVAL $card: INCOMPLETE (a stage was skipped)"; exit 3;; *) echo "ARRIVAL $card: PASS (the stages run)";; esac || { echo "ARRIVAL $card: FAIL"; exit 1; }
