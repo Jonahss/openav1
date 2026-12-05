@@ -1,18 +1,26 @@
-// openav1 — intra predictor (AV1 spec 7.11.2), four pixels per clock.
+// openav1 — intra predictor (AV1 spec 7.11.2), NL pixels per clock (docs/intra-throughput.md, K60-172).
 //
-// The caller loads the prepared edges (AboveRow[0..w+h-1], LeftCol[0..w+h-1], top-left) through
-// the edge write port, sets the parameters and pulses start (both taken one cycle late, see the port register). The block then
+// The caller sets log2w / log2h, loads the prepared edges (AboveRow[0..w+h-1], LeftCol[0..w+h-1], top-left) through
+// the edge write port, each side from index 0 upwards, sets the other parameters and pulses start (writes and start
+// are taken one cycle late, see the port register). The block then
 //   1. runs the spec's edge preparation passes in place for directional modes
 //      (filter corner, intra edge filter per side, 2x upsampling per side),
-//   2. for DC, sums the available edges eight per clock and divides in one cycle,
-//   3. emits pred[i][j] in raster order, four pixels per clock (an aligned group of columns), with (x, y) of
-//      the group's first pixel alongside.
+//   2. for DC, divides the edge sums in one cycle (the sums of AboveRow[0..w-1] and LeftCol[0..h-1] are formed while
+//      the edges are written: that is why log2w / log2h must hold from the first edge write on),
+//   3. emits pred[i][j] in raster order, a group of columns per clock, positioned in the picture's aligned run of 16
+//      samples (out_pix16 / out_be16; run_off = the block's x within its run, in groups of 4), with (x, y) of the
+//      group's first pixel alongside. A group is NL pixels (NL = 4 or 8 interpolating lanes); 16 for the modes that
+//      are constant along a row (DC, H_PRED at 180 degrees); 2 NL for V_PRED at 90 degrees in blocks at least that
+//      wide (a lane's two above-row reads); 4 for filter-intra (one 4x2 patch per two clocks, as before).
+// R_IP_W of recon_top = 5 + setup + rows * ceil(w / group): start seen, start register, S_SETUP, the pixels,
+// S_DRAIN (done is raised with the last group). setup: DC with an edge 1; a directional mode's edge passes as before.
 //
 // Edge storage: A[] = AboveRow, L[] = LeftCol, indexed -2 .. 257 (index -1 holds the top-left
 // sample of that side, exactly like the spec's two arrays; upsampling may rewrite it).
 // Filter-intra keeps its own copy of the emitted pixels (max 32x32) for the recursion.
 module ipred #(
-    parameter int PW = 12                    // pixel width (covers 8/10/12-bit)
+    parameter int PW = 12,                   // pixel width (covers 8/10/12-bit)
+    parameter int NL = 4                     // pixel lanes of S_PIX: 4 or 8 (each: two edge reads per side, the products)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -31,8 +39,9 @@ module ipred #(
     input  logic          use_filter_intra,
     input  logic [2:0]    filter_intra_mode,
     input  logic signed [2:0] angle_delta,  // -3..3
-    input  logic [2:0]    log2w,
+    input  logic [2:0]    log2w,            // (these two also while the edges are written: the DC sums)
     input  logic [2:0]    log2h,
+    input  logic [1:0]    run_off,          // the block's x within its aligned run of 16 samples, / 4 (0 for w >= 16)
     input  logic [3:0]    bit_depth,
     input  logic          have_left,
     input  logic          have_above,
@@ -47,7 +56,8 @@ module ipred #(
     output logic          out_valid,
     output logic [5:0]    out_x,
     output logic [5:0]    out_y,
-    output logic [4*PW-1:0] out_pix4       // pixels (out_x .. out_x+3, out_y), lane l at [l*PW +: PW]
+    output logic [16*PW-1:0] out_pix16,     // the run of 16 samples that holds the group: sample m at [m*PW +: PW],
+    output logic [15:0]   out_be16          // valid where out_be16[m]: pixels (out_x .., out_y) from m = 4 run_off + (out_x & 15)
 );
     localparam int EOFF = 2;                 // edge index k is stored at k + EOFF
     localparam int ESZ  = 260;               // -2 .. 257
@@ -86,7 +96,7 @@ module ipred #(
     // Edge read ports: NRP per side. Every port is read every clock at the address the sequencer state puts on it
     // (rp_addr, below); each consumer takes its values from its own ports. Reading the banks through a function
     // from many sites let Vivado merge the reads onto shared ports, and the netlist read zeros (LESSONS 2026-10-11).
-    localparam int NRP = 8;
+    localparam int NRP = 2 * NL;
     logic signed [9:0] rpA_a [NRP], rpL_a [NRP];        // edge index -2 .. 257
     logic [9:0]        rp_eA [NRP], rp_eL [NRP];        // + EOFF: bank = [1:0], bank address = [8:2]
     logic [PW-1:0]     rpA_d [NRP], rpL_d [NRP];
@@ -177,27 +187,40 @@ module ipred #(
     // dx/dy are derived as the block starts (S_IDLE) and the registers loaded in S_SETUP, so they are valid from
     // the first S_PIX cycle with no bypass mux in the address path.
     logic [16:0] idx_i_r;
-    logic [16:0] idx_j_r [4];
+    logic [16:0] idx_j_r [NL];
     logic [5:0]    px, py;
+    logic [1:0]  l_roff;
+    // The group of a clock, from the latched parameters (valid from S_SETUP on) and registered in S_SETUP for the
+    // stepping: its size as a shift (4, 8 or 16 pixels), whether it is V_PRED's double group (lanes NL .. 2 NL - 1
+    // from each lane's second above-row read), the lane index mask (lanes beyond a 4-wide row or a filter-intra patch
+    // row repeat lanes 0..3, so that every sample of the run of 16 is one lane's output whatever the block's offset),
+    // and the samples a group holds (the row's width if that is less).
+    logic [2:0]  gl_c, gl_r;
+    logic        vw_c, vw_r;
+    logic [2:0]  lm_c, lm_r;
+    logic [4:0]  gn_c, gn_r;
     // The position after this one (the S_PIX / S_FI2 stepping: four lanes along the row, then the next row), used
     // both for the register updates and for the edge-read address lookahead below.
     logic        nx_row_end;
     logic [5:0]  nx_px, nx_py;
     logic [16:0] nx_idx_i;
-    logic [16:0] nx_idx_j [4];
+    logic [16:0] nx_idx_j [NL];
+    function automatic int lj(input int l, input logic [2:0] lm);       // the column (within the group) lane l computes
+        lj = l & int'(lm);
+    endfunction
     always_comb begin
-        nx_row_end = (px + 7'd4 >= w);
-        nx_px = nx_row_end ? 6'd0 : px + 6'd4;
+        nx_row_end = (7'(px) + (7'd1 << gl_r) >= w);
+        nx_px = nx_row_end ? 6'd0 : 6'(px + (6'd1 << gl_r));
         nx_py = nx_row_end ? py + 6'd1 : py;
         nx_idx_i = nx_row_end ? idx_i_r + 17'(dx) : idx_i_r;
-        for (int l = 0; l < 4; l++) nx_idx_j[l] = nx_row_end ? 17'((l + 1) * int'(dy)) : idx_j_r[l] + (17'(dy) << 2);
+        for (int l = 0; l < NL; l++) nx_idx_j[l] = nx_row_end ? 17'((lj(l, lm_r) + 1) * int'(dy)) : idx_j_r[l] + (17'(dy) << gl_r);
     end
     // Edge-read address lookahead: the S_PIX read addresses of a position are computed the cycle before, from
     // the next-position values (in S_PIX) or from the current position (any other state, so the first S_PIX
     // cycle finds its addresses ready), into registers. The index -> address arithmetic (shifts, the Z1 limit
     // compare, the mode mux) then no longer sits in front of the edge RAMs' high-fanout address pins, which
     // was 8 ns of routing at 100 MHz in the placed core build.
-    logic signed [9:0] la_a0 [4], la_a1 [4], la_l0 [4], la_l1 [4];
+    logic signed [9:0] la_a0 [NL], la_a1 [NL], la_l0 [NL], la_l1 [NL];
     // Z1's edge limit (w+h-1) << up_a is constant over a block: registered (it was computed in front of the
     // edge-RAM address compare every cycle; w, h, up_a are stable at least a cycle before the first S_PIX).
     logic [9:0]  maxb_r;
@@ -205,6 +228,15 @@ module ipred #(
     logic [PW-1:0] pix_max;
     assign pix_max = PW'((1 << l_bd) - 1);
     wire is_dir = !l_fi && (l_mode >= 4'd1) && (l_mode <= 4'd8);
+    always_comb begin
+        vw_c = is_dir && (p_angle == 9'd90) && (w >= 7'(2 * NL));
+        if (l_fi) gl_c = 3'd2;
+        else if (l_mode == DC_PRED || (is_dir && p_angle == 9'd180)) gl_c = 3'd4;
+        else if (vw_c) gl_c = 3'($clog2(2 * NL));
+        else gl_c = 3'($clog2(NL));
+        lm_c = (l_fi || w == 7'd4) ? 3'd3 : 3'(NL - 1);
+        gn_c = (w < (7'd1 << gl_c)) ? 5'(w) : 5'd1 << gl_c;
+    end
 
     // ------------------------------------------------------------------ tables (spec)
     function automatic logic [8:0] mode_to_angle(input logic [3:0] m);
@@ -315,7 +347,7 @@ module ipred #(
 
     // ------------------------------------------------------------------ control state
     typedef enum logic [3:0] {
-        S_IDLE, S_SETUP, S_CORNER, S_EF_PRE, S_EF, S_UP_A, S_UP_L, S_UP_DONE, S_DC_SUM, S_PIX, S_FI2, S_DRAIN, S_DONE
+        S_IDLE, S_SETUP, S_CORNER, S_EF_PRE, S_EF, S_UP_A, S_UP_L, S_UP_DONE, S_DC, S_PIX, S_FI2, S_DRAIN
     } state_t;
     state_t state;
 
@@ -362,20 +394,25 @@ module ipred #(
         return r;
     endfunction
 
-    // DC-sum read-address lookahead (2026-10-26): the eight L[k+l] / A[k+l-h] addresses of a step, computed where k is
-    // set (S_SETUP, S_DC_SUM) into a register; in front of the LUT-RAM address every cycle (k + l, the compare with h,
-    // the subtract, the state mux) they headed the block's worst routed path at 100 MHz (32 levels, -0.35 ns).
-    function automatic logic [159:0] dc_la(input int kk);        // 8 L addresses, then 8 A addresses, 10 bits each
-        logic [159:0] r;
-        for (int l = 0; l < 8; l++) begin
-            r[l * 10 +: 10]      = 10'(kk + l);
-            r[80 + l * 10 +: 10] = (l_hl && kk + l < int'(h)) ? 10'sd0 : 10'(kk + l - (l_hl ? int'(h) : 0));
-        end
-        return r;
-    endfunction
-    logic [159:0]  dc_la_v;
-    logic [19:0]   dc_sum, dc_part;   // running sum and the sum of the next (up to) 8 edge samples
-    logic [8:0]    dc_n;              // number of edge samples summed
+    // DC: the sums of the edge samples the mode averages, LeftCol[0..h-1] and AboveRow[0..w-1], are formed while the
+    // caller writes the edges (a side's sum restarts at its index 0, so no state survives from one block to the
+    // next and none needs a reset); S_SETUP adds the sides that exist, S_DC divides. (Until K60-172 the block read
+    // the stored edges back eight a clock, ceil(n / 8) + 1 clocks a DC block, through eight read ports a side.)
+    logic [PW+5:0] sum_a, sum_l;      // up to 64 samples a side
+    logic [PW+5:0] sum_a4;            // the group write's samples inside the row
+    always_comb begin
+        sum_a4 = '0;
+        for (int l = 0; l < 4; l++)
+            if (9'(edge_idx_q) + 9'(l) < (9'd1 << log2w)) sum_a4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
+    end
+    always_ff @(posedge clk) begin
+        if (edge_we4_q) sum_a <= (edge_idx_q == 8'd0 ? '0 : sum_a) + sum_a4;
+        else if (edge_we_q && edge_side_q == 2'd0)
+            sum_a <= (edge_idx_q == 8'd0 ? '0 : sum_a) + ((9'(edge_idx_q) < (9'd1 << log2w)) ? (PW+6)'(edge_data_q) : '0);
+        if (edge_we_q && edge_side_q == 2'd1)
+            sum_l <= (edge_idx_q == 8'd0 ? '0 : sum_l) + ((9'(edge_idx_q) < (9'd1 << log2h)) ? (PW+6)'(edge_data_q) : '0);
+    end
+    logic [19:0]   dc_sum;
     logic [PW-1:0] dc_val;
     // Both edges: (sum + (w+h)/2) / (w+h). With m = min(w, h), w+h = m * {2, 3, 5} (ratios 1:1, 2:1, 4:1), so
     // the division is a shift by log2 m followed by an exact division by 2, 3 or 5, done as a multiply by a
@@ -402,7 +439,7 @@ module ipred #(
     // words the next patch's taps come from. (Read through a function, Vivado dropped the buffer as unused and
     // the hardware predicted zeros for the second row of every patch — caught by the gate-level replay.)
     logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
-    logic [PW-1:0]   fi_q_pix [4];
+    logic [PW-1:0]   fi_q_pix [4];           // (filter-intra keeps four lanes: a patch depends on the one to its left)
     always_comb begin
         fi_wq    = fi_buf[{py[4:1], px[4:2]}];                               // patch (py>>1, px>>2)
         fi_wup   = fi_buf[{4'(py[4:1] - 4'd1), px[4:2]}];                   // patch above
@@ -427,7 +464,7 @@ module ipred #(
         end else if (l_mode == SMOOTH_H_PRED) begin
             l0 = i; a1 = int'(w) - 1;
         end else if (p_angle == 9'd90) begin
-            a0 = j;
+            a0 = j; a1 = j + NL;                                              // (a1: the double group's upper half)
         end else if (p_angle == 9'd180) begin
             l0 = i;
         end else if (p_angle < 9'd90) begin                                   // Z1
@@ -459,13 +496,13 @@ module ipred #(
     logic [9:0] maxb_c;
     assign maxb_c = 10'((int'(w) + int'(h) - 1) << int'(up_a));
     always_ff @(posedge clk) begin
-        for (int l = 0; l < 4; l++) begin
+        for (int l = 0; l < NL; l++) begin
             if (state == S_PIX && !l_fi)                      // addresses for the position after this one
-                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(int'(nx_py), int'(nx_px) + l, int'(nx_idx_i), int'(nx_idx_j[l]), int'(maxb_c));
+                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(int'(nx_py), int'(nx_px) + lj(l, lm_r), int'(nx_idx_i), int'(nx_idx_j[l]), int'(maxb_c));
             else if (state == S_SETUP)                        // the first position, from the values S_SETUP loads
-                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(0, l, int'(dx), (l + 1) * int'(dy), int'(maxb_c));
+                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(0, lj(l, lm_c), int'(dx), (lj(l, lm_c) + 1) * int'(dy), int'(maxb_c));
             else
-                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(int'(py), int'(px) + l, int'(idx_i_r), int'(idx_j_r[l]), int'(maxb_c));
+                {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]), int'(maxb_c));
         end
     end
     // The pixel datapath is two stages. Stage 1 (the S_PIX cycle) fetches a lane's edge values and forms its
@@ -549,19 +586,30 @@ module ipred #(
         end
         return pix_val;
     endfunction
-    logic [PREPW-1:0] prep4 [4];                 // stage 1, this cycle
-    always_comb for (int l = 0; l < 4; l++)
-        prep4[l] = pred_prep(int'(py), int'(px) + l, int'(idx_i_r), int'(idx_j_r[l]),
+    logic [PREPW-1:0] prep4 [NL];                // stage 1, this cycle
+    always_comb for (int l = 0; l < NL; l++)
+        prep4[l] = pred_prep(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]),
                              rpA_d[2 * l], rpA_d[2 * l + 1], rpL_d[2 * l], rpL_d[2 * l + 1]);
-    // stage-1 registers: either a lane's prepared operands or a ready pixel (filter-intra rows)
+    // stage-1 registers: either a lane's prepared operands or a ready pixel (filter-intra rows), and where the
+    // group lies in its run of 16
     logic             s_valid, s_raw;
     logic [5:0]       s_x, s_y;
-    logic [PREPW-1:0] s_prep [4];
-    logic [PW-1:0]    s_pix [4];
-    always_ff @(posedge clk) begin                // stage 2
-        out_valid <= s_valid && !rst;
-        out_x <= s_x; out_y <= s_y;
-        for (int l = 0; l < 4; l++) out_pix4[l*PW +: PW] <= s_raw ? s_pix[l] : pred_fin(s_prep[l]);
+    logic [PREPW-1:0] s_prep [NL];
+    logic [PW-1:0]    s_pix [NL];
+    logic [15:0]      s_be, be_c;
+    always_comb begin                             // the group at px: gn_r samples from 4 run_off + (px & 15)
+        logic [3:0] lo;
+        lo = {l_roff, 2'b00} + px[3:0];
+        be_c = 16'((32'd1 << gn_r) - 32'd1) << lo;
+    end
+    logic [PW-1:0]    fin [NL];
+    always_comb for (int l = 0; l < NL; l++) fin[l] = s_raw ? s_pix[l] : pred_fin(s_prep[l]);
+    always_ff @(posedge clk) begin                // stage 2: sample m of the run is lane m mod NL (a group never
+        out_valid <= s_valid && !rst;             // straddles a run, and lanes repeat below the group's size), or for
+        out_x <= s_x; out_y <= s_y;               // V_PRED's double group the lane's second above-row value (vA1)
+        out_be16 <= s_be;
+        for (int m = 0; m < 16; m++)
+            out_pix16[m*PW +: PW] <= (vw_r && ((m % (2 * NL)) >= NL)) ? s_prep[m % NL][PW:1] : fin[m % NL];
     end
 
     // filter-intra: the 4x2 patch at (i2 = py>>1, j4 = px>>2), from edges and already-predicted pixels
@@ -667,20 +715,6 @@ module ipred #(
         up_d2 = d2;
     end
 
-    // DC: the edge samples in order LeftCol[0..h-1] (if have_left) then AboveRow[0..w-1] (if have_above);
-    // dc_part sums the 8 of them at k .. k+7 (masked past the end)
-    always_comb begin
-        dc_n = (l_hl ? 9'(h) : 9'd0) + (l_ha ? 9'(w) : 9'd0);
-        dc_part = 20'd0;
-        for (int l = 0; l < 8; l++) begin
-            int kk;
-            kk = int'(k) + l;
-            if (kk < int'(dc_n)) begin
-                if (l_hl && kk < int'(h)) dc_part += 20'(rpL_d[l]);                     // port l holds L[kk]
-                else                      dc_part += 20'(rpA_d[l]);                     // or A[kk - h]
-            end
-        end
-    end
     // ---- read-port addresses by state (ports not named read address 0, harmlessly)
     always_comb begin
         for (int q = 0; q < NRP; q++) begin rpA_a[q] = '0; rpL_a[q] = '0; end
@@ -689,12 +723,8 @@ module ipred #(
                 for (int t = 0; t < 5; t++) rpA_a[t] = 10'((j4 << 2) + t - 1);
                 for (int t = 0; t < 3; t++) rpL_a[t] = 10'((i2 << 1) - 1 + t);
             end else begin
-                for (int l = 0; l < 4; l++)
+                for (int l = 0; l < NL; l++)
                     {rpA_a[2 * l], rpA_a[2 * l + 1], rpL_a[2 * l], rpL_a[2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
-            end
-            S_DC_SUM: for (int l = 0; l < 8; l++) begin                 // L[k+l] and A[k+l-h] (A side clamped at 0), from the lookahead
-                rpL_a[l] = dc_la_v[l * 10 +: 10];
-                rpA_a[l] = dc_la_v[80 + l * 10 +: 10];
             end
             S_EF, S_UP_A, S_UP_L:                                       // the lookahead (ef_la / up_la), set with k
                 for (int q = 0; q < 6; q++) begin rpA_a[q] = la_v[q * 10 +: 10]; rpL_a[q] = la_v[q * 10 +: 10]; end
@@ -767,7 +797,7 @@ module ipred #(
                     wh <= 8'(7'd1 << log2w) + 8'(7'd1 << log2h);
                     l_bd <= bit_depth;
                     l_hl <= have_left; l_ha <= have_above; l_ft <= filter_type; l_efe <= edge_filter_en;
-                    l_apx <= above_px; l_lpx <= left_px;
+                    l_apx <= above_px; l_lpx <= left_px; l_roff <= run_off;
                     p_angle <= pa_c;
                     dx <= (pa_c < 90) ? dr_intra_derivative(pa_c) :
                           (pa_c < 180) ? dr_intra_derivative(9'd180 - pa_c) : 11'd0;
@@ -779,14 +809,16 @@ module ipred #(
                 end
             end
             S_SETUP: begin
-                px <= 0; py <= 0; dc_sum <= 0; k <= 0; dc_la_v <= dc_la(0);
-                idx_i_r <= 17'(dx);                                     // (0+1)*dx, (l+1)*dy for the first row
-                for (int l = 0; l < 4; l++) idx_j_r[l] <= 17'((l + 1) * int'(dy));
+                px <= 0; py <= 0; k <= 0;
+                dc_sum <= (l_hl ? 20'(sum_l) : 20'd0) + (l_ha ? 20'(sum_a) : 20'd0);
+                gl_r <= gl_c; vw_r <= vw_c; lm_r <= lm_c; gn_r <= gn_c;
+                idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
+                for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
                 if (is_dir) begin
                     state <= (l_efe && p_angle != 90 && p_angle != 180) ? S_CORNER : S_PIX;
                 end else if (!l_fi && l_mode == DC_PRED) begin
                     if (!l_hl && !l_ha) begin dc_val <= PW'(1 << (l_bd - 1)); state <= S_PIX; end
-                    else state <= S_DC_SUM;
+                    else state <= S_DC;
                 end else state <= S_PIX;
             end
             S_CORNER: begin
@@ -868,15 +900,12 @@ module ipred #(
                 end
             end
             S_UP_DONE: state <= S_PIX;
-            S_DC_SUM: begin
-                if (k < dc_n) begin dc_sum <= dc_sum + dc_part; k <= k + 9'd8; dc_la_v <= dc_la(int'(k) + 8); end
-                else begin
-                    // both edges: (sum + (w+h)/2) / (w+h), an exact integer division by one of 12 possible sizes
-                    if (l_hl && l_ha) dc_val <= dc_both;
-                    else if (l_hl)    dc_val <= PW'((dc_sum + 20'(h >> 1)) >> l_log2h);
-                    else              dc_val <= PW'((dc_sum + 20'(w >> 1)) >> l_log2w);
-                    state <= S_PIX;
-                end
+            S_DC: begin
+                // both edges: (sum + (w+h)/2) / (w+h), an exact integer division by one of 12 possible sizes
+                if (l_hl && l_ha) dc_val <= dc_both;
+                else if (l_hl)    dc_val <= PW'((dc_sum + 20'(h >> 1)) >> l_log2h);
+                else              dc_val <= PW'((dc_sum + 20'(w >> 1)) >> l_log2w);
+                state <= S_PIX;
             end
             S_PIX: begin
                 if (first_of_patch) begin                           // filter-intra, even row: products this cycle
@@ -885,12 +914,12 @@ module ipred #(
                             for (int t = 0; t < 7; t++) fi_m_r[i1][j1][t] <= (PW + 7)'(fi_m[i1][j1][t]);
                     state <= S_FI2;
                 end else begin
-                    for (int l = 0; l < 4; l++) begin s_prep[l] <= prep4[l]; s_pix[l] <= fi_q_pix[l]; end
+                    for (int l = 0; l < NL; l++) begin s_prep[l] <= prep4[l]; s_pix[l] <= fi_q_pix[l & 3]; end
                     s_raw <= l_fi;                                  // filter-intra odd rows: read back from the patch buffer
                     s_valid <= 1'b1;
-                    s_x <= px; s_y <= py;
+                    s_x <= px; s_y <= py; s_be <= be_c;
                     px <= nx_px; idx_i_r <= nx_idx_i;
-                    for (int l = 0; l < 4; l++) idx_j_r[l] <= nx_idx_j[l];
+                    for (int l = 0; l < NL; l++) idx_j_r[l] <= nx_idx_j[l];
                     if (nx_row_end) begin
                         if (py + 7'd1 == h) state <= S_DRAIN;
                         else py <= nx_py;
@@ -899,22 +928,21 @@ module ipred #(
             end
             S_FI2: begin                                            // the patch, summed: stored and its top row emitted
                 fi_buf[{py[4:1], px[4:2]}] <= fi_next_packed;       // filter-intra blocks are at most 32x32
-                for (int l = 0; l < 4; l++) s_pix[l] <= fi_next[0][l];
+                for (int l = 0; l < NL; l++) s_pix[l] <= fi_next[0][l & 3];
                 s_raw <= 1'b1;
                 s_valid <= 1'b1;
-                s_x <= px; s_y <= py;
+                s_x <= px; s_y <= py; s_be <= be_c;
                 state <= S_PIX;
                 px <= nx_px; idx_i_r <= nx_idx_i;
-                for (int l = 0; l < 4; l++) idx_j_r[l] <= nx_idx_j[l];
+                for (int l = 0; l < NL; l++) idx_j_r[l] <= nx_idx_j[l];
                 if (nx_row_end) begin
                     if (py + 7'd1 == h) state <= S_DRAIN;
                     else py <= nx_py;
                 end
             end
-            S_DRAIN: state <= S_DONE;                               // the last pixels leave stage 2 before done
-            S_DONE: begin
-                done  <= 1'b1;
-                busy  <= 1'b0;
+            S_DRAIN: begin                                          // the last group leaves stage 2 this cycle: done is
+                done  <= 1'b1;                                      // seen in the cycle its pixels are (until K60-172 a
+                busy  <= 1'b0;                                      // cycle later, through a state S_DONE)
                 state <= S_IDLE;
             end
             default: state <= S_IDLE;

@@ -1,0 +1,1 @@
+{"name": "p9 8 lanes only", "desc": "8 px, FI 4", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_px": 8, "ip_fi_px": 4}}

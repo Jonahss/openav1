@@ -49,6 +49,12 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "ip_px":       pixels a clock in S_PIX for every intra mode (4 today; ceil(w / px) clocks a row)
   "ip_const_px": pixels a clock for modes whose output is constant along a row (DC incl. CfL's DC, H_PRED at
                  angle 180); an integer, or "row" (a whole row a clock)
+  K60-172 (docs/intra-throughput.md), all optional:
+  "ip_fi_px":    pixels a clock of a filter-intra block (default: ip_px; the built predictor keeps 4, a patch a clock)
+  "ip_v_px":     pixels a clock of V_PRED at angle 90 (two edge reads a lane, both on the above row)
+  "ip_fixed":    clocks of R_IP_W outside setup and pixels (6 today)
+  "ip_dc_setup": clocks of the DC edge sum when an edge exists (today ceil(n / 8) + 1; 1 = the sum is formed while
+                 the edges are loaded and only the division is left)
   "itx_rows":    "all" (today) or "extent": the row pass transforms only rows 0..rext-1 (rext = last row a scan
                  position < eob touches), rows below it are masked as zero, not stored (today rows >= 32 are stored
                  as zeros at one clock a row); the column pass is unchanged (spec order: the row pass output is dense)
@@ -154,7 +160,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fixed", "ip_dc_setup"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -252,6 +258,41 @@ def itx_block(blk, rules, parts=False):
     return p if parts else sum(p.values())
 
 
+def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules):
+    """R_IP_W of an intra-predicted transform block (arrays or scalars): the rule tb/test_ipred.py holds rtl/ipred.sv to"""
+    w = np.asarray(w); h = np.asarray(h); mode = np.asarray(mode); fi = np.asarray(fi); ha = np.asarray(ha); hl = np.asarray(hl)
+    pang = np.asarray(pang); ft = np.asarray(ft); apx = np.asarray(apx); lpx = np.asarray(lpx); efe = np.asarray(efe)
+    n = w.shape[0] if w.ndim else 1
+    isdir = (mode >= 1) & (mode <= 8) & ~fi
+    isdc = (mode == 0) & ~fi
+    setup = np.zeros(n)
+    dc_n = np.where(hl, h, 0) + np.where(ha, w, 0)
+    setup += np.where(isdc & (dc_n > 0), rules["ip_dc_setup"] if "ip_dc_setup" in rules else -(-dc_n // 8) + 1, 0)
+    efp = isdir & efe & (pang != 90) & (pang != 180)
+    wh = w + h
+    d_a = np.abs(pang - 90); d_l = np.abs(pang - 180)
+    s_a = edge_strength(wh, ft, d_a); s_l = edge_strength(wh, ft, d_l)
+    ef_a = apx + np.where(pang < 90, h, 0) + 1
+    ef_l = lpx + np.where(pang > 180, w, 0) + 1
+    ef = 1 + np.where(ha | hl, 1, 0) + np.where(ha, np.where(s_a > 0, ef_a, 1), 0) + np.where(hl, np.where(s_l > 0, ef_l, 1), 0)
+    up_a = use_upsample(wh, ft, d_a); up_l = use_upsample(wh, ft, d_l)
+    up_na = w + np.where(pang < 90, h, 0); up_nl = h + np.where(pang > 180, w, 0)
+    ef += np.where(up_a, up_na + 1, 1) + np.where(up_l, up_nl + 2, 1)
+    setup += np.where(efp, ef, 0)
+    px = rules.get("ip_px", 4)
+    rowc = -(-w // px)
+    firow = -(-w // rules.get("ip_fi_px", px))
+    pix = np.where(fi, firow * h + (h // 2) * firow, rowc * h)
+    if rules.get("ip_v_px") is not None:
+        pix = np.where(isdir & (pang == 90), np.minimum(-(-w // int(rules["ip_v_px"])) * h, pix), pix)
+    cpx = rules.get("ip_const_px")
+    if cpx is not None:
+        const = (isdc | (isdir & (pang == 180)))
+        cpix = h if cpx == "row" else -(-w // int(cpx)) * h
+        pix = np.where(const, np.minimum(cpix, pix), pix)
+    return rules.get("ip_fixed", 6) + setup + pix
+
+
 def block_costs(blk, meta, rules):
     """per-block clocks of every R_ state (float arrays), R_MIW from the in-order recurrence"""
     sz = blk["txsz"]; w = TX_W[sz]; h = TX_H[sz]
@@ -269,34 +310,8 @@ def block_costs(blk, meta, rules):
     c["R_EDGE"] = np.where(pred, (w + h) // 4 + (w + h) + 4, 0) * rules.get("edge_scale", 1.0)
 
     # ---- ipred
-    mode = blk["mode"]; fi = blk["fi"] == 1; ha = blk["ha"] == 1; hl = blk["hl"] == 1
-    pang = blk["pang"]; ft = blk["ft"]; apx = blk["apx"]; lpx = blk["lpx"]
-    efe = meta["efe_blk"] == 1
-    isdir = (mode >= 1) & (mode <= 8) & ~fi
-    isdc = (mode == 0) & ~fi
-    setup = np.zeros(n)
-    dc_n = np.where(hl, h, 0) + np.where(ha, w, 0)
-    setup += np.where(isdc & (dc_n > 0), -(-dc_n // 8) + 1, 0)
-    efp = isdir & efe & (pang != 90) & (pang != 180)
-    wh = w + h
-    d_a = np.abs(pang - 90); d_l = np.abs(pang - 180)
-    s_a = edge_strength(wh, ft, d_a); s_l = edge_strength(wh, ft, d_l)
-    ef_a = apx + np.where(pang < 90, h, 0) + 1
-    ef_l = lpx + np.where(pang > 180, w, 0) + 1
-    ef = 1 + np.where(ha | hl, 1, 0) + np.where(ha, np.where(s_a > 0, ef_a, 1), 0) + np.where(hl, np.where(s_l > 0, ef_l, 1), 0)
-    up_a = use_upsample(wh, ft, d_a); up_l = use_upsample(wh, ft, d_l)
-    up_na = w + np.where(pang < 90, h, 0); up_nl = h + np.where(pang > 180, w, 0)
-    ef += np.where(up_a, up_na + 1, 1) + np.where(up_l, up_nl + 2, 1)
-    setup += np.where(efp, ef, 0)
-    px = rules.get("ip_px", 4)
-    rowc = -(-w // px)
-    pix = rowc * h + np.where(fi, (h // 2) * rowc, 0)
-    cpx = rules.get("ip_const_px")
-    if cpx is not None:
-        const = (isdc | (isdir & (pang == 180)))
-        cpix = h if cpx == "row" else -(-w // int(cpx)) * h
-        pix = np.where(const, np.minimum(cpix, pix), pix)
-    c["R_IP_W"] = np.where(pred, 6 + setup + pix, 0).astype(float)
+    c["R_IP_W"] = np.where(pred, ip_w_clocks(w, h, blk["mode"], blk["fi"] == 1, blk["ha"] == 1, blk["hl"] == 1, blk["pang"],
+                                             blk["ft"], blk["apx"], blk["lpx"], meta["efe_blk"] == 1, rules), 0).astype(float)
     ssx, ssy = meta["ssx_blk"], meta["ssy_blk"]
     c["R_CFL_L"] = np.where(cfl, (h << ssy) * (w << ssx) + 1, 0).astype(float)
     c["R_CFL_D"] = np.where(cfl, w * h + 1, 0).astype(float)

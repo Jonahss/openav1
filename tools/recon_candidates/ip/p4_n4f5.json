@@ -1,0 +1,1 @@
+{"name": "p4 4 lanes fixed 5", "desc": "p3 + fixed 5", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_const_px": 16, "ip_v_px": 8, "ip_dc_setup": 1, "ip_fixed": 5}}

@@ -160,10 +160,10 @@ if {$twin} {
     # the one configuration: fb0 a window of 5 superblock rows, fb2 a ring of 3, both superblock sizes; the picture size
     # (U200_FB: 11 = 1080p, 12 = 4K) is build.sh's --size
     set fbx $::env(U200_FB); set fby $fbx; set win 5; set win2 3; set sb128 1
-    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2); set pk10 $::env(U200_PK10); set itxu $::env(U200_ITXU)
+    set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2); set pk10 $::env(U200_PK10); set itxu $::env(U200_ITXU); set ipl $::env(U200_IPL)
     set_property -dict [list CONFIG.FBX $fbx CONFIG.FBY $fby CONFIG.ITX_LANES {2} CONFIG.FRAME_URAM {1} CONFIG.FRAME_WIN $win \
-                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2 CONFIG.PK10 $pk10 CONFIG.ITX_UNROLL $itxu] $host
-    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}]"
+                             CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2 CONFIG.PK10 $pk10 CONFIG.ITX_UNROLL $itxu CONFIG.IP_LANES $ipl] $host
+    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}][expr {$ipl != 4 ? " IP_LANES $ipl" : ""}]"
     set pg [create_bd_cell -type module -reference phase_gen_v pg]
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins host/clk] [get_bd_pins pg/clk]
     connect_bd_net [get_bd_pins clkgen/clk_out2] [get_bd_pins host/clk2x] [get_bd_pins pg/clk2x]

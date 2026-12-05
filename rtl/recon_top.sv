@@ -22,6 +22,7 @@ module recon_top
     parameter int FBX = 9,                   // frame buffer x address bits
     parameter int ITX_LANES = 4,             // 1-D transform engines (rows, then columns, at once): 4 for throughput, 2 fits the K26
     parameter int ITX_UNROLL = 0,            // 1: the inverse transform's unrolled engine, one vector a clock (itx2d ITX_UNROLL, K60-165)
+    parameter int IP_LANES = 4,              // the intra predictor's pixel lanes, 4 or 8 (ipred NL; docs/intra-throughput.md, K60-172)
     parameter int FBY = 9,
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols)
     parameter int ML2C = 8,
@@ -1564,15 +1565,15 @@ module recon_top
                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
-    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [47:0] ip_pix4; logic [5:0] ip_ox, ip_oy;
+    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [191:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy;
     logic ft_sel;
     assign ft_sel = (is_dir(mode) && !((t.plane == 2'd0) && bt.use_fi)) ? ((t.plane == 2'd0) ? ft_y : ft_uv) : 1'b0;
-    ipred #(.PW(12)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
+    ipred #(.PW(12), .NL(IP_LANES)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
                            .start(ip_start), .mode, .use_filter_intra(!ii_run && (t.plane == 2'd0) && bt.use_fi), .filter_intra_mode(bt.fi_mode),
-                           .angle_delta(ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv), .log2w(l2w), .log2h(l2h), .bit_depth(hdr.bit_depth),
+                           .angle_delta(ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv), .log2w(l2w), .log2h(l2h), .run_off(t.x[3:2]), .bit_depth(hdr.bit_depth),
                            .have_left(have_l), .have_above(have_a), .filter_type(ft_sel), .edge_filter_en(rh.enable_intra_edge_filter),
                            .above_px, .left_px, .busy(), .done(ip_done),
-                           .out_valid(ip_ov), .out_x(ip_ox), .out_y(ip_oy), .out_pix4(ip_pix4));
+                           .out_valid(ip_ov), .out_x(ip_ox), .out_y(ip_oy), .out_pix16(ip_pix16), .out_be16(ip_be16));
     // cfl
     logic cl_lwe, cl_dwe, cl_start, cl_done, cl_ov; logic [9:0] cl_laddr, cl_daddr; logic [11:0] cl_ldata, cl_ddata, cl_pix; logic [4:0] cl_ox, cl_oy;
     logic [PXW-1:0] lx0, ly0;
@@ -1869,6 +1870,15 @@ module recon_top
         add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r;
     end
 
+    logic [PXW-1:0] ip_wx;                                    // the picture x of the predictor's group
+    assign ip_wx = t.x + PXW'(ip_ox);
+`ifndef SYNTHESIS
+    // the predictor's group lies in one run of 16: a block narrower than 16 sits at a multiple of its width
+    always_ff @(posedge clk)
+        if (!rst && rs == R_IP_W && ip_ov && (ip_be16 == 16'd0 || (ip_be16[15] && ip_be16[0] && ip_be16 != 16'hFFFF)
+                                              || 32'(ip_wx[3:0]) + 32'($countones(ip_be16)) > 32'd16 || !ip_be16[ip_wx[3:0]]))
+            $fatal(1, "recon_top: intra group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", ip_wx, t.x, tw_px, ip_be16);
+`endif
     // ---------------------------------------------------------------- combinational outputs
     always_comb begin
         fb_re = 1'b0; fb_we = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_wdata = 12'd0; fb_edge = 1'b0;
@@ -1916,7 +1926,11 @@ module recon_top
                 if (ep2_valid && !ep2_grp) edge_we = 1'b1;
                 if (ep2_valid && ep2_grp) edge_we4 = 1'b1;
             end
-            R_IP_W: if (ip_ov) begin fb4_we = 1'b1; fb4_x = FBX'(t.x + PXW'(ip_ox)); fb4_y = FBY'(t.y + PXW'(ip_oy)); fb4_wdata = ip_pix4; end
+            // the intra prediction: a group of a row in its aligned run of 16 samples, as the predictor positions it
+            // (K60-172; until then four samples a clock through fb4)
+            R_IP_W: if (ip_ov) begin
+                fb16_we = 1'b1; fb16_x = FBX'({ip_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(ip_oy)); fb16_wdata = ip_pix16; fb16_be = ip_be16;
+            end
             R_CFL_L: begin
                 // read luma (plane 0) at (lx0 + cj, ly0 + ci); write the previously read pixel into cfl
                 fb_plane = 2'd0;

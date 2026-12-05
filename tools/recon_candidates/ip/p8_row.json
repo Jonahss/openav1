@@ -1,0 +1,1 @@
+{"name": "p8 const row", "desc": "DC / H a whole row (needs a 64-wide port)", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_const_px": "row"}}

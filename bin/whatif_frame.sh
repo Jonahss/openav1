@@ -53,7 +53,7 @@ if [ "${1:-}" = "--card" ]; then
     dl=$(grep -m1 "^decoder: FBX" "$blog") || { echo "whatif_frame: no 'decoder:' line in $blog" >&2; exit 2; }
     # decoder: FBX 12 FBY 12 FRAME_WIN 5 fb2 3 SB128 1 TE 4 REF_RING 16 [HW8 1 [RCH2 1 [PK10 1]]] [ITX_UNROLL 1]: the options after
     # REF_RING are read by name, whichever of them the image's log has
-    set -- $(echo "$dl" | awk '{s = "FBX="$3" FBY="$5" FRAME_WIN="$7" FRAME_WIN2="$9" SB128="$11" TE="$13" REF_RING="$15; for (i = 16; i < NF; i += 2) if ($i == "HW8" || $i == "RCH2" || $i == "PK10" || $i == "ITX_UNROLL") s = s" "$i"="$(i+1); print s}') "$@"
+    set -- $(echo "$dl" | awk '{s = "FBX="$3" FBY="$5" FRAME_WIN="$7" FRAME_WIN2="$9" SB128="$11" TE="$13" REF_RING="$15; for (i = 16; i < NF; i += 2) if ($i == "HW8" || $i == "RCH2" || $i == "PK10" || $i == "ITX_UNROLL" || $i == "IP_LANES") s = s" "$i"="$(i+1); print s}') "$@"
     mhz=$(grep -m1 "^MMCM: .* clk = VCO" "$blog" | sed -E 's/.*clk = VCO\/[0-9.]+ = ([0-9]+) Hz.*/\1/')
     mhz=$(( ${mhz:-80000000} / 1000000 ))
     out=/tmp/whatif_$tag; rm -rf $out; mkdir -p $out && touch $out/.w || { echo "whatif_frame: cannot write $out" >&2; exit 2; }

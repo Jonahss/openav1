@@ -1,0 +1,1 @@
+{"name": "p7 8 lanes dcload fixed 5", "desc": "p6 + dc load + fixed 5", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_px": 8, "ip_fi_px": 4, "ip_const_px": 16, "ip_v_px": 16, "ip_dc_setup": 1, "ip_fixed": 5}}
