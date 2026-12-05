@@ -577,16 +577,28 @@ module blk_syntax
     // takes it in S_SP_W2. The memory output through the 16 masked compares into sp_min's enable was 40 logic levels,
     // the worst failing path of the ring-16 image of f9bfa6e. Two more cycles per band word of a block; only frames that
     // read the segmentation map from the previous one take this path.
+    // The word's minimum is a tree four compares deep over the 16 ids, an id outside the block's columns counted as 7
+    // (K60-183, docs/chip-clock.md: as a running minimum over k it was 16 compares in series behind the column test,
+    // 3.57 ns in Nangate45, blk_syntax's longest path as a chip). The minimum of a set does not depend on the order it
+    // is taken in: EQUIV_ONLY="sp_word_min sp_wm_q" tools/equiv_rtl.sh blk_syntax <the commit before> proves the same
+    // values.
     logic [47:0] sp_dq;
     logic [2:0] sp_wm_q;
     logic [2:0] sp_word_min;
+    function automatic logic [2:0] min3(input logic [2:0] a, input logic [2:0] b);
+        min3 = (b < a) ? b : a;
+    endfunction
     always_comb begin
-        sp_word_min = 3'd7;
+        logic [2:0] m16 [16], m8 [8], m4 [4], m2 [2];
         for (int k = 0; k < 16; k++) begin
             logic [MIW-1:0] gcol;
             gcol = {sp_w, 4'(k)};
-            if (gcol >= bc && gcol < bc + MIW'(sp_xmis) && sp_dq[3 * k +: 3] < sp_word_min) sp_word_min = sp_dq[3 * k +: 3];
+            m16[k] = (gcol >= bc && gcol < bc + MIW'(sp_xmis)) ? sp_dq[3 * k +: 3] : 3'd7;
         end
+        for (int k = 0; k < 8; k++) m8[k] = min3(m16[2 * k], m16[2 * k + 1]);
+        for (int k = 0; k < 4; k++) m4[k] = min3(m8[2 * k], m8[2 * k + 1]);
+        for (int k = 0; k < 2; k++) m2[k] = min3(m4[2 * k], m4[2 * k + 1]);
+        sp_word_min = min3(m2[0], m2[1]);
     end
     // needs_interp_filter (5.11.23)
     logic big_blk, needs_if, globalmv_fam, newmv_fam;
