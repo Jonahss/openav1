@@ -48,7 +48,7 @@ the FPGA at or above --fpga-stop-c, and nothing more is sent: every unfinished b
 sensor. The subsystem must be answering already (cms.py, card_arrival.sh's stage board, releases it from reset):
 when its register map's id does not read, memtest.py says the temperatures are NOT watched and tests on. A sensor
 that reads 0 is not fitted or not reported and is named as not watched. Without the options nothing of this is read.
-NOT YET RUN ON A CARD (2026-12-04): proven on the register model of test_cms.py only.
+First run on a card on the U250, 2026-12-05 (ddr4 --quick: highest FPGA 56 C, DIMM 49 C read this way).
 
 The transfers are pread and pwrite, never preadv / readv: the xdma driver (2025.2.0) serves the vectored calls
 through its asynchronous path, and a synchronous preadv there is a kernel BUG (fs/read_write.c: the driver returns
