@@ -31,7 +31,7 @@ EXTRA = {"fc_lfifo": [], "frame_mem_uram_pc": ["frame_mem_uram.sv"], "frame_mem_
                      "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv",
                      "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv",
                      "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv", "fc_rstore.sv", "fc_out.sv"],
-         "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
+         "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
 EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
@@ -43,6 +43,9 @@ if top == "frame_mem":
 if top in ("dec_top", "dec_host") and os.environ.get("FBX"):
     params = {"FBX": int(os.environ["FBX"]), "FBY": int(os.environ.get("FBY", os.environ["FBX"]))}
 # tile_syntax alone: FBX/FBY size its motion-info memory and the inter bands like dec_top does for a frame of that size
+# mv_mem alone (test_mv_mem): a small entry store and a 32-column bitmap unless MVM_ML2R / MVM_ML2C say otherwise
+if top == "mv_mem":
+    params = {"ML2R": int(os.environ.get("MVM_ML2R", "6")), "ML2C": int(os.environ.get("MVM_ML2C", "5"))}
 if top == "tile_syntax":
     if os.environ.get("FBX"):
         fbx, fby = int(os.environ["FBX"]), int(os.environ.get("FBY", os.environ["FBX"]))

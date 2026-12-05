@@ -49,13 +49,26 @@ module mv_mem
         rd_written <= rd_written1;
     end
     assign rd_ent = mv_ent_t'(m_rdata2);
-    // "written" bitmap: 64 row words of WC bits in distributed RAM (one write port: a row clear writes zeros, a
-    // bit set writes the row word read asynchronously with the bit merged in, so both land in the same cycle the
-    // flop version did). As flops it grew with the frame width: 16k at 1024 wide, 32k at 1080p.
-    (* ram_style = "distributed" *) logic [WC-1:0] written [0:63];
+    // "written" bitmap: 64 row words of WC bits (one write port: a row clear writes zeros, a bit set writes the row
+    // word with the bit merged in, so both land in the same cycle the flop version did). As flops it grew with the
+    // frame width: 16k at 1024 wide, 32k at 1080p.
+    // Two copies with registered reads (sram_1r1w, K60-184; until then one distributed RAM read without a register
+    // twice, which a chip builds as 65,536 flip-flops), written alike:
+    //   u_wl  the lookup: the row word of rd_row, rd_col registered beside it, the bit picked behind the memory.
+    //         rd_written1 is what the register behind the unregistered read held, in the same clock. A lookup of
+    //         the row being written in that clock takes the OLD word, as before (COLLIDE = 1).
+    //   u_wm  the fill's own row word. The row the fill stores into next clock is known now (wm_ra), so its word
+    //         is read a clock ahead; that read cannot see the word written in the clock between, which wm_pd
+    //         brings round when it went to the same row (the fill's bit of the clock before, or a clear of the
+    //         row). Whenever u_wm reads and writes one row in a clock the bypass replaces what it read, so this
+    //         copy does not need the old word then (COLLIDE = 1 only switches the simulation check off).
     logic          wb_we;
     logic [5:0]    wb_addr;
     logic [WC-1:0] wb_data, wb_cur;
+    logic [WC-1:0] wl_q, wm_q, wm_pd;  // the two copies' read words; the word written in the clock before
+    logic [5:0]    wm_ra, wm_pa;
+    logic          wm_pv;
+    logic [ML2C-1:0] rd_col_q;
     logic [MIW-1:0] w_rr, w_cc;        // position the area-fill writer stores this cycle
     logic        c_busy, w_busy;
     logic [MIW-1:0] c_row;
@@ -92,8 +105,9 @@ module mv_mem
                 else w_busy <= 1'b0;
             end
         end
-        rd_written1 <= written[rd_row[5:0]][rd_col[ML2C-1:0]];  // one async read port, bit select, registered (+ the output stage above)
+        rd_col_q <= rd_col[ML2C-1:0];
     end
+    assign rd_written1 = wl_q[rd_col_q];             // the lookup word's bit (+ the output stage above)
     // the area-fill writer stores one entry per cycle while busy (the FSM above steps wi/wj over the block)
     assign w_rr = b_r + MIW'(wi); assign w_cc = b_c + MIW'(wj);
     assign m_we = w_busy && !c_busy && !rst;
@@ -101,13 +115,25 @@ module mv_mem
     // The clear engine zeroes a row, the area-fill sets a bit. The bitmap has one write port, so the fill pauses
     // while a clear runs: a clear starting during a fill took the port and the fill's bits for those cycles were
     // lost (2026-10-11, tall Argon streams: the clear and the fill do overlap, busy covers both).
+    // the row the fill stores into in the next clock: the new block's first row; the next row after a row's last
+    // bit; the same row otherwise (also while a clear holds the port: the fill stands still)
     always_comb begin
-        wb_cur  = written[w_rr[5:0]];
+        if (!w_busy) wm_ra = w_r[5:0];
+        else if (!c_busy && !(wj + 6'd1 < b_w)) wm_ra = b_r[5:0] + wi + 6'd1;
+        else wm_ra = w_rr[5:0];
+    end
+    sram_1r1w #(.DW(WC), .AW(6), .COLLIDE(1'b1)) u_wl (.clk, .we(wb_we), .wa(wb_addr), .wd(wb_data), .re(1'b1), .ra(rd_row[5:0]), .rd(wl_q));
+    sram_1r1w #(.DW(WC), .AW(6), .COLLIDE(1'b1)) u_wm (.clk, .we(wb_we), .wa(wb_addr), .wd(wb_data), .re(1'b1), .ra(wm_ra), .rd(wm_q));
+    always_ff @(posedge clk) begin
+        wm_pv <= wb_we; wm_pa <= wb_addr;
+        if (wb_we) wm_pd <= wb_data;
+    end
+    always_comb begin
+        wb_cur  = (wm_pv && wm_pa == w_rr[5:0]) ? wm_pd : wm_q;
         wb_we   = !rst && (c_busy || w_busy);
         wb_addr = c_busy ? c_row[5:0] : w_rr[5:0];
         wb_data = c_busy ? '0 : (wb_cur | (WC'(1) << w_cc[ML2C-1:0]));
     end
-    always_ff @(posedge clk) if (wb_we) written[wb_addr] <= wb_data;
     assign m_wdata = b_d;
     assign m_raddr = idx(rd_row, rd_col);
 endmodule
