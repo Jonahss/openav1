@@ -157,7 +157,12 @@ async def fuzz_vs_model(dut):
                       edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"])
         for k, v in params.items():                # before the edges: the block sums the DC edges as they are written
             getattr(dut, k).value = v
-        await load_edges(dut, c["above"], c["left"], c["tl"], c["grp"])
+        # only the samples the prediction reads are loaded, as recon_top does (K60-173): the above row to w, on to
+        # w + h for a directional mode below 90 degrees, the left column to h, on to h + w above 180; the rest of the
+        # block's edge store keeps whatever the blocks before left there
+        pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
+        na = c["w"] + (c["h"] if pa < 90 else 0); nl = c["h"] + (c["w"] if pa > 180 else 0)
+        await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"], c["grp"])
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         # R_IP_W counts the clock recon_top's start is seen in and the clock done is seen in; the loop above counts
         # from the start register to the done pulse: two fewer

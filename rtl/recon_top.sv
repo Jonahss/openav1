@@ -1462,6 +1462,10 @@ module recon_top
     logic [PXW-1:0] base_x, base_y;                           // block origin in plane pixels
     logic        is_pal, is_cfl;
     logic [3:0]  mode;
+    // The edge samples a block's prediction reads (K60-173): the above row to w, and on to w + h only for a
+    // directional mode below 90 degrees; the left column to h, and on to h + w only above 180 degrees. Until then
+    // every block loaded w + h of each.
+    logic        need_ar, need_bl;
     logic        have_l, have_a, have_ar, have_bl;
     logic        have_l_r, have_a_r;                       // the flags a cycle late, for the edge read addresses (the block
                                                            // record is loaded at R_SETUP, R_EDGE comes cycles later): the
@@ -1512,6 +1516,14 @@ module recon_top
         is_pal = !ii_run && ((t.plane == 2'd0) ? (bt.pal_y != 4'd0) : (bt.pal_uv != 4'd0));
         is_cfl = !ii_run && (t.plane != 2'd0) && (bt.uvmode == UV_CFL_PRED);
         mode = ii_run ? ii_mode : (t.plane == 2'd0) ? bt.ymode[3:0] : (is_cfl ? DC_PRED : bt.uvmode);
+        begin
+            logic signed [2:0] ad;
+            logic dirm;
+            ad = ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv;
+            dirm = is_dir(mode) && !(!ii_run && (t.plane == 2'd0) && bt.use_fi);
+            need_ar = dirm && (mode == 4'd3 || mode == 4'd8 || (mode == 4'd1 && ad < 3'sd0));     // D45, D67, V - n
+            need_bl = dirm && (mode == 4'd7 || (mode == 4'd2 && ad > 3'sd0));                     // D203, H + n
+        end
         have_l = ((t.plane == 2'd0) ? tav_l : tav_lc) || (t.x > base_x);
         have_a = ((t.plane == 2'd0) ? tav_u : tav_uc) || (t.y > base_y);
         above_px = (PXW'(tw_px) < max_x - t.x + PXW'(1)) ? tw_px : 7'(max_x - t.x + PXW'(1));
@@ -1694,7 +1706,7 @@ module recon_top
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     assign q_slot = t.slot;
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
-    logic [8:0]  ek, n_edges;                              // edge entry counter: 0..2(w+h)
+    logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
     logic        ep_valid, ep_const;                       // edge pipeline register
     // above-row groups: entries 0 .. w+h-1 are gathered 4 per read (aligned at t.x); entries past AboveRow's last
     // available sample (above_lim) replicate it, which may lie in an earlier group (last_above)
@@ -1705,8 +1717,7 @@ module recon_top
     logic [47:0] e_rd4;                                    // last-line copy's for the line above a superblock row
     assign e_rd  = el_sel ? el_rdata  : fb_rdata;
     assign e_rd4 = el_sel ? el_rdata4 : fb_rdata4;
-    logic [8:0]  n_above;
-    assign n_above = n_edges >> 1;                         // w + h: n_edges is registered in R_SETUP
+    logic [8:0]  n_above;                                  // above entries, n_edges - n_above left ones: registered in R_SETUP
     logic [1:0]  ep_side; logic [7:0] ep_idx; logic [11:0] ep_val;
     logic        ep2_valid, ep2_const, ep2_grp, ep2_rep;   // the edge pipeline's second stage: the read lands two cycles after
     logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [11:0] ep2_val;   // its issue (2026-10-31)
@@ -2064,7 +2075,8 @@ module recon_top
                 R_SETUP: begin
                     ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0; ek <= 9'd0; ep_valid <= 1'b0;
                     cl_k <= 2'd0; cl_dy <= 1'b0; cl_end <= 1'b0;
-                    n_edges <= 2 * (9'(tw_px) + 9'(th_px));
+                    n_above <= 9'(tw_px) + (need_ar ? 9'(th_px) : 9'd0);
+                    n_edges <= 9'(tw_px) + 9'(th_px) + (need_ar ? 9'(th_px) : 9'd0) + (need_bl ? 9'(tw_px) : 9'd0);
                     above_lim_r <= above_lim; left_lim_r <= left_lim;
                     if (ii_run) rs <= R_EDGE;                           // inter-intra: the intra prediction of the block
                     else if (bt.intrabc || bt.is_inter) rs <= R_RESID;  // predicted whole by the block copy / motion compensation (this event's block)
