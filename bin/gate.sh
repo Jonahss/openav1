@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gate.sh (2026-11-18; before: pf_gate_chain.sh and seven per-branch copies of it): the gate rung of a change. The whole
-# decoder (dec_host: FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, and the standing image's feature parameters)
-# is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and six recorded shards of up to
+# decoder (dec_host: FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, and the standing image's feature parameters,
+# SB128 and part) is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and six recorded shards of up to
 # 450k cycles are replayed against it: every
 # output of every cycle must equal what the RTL gave. The shards run as the card does: segment map, CDF rows and the
 # motion-field projection read from the areas in DDR.
@@ -14,6 +14,8 @@
 #     Each recording's ports are counted (tools/gate_vec_census.py): an option that is on must show in at least one
 #     shard (RCH2: reads on m_rf2_axi; PK10: reference reads under a packed REF_CFG), ITX_UNROLL by its module in the
 #     netlist, else abort;
+#   - SB128 and the part are the image's too (WF-45, run 26): fpga/u200/build.tcl's 'set sb128' and 'set part' are read
+#     here, so the gate synthesises for the U200 (until then the K26, synth.tcl's default) with SB128 as the image has it;
 #   - the recordings run against the card-like memory (TS_AXI_LAT=48 TS_AXI_OUT=16): up to 16 reads in flight, which only the
 #     new engine issues, so the netlist replay exercises the outstanding logic;
 #   - harnesses generated WITH --genphase phase (the 2026-11-01 lesson), the IN list must equal the worktree's tools/gate_in_list.txt (else abort);
@@ -48,14 +50,18 @@ for kv in $FEAT; do
   GSYN="$GSYN -g $kv"; GPAR="$GPAR --param $kv"
 done
 echo "standing options: $GOPTS -> decoder parameters: ${FEAT:-none}" >> $L
+# SB128 and the part of the image (fpga/u200/build.tcl sets both for every image; read, not copied)
+GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); GPART=$(sed -nE "s/^set part ([a-z0-9-]+)$/\1/p" fpga/u200/build.tcl | head -1)
+[ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 / part from fpga/u200/build.tcl" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
+echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
-BLD=$($(dirname "$0")/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
+BLD=$($(dirname "$0")/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
 gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $(dirname "$0")/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of 6 shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
 trap gate_close EXIT
 # the synth directory and the recorded shards belong to ONE commit (2026-11-09: a relaunch after a fix kept the killed
 # synth of the previous commit and waited on it forever, and reused two of its recordings)
 # (and to one set of feature parameters: a change of the standing options is a new decoder)
-SHA="$(git rev-parse --short HEAD) ${FEAT:-default}"
+SHA="$(git rev-parse --short HEAD) ${FEAT:-default} SB128=$GSB $GPART"
 if [ "$(cat $G/.sha 2>/dev/null)" != "$SHA" ]; then
   pgrep -f "dec_host-$PFM" > /dev/null && { echo "ABORT: a process still runs in $S" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
   rm -rf $S; rm -f $G/*_vec.hex $G/*_vec.hex.out $G/rec_*.log $G/run_*.log; echo $SHA > $G/.sha
@@ -64,11 +70,11 @@ fi
 # A. the OOC synth (background)
 if [ -f $S/vivado.log ]; then echo "synth pfm already launched/done: keeping $S" >> $L; else
 rm -rf $S
-$HOME/ramq/bin/ramq run synth-ooc --detach --name gate-synth-$PFM --log ~/openav1-synth/launch-$PFM.log -- synth/vivado/run.sh -t dec_host -g FRAME_URAM=1 -g ITX_LANES=2 -g FRAME_WIN=5 -g FRAME_WIN2=3 -g TE=1 -g REF_RING=8$GSYN 9 9 $PFM >> $L 2>&1
+$HOME/ramq/bin/ramq run synth-ooc --detach --name gate-synth-$PFM --log ~/openav1-synth/launch-$PFM.log -- env SYNTH_PART=$GPART synth/vivado/run.sh -t dec_host -g FRAME_URAM=1 -g ITX_LANES=2 -g FRAME_WIN=5 -g FRAME_WIN2=3 -g TE=1 -g REF_RING=8 -g SB128=$GSB$GSYN 9 9 $PFM >> $L 2>&1
 echo "synth pfm launched $(date -u +%H:%M)" >> $L
 fi
 # B. the harness at the same parameters (generated clk2x AND phase)
-python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param ITX_LANES=2 --param FRAME_URAM=1 --param FRAME_WIN=5 --param FRAME_WIN2=3 --param TE=1 --param SB128=0 --param REF_RING=8$GPAR --maxv 450000 --gen2x clk2x --genphase phase \
+python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param ITX_LANES=2 --param FRAME_URAM=1 --param FRAME_WIN=5 --param FRAME_WIN2=3 --param TE=1 --param SB128=$GSB --param REF_RING=8$GPAR --maxv 450000 --gen2x clk2x --genphase phase \
   --gate m_axi_awvalid:m_axi_awaddr,m_axi_awlen,m_axi_awsize,m_axi_awburst,m_axi_awcache,m_axi_awprot \
   --gate m_axi_wvalid:m_axi_wdata,m_axi_wstrb,m_axi_wlast \
   --gate m_axi_arvalid:m_axi_araddr,m_axi_arlen,m_axi_arsize,m_axi_arburst,m_axi_arcache,m_axi_arprot \
@@ -90,7 +96,7 @@ else echo "IN LIST differs from tools/gate_in_list.txt: abort, not a note" >> $L
 # directory they were ~68 min of the rung's critical path): ONE RTL build of their own (TS_BUILD_TAG=gate_<PFTAG>,
 # TS_BUILD_ONLY), then bin/gate_record.sh per shard through ramq (kind sim), each in a test directory of its own
 A=$W/streams/argon/profile0_core/streams
-P="REF_RING=8 TE=1 SB128=0 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 WAVES=1 WAVE_FMT=vcd WAVE_DEPTH=1 TS_AXI_LAT=48 TS_AXI_OUT=16 $FEAT"
+P="REF_RING=8 TE=1 SB128=$GSB FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 WAVES=1 WAVE_FMT=vcd WAVE_DEPTH=1 TS_AXI_LAT=48 TS_AXI_OUT=16 $FEAT"
 rm -rf $W/build/dec_host_fb9x9*
 RT=gate_$PFTAG
 env $P TS_BUILD_TAG=$RT TS_BUILD_ONLY=1 python tb/runner.py dec_host test_dec_host_inter > $G/rec_build.log 2>&1 || { echo "ABORT: RTL build for the recordings failed: $(tail -2 $G/rec_build.log | tr '\n' ' ' | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
