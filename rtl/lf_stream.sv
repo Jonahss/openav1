@@ -18,7 +18,14 @@
 //           The window starts with the column's two context blocks (the last eight lines of the band above) and
 //           ends by saving the band's last two blocks as the next band's context; in the picture's last band they
 //           go out instead.
-// The five column buffers (four in pass A, one in pass B) are distributed RAMs that change roles as columns advance.
+// The five column buffers (four in pass A, one in pass B) are memories with a registered read (sram_1r1w, K60-184)
+// that change roles as columns advance. A buffer's output register is the stage register: pass A's stage 1 is the
+// outputs of the buffers of the three columns before, selected by the registered slot numbers; pass B's window
+// block w3 is the output of pass B's buffer. A buffer is read only in the clock the old stage register loaded (pass
+// A: a_step; pass B: b_en in the states that take a block), so its output holds what that register held.
+// No block is read in the clock it is written (sram_1r1w's COLLIDE = 0, checked in simulation): pass A writes a unit
+// two clocks after reading it and a band under four block rows runs one unit at a time; pass B reads a block of its
+// column at least three clocks after pass A's last write of it.
 // Out: finished blocks with their column and row; row counts from the band's first block row, the two context rows
 // are rows -2 and -1 (not sent in the picture's first band). The output is valid / ready: pass B stands still while
 // a block waits to be taken, and pass A then waits for pass B at the end of its column.
@@ -54,7 +61,8 @@ module lf_stream #(
     // ---------------------------------------------------------------- column and strength buffers
     logic [4:0]      cb_we;
     logic [RW-1:0]   cb_wa [5], cb_ra [5];
-    logic [191:0]    cb_wd [5], cb_rd [5];
+    logic [191:0]    cb_wd [5], cb_q [5];
+    logic [4:0]      cb_re;
     logic [4:0]      hb_we;
     logic [RW-1:0]   hb_ra;
     logic [29:0]     hb_q [5];
@@ -62,7 +70,7 @@ module lf_stream #(
     logic [29:0]     vp_rd;
     logic            vb_we;
     generate for (genvar k = 0; k < 5; k++) begin : g_cb
-        lf_cbuf #(.DW(192), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .ra(cb_ra[k]), .rd(cb_rd[k]));
+        sram_1r1w #(.DW(192), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
         lf_cbuf #(.DW(30), .AW(RW)) u_h (.clk, .we(hb_we[k]), .wa(a_row), .wd(in_hpar), .ra(hb_ra), .rd(hb_q[k]));   // top-edge strengths, with the column
     end endgenerate
     lf_cbuf #(.DW(30), .AW(RW)) u_v (.clk, .we(vb_we), .wa(a_row), .wd(in_vpar), .ra(a_row), .rd(vp_rd));   // left-edge strengths of the column before
@@ -104,6 +112,10 @@ module lf_stream #(
     logic [3:0]      w_1, w_2;                                            // which of the four are written back
     logic            ap_1, ap_2;                                          // the edge is filtered
     logic [191:0]    b3_1, b2_1, b1_1, b0_1, b3_2, b2_2, b1_2, b0_2, n3, n2, n1, n0;
+    // stage 1's three blocks from the buffers: read at a_step, on the buffers' outputs in the clock after (v1)
+    assign b3_1 = w_1[3] ? cb_q[t3_1] : '0;
+    assign b2_1 = w_1[2] ? cb_q[t2_1] : '0;
+    assign b1_1 = w_1[1] ? cb_q[t1_1] : '0;
     logic [29:0]     vp_1;
     logic [14*12-1:0] a_pix [4];
     logic [12*12-1:0] a_out [4];
@@ -143,6 +155,7 @@ module lf_stream #(
     logic [5:0]      b_r;                    // the edge being decided
     logic [RW-1:0]   b_ra;                   // the block row read from the column this clock
     logic [191:0]    wx, w0, w1, w2, w3;     // wx: the block that left the window at the top a clock ago
+    logic            w3_v;                   // w3 is a block of the column (pass B's buffer output), not past its end
     logic            d_v, d_app;             // an edge was decided last clock (its outputs are valid now); it is filtered
     logic [5:0]      d_r;
     logic            b_en;                   // pass B advances: no block is waiting at the output
@@ -150,6 +163,7 @@ module lf_stream #(
     logic [29:0]     hp;
     assign hb_ra = b_r[RW-1:0];
     assign hp = hb_q[b_slot];                // strength of edge b_r
+    assign w3 = w3_v ? cb_q[b_slot] : '0;
     logic [14*12-1:0] b_pix [4];
     logic [12*12-1:0] b_out [4];
     logic [11:0]      b_mod [4];
@@ -188,7 +202,15 @@ module lf_stream #(
             B_EDGE: b_ra = RW'(b_r + 6'd2);
             default: b_ra = '0;
         endcase
-        for (int k = 0; k < 5; k++) cb_ra[k] = (!b_idle && b_slot == 3'(k)) ? b_ra : a_row;
+        for (int k = 0; k < 5; k++) begin
+            if (!b_idle && b_slot == 3'(k)) begin
+                cb_ra[k] = b_ra;
+                cb_re[k] = b_en && (bst == B_P0 || bst == B_P1 || bst == B_EDGE);
+            end else begin
+                cb_ra[k] = a_row;
+                cb_re[k] = a_step && !a_short && ((ex3r && s3 == 3'(k)) || (ex2 && s2 == 3'(k)) || (ex1 && s1 == 3'(k)));
+            end
+        end
     end
 
     // ---------------------------------------------------------------- writes
@@ -218,7 +240,7 @@ module lf_stream #(
             out_valid <= 1'b0;
             a_act <= 1'b0; a_col <= '0; a_row <= '0; bst <= B_IDLE; done_pend <= 1'b0; b_pend <= 1'b0; v1 <= 1'b0; v2 <= 1'b0;
             s0 <= 3'd0; s1 <= 3'd1; s2 <= 3'd2; s3 <= 3'd3; sb <= 3'd4;
-            b_col <= '0; b_slot <= '0; b_r <= '0; wx <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3 <= '0; ctx_q <= '0;
+            b_col <= '0; b_slot <= '0; b_r <= '0; wx <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3_v <= 1'b0; ctx_q <= '0;
             d_v <= 1'b0; d_app <= 1'b0; d_r <= '0;
             out_blk <= '0; out_col <= '0; out_row <= '0; ctx_wa <= '0; ctx_wd <= '0;
             b_pend_col <= '0; b_pend_slot <= '0;
@@ -231,7 +253,6 @@ module lf_stream #(
             if (a_step && !a_short) begin
                 row1 <= a_row; t3_1 <= s3; t2_1 <= s2; t1_1 <= s1; t0_1 <= s0;
                 w_1 <= {ex3r, ex2, ex1, a_real};
-                b3_1 <= ex3r ? cb_rd[s3] : '0; b2_1 <= ex2 ? cb_rd[s2] : '0; b1_1 <= ex1 ? cb_rd[s1] : '0;
                 b0_1 <= a_real ? in_blk : '0;
                 vp_1 <= vp_rd; ap_1 <= vp_rd[29] && ex1 && ex2;
             end
@@ -261,10 +282,12 @@ module lf_stream #(
                     ctx_q <= ctx_mem[CW'(b_pend_col)];
                     bst <= B_P0;
                 end
+                // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it (a
+                // clock later than it did; the window is first used in B_EDGE); the second is read in B_P1 and is w3
                 B_P0: begin
-                    w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; w2 <= cb_rd[b_slot]; bst <= B_P1;
+                    w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; bst <= B_P1;
                 end
-                B_P1: begin w3 <= (n_blk >= 6'd2) ? cb_rd[b_slot] : '0; bst <= B_EDGE; end
+                B_P1: begin w2 <= cb_q[b_slot]; w3_v <= (n_blk >= 6'd2); bst <= B_EDGE; end
                 B_EDGE, B_LAST: begin
                     // the edge decided a clock ago is applied where its rows now are; the block that left goes out
                     if (d_v && (d_r >= 6'd2 || !first_band)) begin
@@ -274,7 +297,7 @@ module lf_stream #(
                         // edge b_r is decided this clock (lf_filt's register); the window moves on a block
                         d_v <= 1'b1; d_app <= hp[29]; d_r <= b_r;
                         wx <= w0a; w0 <= w1a; w1 <= w2a; w2 <= w3;
-                        w3 <= (b_r + 6'd2 < n_blk) ? cb_rd[b_slot] : '0;
+                        w3_v <= (b_r + 6'd2 < n_blk);
                         b_r <= b_r + 6'd1;
                         if (b_r == n_blk - 6'd1) bst <= B_LAST;
                     end else begin
