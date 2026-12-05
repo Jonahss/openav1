@@ -7,10 +7,21 @@ measured before and after. The bar for each block is 330 MHz in Nangate45 before
 
 | block | Nangate45 before | Nangate45 after | ASAP7 before | ASAP7 after | clocks added |
 |---|---:|---:|---:|---:|---:|
-| palette syntax (`pal_syntax`) | 5.803 ns, 172 MHz | 2.067 ns, 484 MHz | 4.231 ns, 236 MHz | 1.316 ns, 760 MHz | 0 |
+| 1. palette syntax (`pal_syntax`) | 5.803 ns, 172 MHz | 2.067 ns, 484 MHz | 4.231 ns, 236 MHz | 1.316 ns, 760 MHz | 0 |
+| 2. CDEF direction search (`cdef_dir`) | 3.947 ns, 253 MHz | 1.978 ns, 506 MHz | 2.565 ns, 390 MHz | 1.321 ns, 757 MHz | 0 |
+| 3. block syntax (`blk_syntax`, what was left after 1) | 3.185 ns, 314 MHz | 2.566 ns, 390 MHz | 2.179 ns, 459 MHz | 1.741 ns, 574 MHz | 0 |
 
 (Block-level figures, see "How it was measured". The palette path inside a whole tile engine, the way the decoder
 run saw it: 7.019 ns, 142 MHz before; 2.203 ns, 454 MHz after.)
+
+After the three changes no endpoint of `blk_syntax`, `cdef_dir` or the whole tile engine (`tile_syntax`) needs more
+than 3.03 ns in Nangate45 before layout; the tile engine's worst is 2.851 ns (351 MHz) without `repair_timing`. The
+whole decoder was not synthesised again (60-80 GB a run), so its new worst path is not known: by the table of
+docs/chip-figures.md the next blocks are `u_obmc` (3.32 ns, 301 MHz), `u_sbuf`, `u_s2` and `u_pred` (3.0 to 3.2 ns),
+all measured there without `repair_timing`.
+
+Gates: palette -1.1 k NAND2-eq a tile engine, `cdef_dir` +10.8 k each (three in the decoder), block syntax +2.9 k a
+tile engine (Nangate45). No clock was added anywhere: every cycle count compared before and after is equal.
 
 ## How it was measured
 
@@ -181,6 +192,8 @@ carried a temporary variable inside the clocked block and added a fifth Synth 8-
 jx_reg was removed"); it became a combinational signal (`nb_jx`) and the warning went. Verilator with every warning
 kind on: the same 309 warnings before and after for `pal_syntax` and its packages.
 
+Inside `blk_syntax` the same change reads differently, and that is not explained: see the FPGA table of section 3.
+
 ### Seen on the way, not changed
 
 `pal_syntax`'s two colour-index maps (`cmap_y`, `cmap_uv`, 4096 x 3 bits each) are **24,576 flip-flops with read
@@ -190,3 +203,215 @@ arrays (`pm_idx <= pm_plane ? cmap_uv[..] : cmap_y[..]`), so yosys does not see 
 `chip_mems` lists both arrays as `flops-async`. A register per array and the multiplexer after them would make them
 two SRAM macros. That is chip-figures.md's to-do item 4 (asynchronous arrays), not a timing path, and it is not
 done here.
+
+## 2. CDEF direction search
+
+### What the long path was
+
+`cdef_dir` finds, for an 8x8 luma block, the direction with the greatest cost of eight and the "variance", the best
+cost less the cost of the direction at right angles to it (d + 4). It has four stages; a block may enter every
+clock. The first three (partial sums, their squares, the eight costs) were not the problem: the worst of them
+needs 2.5 ns in Nangate45. The fourth was written as the specification's loop:
+
+    best = 0, dir = 0
+    for d in 0 .. 7: if cost[d] > best: best = cost[d], dir = d
+    var = (best - cost[(dir + 4) & 7]) >> 10
+
+In gates that is eight 36-bit compares **in series**, each choosing what the next compares against, then an
+8-to-1 multiplexer of the costs steered by the direction just found, then a 36-bit subtraction: 92 cells from
+`cost_r[0][31]` to `var_o[23]`, arrival 3.919 ns. 29 endpoints missed 3.03 ns: 26 bits of `var_o` and the 3 of `dir`.
+
+### The new structure
+
+The same stage, as a tree:
+
+1. **Pairs of opposite directions** (d, d + 4), four in parallel: the greater cost, its direction (d when the two are
+   equal, since the loop keeps the first), and the difference greater less smaller. That difference is the variance
+   if this pair turns out to hold the best direction, because the direction at right angles to the best one is its
+   pair partner. So the subtraction no longer waits for the search.
+2. **Two more levels** choose the greater of two candidates, the lower direction when the costs are equal, and carry
+   the difference along.
+3. **The comparison with 0** that the loop started from comes last: if no cost is above 0 the result is direction 0
+   and variance 0 less cost[4], as the loop gave.
+
+Three compares deep instead of eight, and no multiplexer and subtraction behind them. The registers, the ports and
+the latency (four clocks) are unchanged, so `cdef_stream`, which counts on that latency in its look-ahead, is
+untouched.
+
+### Measurements
+
+After = commit e633979.
+
+**Chip, pre-layout** (`cdef_dir` as top):
+
+| | before | after |
+|---|---:|---:|
+| Nangate45, worst needed | 3.947 ns, **253 MHz** (`var_o`) | 1.978 ns, **506 MHz** (`cost_r`, the stage before) |
+| Nangate45, endpoints over 3.03 ns | 29 | 0 |
+| Nangate45, endpoints missing 300 / 400 / 500 MHz | 29 / 38 / 136 | 0 / 0 / 0 (variant read: see below) |
+| ASAP7, worst needed | 2.565 ns, **390 MHz** | 1.321 ns, **757 MHz** |
+| logic, Nangate45 | 163.9 k NAND2-eq | 174.7 k NAND2-eq (+6.6 %) |
+| logic, ASAP7 | 131.0 k NAND2-eq | 136.9 k NAND2-eq (+4.5 %) |
+| flip-flops | 3,337 | 3,337 |
+
+Lines read: `base-cdef_dir-nangate45`: "(top) var_o[*] n= 26 worst 3.947 ns (253 MHz)", "(top) dir[*] n= 3 worst
+3.535 ns (283 MHz)"; `p2-cdef_dir-nangate45`: "0 endpoints need more than 3.03 ns (330 MHz)", "(top) \cost_r[*][*]
+n= 69 worst 1.978 ns (506 MHz)", "(top) var_o[*] n= 13 worst 1.902 ns (526 MHz)". ASAP7 `sta_summary.txt`:
+"wns_ns -2.165" before and "wns_ns -0.921" after, at the 0.4 ns target. In the decoder run of chip-figures.md the
+same block read 4.513 ns (222 MHz): that run has no `repair_timing`. The after runs were made on the working tree
+before the commit, with the committed `cdef_dir.sv` (compared byte for byte).
+
+**The area went up**, by 10.8 k NAND2-eq a `cdef_dir` in Nangate45 (the decoder has three). Part of that is the
+structure: four differences are computed where one was. Part is not the change's: between the two runs yosys
+grouped the `sq_r` and `part_r` arrays differently (`mems.tsv`: `sq_r` 330 x 8 before, 660 x 4 after), which
+changes their read logic, and the two parts were not separated. A variant with one subtraction a pair (its sign as
+the comparison, its magnitude as the difference) was proven equivalent and measured too: 173.7 k NAND2-eq and
+1.950 ns in Nangate45 (the "0 / 0 / 0" row above is `chip_ends.py` on that variant's run; the committed form has 0
+endpoints over 3.03 ns by the line quoted), but 8,021 LUTs on the FPGA against 7,875. It was not kept: no gain on
+the chip, a loss on the test bench.
+
+**Bit-exactness.**
+
+| check | what it shows | line read |
+|---|---|---|
+| `tools/equiv_rtl.sh cdef_dir HEAD~1 cdef_pkg.sv` (new tool) | every output and register of the module gets the same value as in the commit before, for every input and state: a proof, not a sample | "equiv_rtl cdef_dir vs HEAD~1: 5516 comparison points, 5516 proven, 0 unproven (by SAT on each point)" |
+| the same on a variant with the tie rule reversed | the tool can fail | 27 points unproven (bits of `var_w` and `best_dir_w`), exit 1 |
+| `cdef_dir_unit` | 4000 fuzzed blocks against `cdef_model`, every direction winning | "OK: {'blocks': 4000, 'var0': 612, 'dirs': {4: 573, 1: 349, 0: 1154, 2: 375, 7: 381, 3: 387, 6: 374, 5: 407}}" |
+| `cdef_stream_unit` (4 real streams with CDEF on) | the stage around it against the model | "OK: {'frames': 4, 'runs': 8, 'chroma_runs': 16, 'lines': 135168, 'changed': 186404, 'cycles': 15013, 'skipped': 0, 'hold_clocks': 24215, 'nogap_clocks': 139542, 'nogap_blocks': 18176, 'clocks_per_block': 7.68}" |
+| `cdef_stream_fmt` (5 seeds, 4:4:4 / 4:2:2) | the same | "OK: {'frames': 5, 'runs': 10, 'chroma_runs': 20, 'lines': 46080, 'changed': 41018, 'cycles': 9572, 'skipped': 0, 'hold_clocks': 14068, 'nogap_clocks': 38198, 'nogap_blocks': 3648, 'clocks_per_block': 10.47}" |
+| `fc_top_real` (6 real streams) | the whole filter chain against the three models | "OK: {'frames': 6, 'cdef_frames': 5, 'lr_frames': 3, 'mono': 0, 'sr_frames': 0, 'chroma_lf_off_frames': 6, 'chroma_lf_off_differs': 4, 'lines': 350208, 'by_lf': 1561, 'by_cdef': 1605, 'chroma_by_cdef': 709, 'by_lr': 877, 'in_samples': 2101248, 'cycles': 381909, 'skipped': 0, 'skipped_superres': 0, 'samples_per_clock': 5.502}" |
+
+**Clocks.** None added: the module's registers and latency are the same, and the proof covers every register.
+`cdef_stream_unit` before and after: 'cycles': 15013 and 'clocks_per_block': 7.68 in both.
+
+**FPGA** (out-of-context, xcu200, `cdef_dir`):
+
+| | before | after |
+|---|---:|---:|
+| CLB LUTs | 7,880 | 7,875 |
+| CLB registers | 321 | 321 |
+| DSPs | 100 | 100 |
+
+Warning kinds and counts are the same in both logs (Netlist 29-101 x1, Synth 8-6014 x30, Timing 38-242 x1).
+Verilator with every warning kind on: the same 3 warnings before and after. The first version of the change named
+its temporaries `v1`, `v2`, `v3`, which hid the module's valid flags of the same names; Verilator's VARHIDDEN stopped
+the build, and they were renamed.
+
+### The tool: `tools/equiv_rtl.sh`
+
+`tools/equiv_rtl.sh <module> <git ref> [package.sv ...]` reads `rtl/<module>.sv` as it is and as it was at the ref
+(yosys with the slang front end), makes every output port and every same-named register a comparison point
+(`equiv_make`), proves each from the others by SAT (`equiv_simple`) and what is left by induction
+(`equiv_induct`, bounded by EQUIV_TIMEOUT because it does not end on a point that really differs). It fits a change
+that keeps the registers and restructures the logic between them, which is what sections 2 and 3 are. It does not
+fit section 1, which adds registers and moves work to an earlier clock.
+
+## 3. Block syntax
+
+### What the long path was
+
+With the palette path gone, three endpoints of `blk_syntax` were left over 3.03 ns: the three bits of `sp_wm_q`.
+A frame that predicts its segment ids reads the previous frame's segmentation map a band word at a time (16
+columns, 3 bits each) and needs the minimum id over the block's columns in the word. That was a running minimum:
+
+    m = 7
+    for k in 0 .. 15: if column k of the word is inside the block and id[k] < m: m = id[k]
+
+16 compares **in series**, each behind an 11-bit test of the column against the block's (`gcol >= bc && gcol < bc +
+xmis`): 65 cells from `mvm_c[5]` (the block's column) to `sp_wm_q[0]`, 3.574 ns in the first run and 3.185 ns in
+the run after the palette change (the same RTL for this path; the difference is the optimiser's).
+
+### The new structure
+
+An id whose column is outside the block counts as 7, and the minimum of the 16 is a tree four compares deep. The
+minimum of a set does not depend on the order it is taken in, and 7 is the greatest id, so the value is the same.
+Registers, states and the two clocks a band word costs are unchanged.
+
+### Measurements
+
+After = commit f76660f (which has sections 1 and 2 under it).
+
+**Chip, pre-layout** (`blk_syntax` as top, `u_pal` and `u_mvs` inside):
+
+| | before (f8b3154) | after the palette change | after this change |
+|---|---:|---:|---:|
+| Nangate45, worst needed | 5.803 ns, **172 MHz** (`u_pal cc_r`) | 3.185 ns, **314 MHz** (`sp_wm_q`) | 2.566 ns, **390 MHz** (`ls_v`) |
+| Nangate45, endpoints over 3.03 ns | 26 | 3 | 0 |
+| `sp_wm_q`, Nangate45 | 3.574 ns | 3.185 ns | 1.749 ns |
+| ASAP7, worst needed | 4.231 ns, **236 MHz** | 2.179 ns, **459 MHz** | 1.741 ns, **574 MHz** (`ls_v`) |
+| logic, Nangate45 | 422.6 k NAND2-eq | 421.6 k | 424.5 k |
+| logic, ASAP7 | 338.6 k NAND2-eq | 337.0 k | 338.4 k |
+| flip-flops | 32,077 | 32,098 | 32,097 |
+
+Lines read: `p3-blk_syntax-nangate45`: "0 endpoints need more than 3.03 ns (330 MHz)", "(top) \ls_v[*][*] n= 66
+worst 2.566 ns (390 MHz)", "(top) sp_wm_q[*] n= 3 worst 1.749 ns (572 MHz)"; `sta_summary.txt` "wns_ns -1.566";
+ASAP7 "wns_ns -1.341" at the 0.4 ns target, "(top) \ls_v[*][*] n= 39 worst 1.741 ns (574 MHz)". The chip runs were
+made on the working tree before the commit; the committed `blk_syntax.sv` differs from the file they read in one
+comment line. The flip-flop count read one less than after the palette change although no register was added or
+removed in the RTL; which one yosys merged or dropped was not looked up.
+
+What is longest now in `blk_syntax` is `ls_v` / `ls_1` (the loop-filter level tables), then the rest below 2.3 ns.
+
+**The whole tile engine** (`tile_syntax`, Nangate45, `--no-repair-timing` as the decoder run), `tools/chip_ends.py`:
+
+| | missing 200 MHz | 250 | 300 | 400 | 500 | worst block |
+|---|---:|---:|---:|---:|---:|---|
+| before | 22 | 24 | 28 | 110 | 1233 | `u_blk/u_pal` 7.019 ns, 142 MHz |
+| after the palette change | 0 | 0 | 3 | 119 | 950 | `u_blk` 3.796 ns, 263 MHz |
+| after this change | 0 | 0 | 0 | 85 | 1170 | `u_blk` 2.851 ns, 351 MHz |
+
+Line read: "group clk: 159468 endpoints listed; missing 200 MHz: 0, 250 MHz: 0, 300 MHz: 0, 400 MHz: 85, 500 MHz:
+1170"; next after `u_blk`: `u_lr` 2.629 ns, `u_cdf` 2.540 ns, `u_msac` 2.536 ns. Without `repair_timing` the tile
+engine is at 351 MHz before layout.
+
+**Bit-exactness.**
+
+| check | what it shows | line read |
+|---|---|---|
+| `EQUIV_ONLY="sp_word_min sp_wm_q" tools/equiv_rtl.sh blk_syntax HEAD~1 ...` | the word's minimum and its register get the same value as in the commit before, for every input and state | "equiv_rtl blk_syntax vs HEAD~1: 6 comparison points, 6 proven, 0 unproven (by SAT on each point; only sp_word_min sp_wm_q: 34221 of 34227 points not tried)" |
+| the same on three wrong variants (the tree's top taking one half only; the column test off by one; the compare reversed) | the proof can fail | each "6 comparison points, 3 proven, 3 unproven", the three bits of `sp_word_min`, exit 1 |
+| tile_syntax on `seg_tall_8bit.ivf`, `seg_tall_nomf_8bit.ivf` (segment ids predicted from the previous map) | the RTL tile syntax against the model on the streams that read the map | "OK: {'tiles': 32, 'blocks': 15844, 'txblocks': 44086, 'coefs': 222756, 'lrunits': 78, 'palblocks': 0, 'palpix': 0, 'rb_rows': 24016, 'inter_blocks': 11169, 'inter_frames': 14}" |
+| three mutations of the tree against `seg_tall_8bit.ivf` in the tile bench | that those streams reach the changed logic | all three FAIL in frame 2 with "mismatches (rtl, model) {'seg': (7, 0)}" |
+| `tile_syntax_inter` (three Argon streams) | | "OK: {'tiles': 46, 'blocks': 14236, 'txblocks': 34286, 'coefs': 34237, 'lrunits': 188, 'palblocks': 0, 'palpix': 0, 'rb_rows': 25517, 'inter_blocks': 1288, 'inter_frames': 8}" |
+| `tile_syntax_screen`, `tile_syntax_plain` | | the lines of section 1, unchanged |
+| `dec_top_small` | the whole decoder on the generated frames | "OK: {'frames': 12, 'tiles': 18, 'blocks': 119, 'txblocks': 4565, 'pixels': 221184, 'cycles': 366350, 'stage': 'recon', 'palblocks': 40, 'pipe_tail_cycles': 105024}" (366,350 cycles, as before the three changes) |
+| dec_host on `seg_tall_8bit.ivf`, frames 3 and 5 on the RTL (two tile engines, the parameters of `dec_host_segband`; the other frames by the model) | the whole decoder with the host interface on frames that load the previous segmentation map | "OK: {'frames': 2, 'inter_frames': 2, 'model_only': 4, 'tiles': 4, 'bytes': 9672, 'pixels': 270336, 'ref_loads': 4, 'stage': 'lr', 'model_state_frames': 4, 'seg_ld_frames': 2, 'ld_cycles': 17515, 'ld_frames': 2, 'mf_frames': 2, 'mf_srcs': 3, 'mf_srcs_fwd': 0, 'sv_frames': 2, 'fs_frames': 2, 'cdf_area_frames': 2}" |
+
+Not run: the nightly's full `dec_host_segband`, `dec_host_segband_slow` and `dec_host_te4` (hours each), and no
+nightly as a whole on any of the three commits.
+
+The whole module was not proven: its 34,227 points would take hours, and the points behind a memory's read port
+cannot be proven by this method at all. The 34,221 points left out stand on the file comparison: `git diff
+e633979 f76660f -- rtl/blk_syntax.sv` is the one hunk that defines `sp_word_min`.
+
+**Clocks.** None added. The tiles' cycle counts on the segmentation streams, before and after: 32 tiles, sum
+6,793,974 in both, every tile's count equal; on the three Argon inter streams: 46 tiles, sum 1,943,126 in both,
+every tile's count equal.
+
+**FPGA** (out-of-context, xcu200, `blk_syntax` with `u_pal` and `u_mvs` inside):
+
+| | before (f8b3154) | after sections 1, 2 (e633979) | after this change |
+|---|---:|---:|---:|
+| CLB LUTs | 16,984 | 17,620 | 17,793 |
+| of them `blk_syntax`'s own logic | 7,797 | 8,644 | 8,811 |
+| of them `u_pal` | 3,055 | 2,844 | 2,834 |
+| of them `u_mvs` | 6,132 | 6,132 | 6,148 |
+| CLB registers | 5,882 | 5,891 | 5,881 |
+
+The tree costs 173 LUTs here. **Not explained:** the palette change of section 1, which made `pal_syntax` alone 240
+LUTs smaller, shows as 847 LUTs more in `blk_syntax`'s own logic when synthesised inside it (636 more in total),
+although no line of `blk_syntax.sv` changed between those two runs. Vivado partitions a module of this size for
+synthesis and optimises across the instance boundary, so the split by instance is not exact, but that is a guess
+and was not tested. The figure to trust for the FPGA is the image build's utilisation, which this work did not run.
+
+Warnings: the same kinds in the three logs; Synth 8-3917 ("port driven by constant", on Vivado's own partitions
+`blk_syntax__GBn`) 10, 4 and 3 times; Synth 8-3936 x5, Timing 38-242 x1, Synth 8-6014 and Synth 8-7129 cut off at
+100 in all three. No new kind. Verilator with every warning kind on: the same 246 warnings before and after.
+
+### The tool's option
+
+`EQUIV_ONLY="name ..."` makes `tools/equiv_rtl.sh` prove only the named points. It has a trap, found by running it
+on wrong variants before trusting it: every wire that has the same name in both versions is a comparison point,
+and a register is proven from the point in front of it. With `EQUIV_ONLY=sp_wm_q` (the register alone) the three
+wrong variants above were reported "3 proven, 0 unproven", because `sp_wm_q` follows from `sp_word_min`, a point
+that was not tried. The wire the changed logic drives has to be named. The tool's header says so.
