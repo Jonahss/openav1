@@ -15,7 +15,7 @@ module fc_plane
   import syn_pkg::*;
   import lr_pkg::*;
 #(
-    parameter int LUMA = 1,                  // 0: a chroma-only deblock stage
+    parameter int LUMA = 1,                  // 0: a chroma plane's build: chroma-only deblock stage, 4-lane CDEF line filter
     parameter int NBMAX = 32,
     parameter int CW = 10,                   // log2 of the most 4x4 columns
     parameter int OUT_SLACK = 16             // lines that may still come out after out_hold rises (the tests measure it)
@@ -134,7 +134,7 @@ module fc_plane
     logic signed [8:0] co_y;
     logic [FAW:0] ff_free;
     logic         ff_in_ready;
-    cdef_stream #(.NBMAX(NBMAX), .CW(CW)) u_cdef (.clk, .rst, .bit_depth(hdr.bit_depth), .ch, .luma(plane == 2'd0), .ssx, .ssy,
+    cdef_stream #(.NBMAX(NBMAX), .CW(CW), .NL((LUMA != 0) ? 8 : 4)) u_cdef (.clk, .rst, .bit_depth(hdr.bit_depth), .ch, .luma(plane == 2'd0), .ssx, .ssy,
         .mi_rows(hdr.mi_rows), .mi_cols(hdr.mi_cols), .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col, .first_band, .last_band,
         .busy(c_busy), .band_done(), .in_valid(lo_valid && bc_ready), .in_ready(cd_ready), .in_blk(lo_blk),
         .rd_row(rd2_row), .rd_col(rd2_col), .rd_skip(rd2_skip), .cdr_row64, .cdr_col64, .cdr_val(cdef_on ? cdr_val : 4'd0),
