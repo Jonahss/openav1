@@ -228,7 +228,7 @@ tools/fuzz_streams.sh 40                      # generated streams: dav1d vs the 
 ```
 
 Synthesis estimates (generic cells, no target library):
-`$OPENAV1_YOSYS -p "plugin -i slang; read_slang rtl/cdf_map_pkg.sv rtl/blk_tables_pkg.sv rtl/syn_pkg.sv rtl/pal_syntax.sv --top pal_syntax; synth -top pal_syntax; stat"`
+`$OPENAV1_YOSYS -p "plugin -i slang; read_slang rtl/cdf_map_pkg.sv rtl/blk_tables_pkg.sv rtl/syn_pkg.sv rtl/pal_ctx.sv rtl/pal_syntax.sv --top pal_syntax; synth -top pal_syntax; stat"`
 
 ## Hardware plan
 

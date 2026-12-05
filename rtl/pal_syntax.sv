@@ -137,46 +137,6 @@ module pal_syntax
         for (int k = 0; k < 8; k++) sort8_rounds[12 * k +: 12] = a[k];
     endfunction
 
-    // get_palette_color_context: scores from the three neighbours, partial selection sort of the top 3,
-    // hash -> ctx; returns {ctx[2:0], order[7] .. order[0]} (order k at [3k +: 3])
-    function automatic logic [26:0] color_ctx(input logic has_l, input logic has_a,
-                                              input logic [2:0] lv, input logic [2:0] alv, input logic [2:0] av);
-        logic [2:0] s [8];
-        logic [2:0] o [8];
-        logic [2:0] ms, ts, mo;
-        int         mi;
-        logic [3:0] hsh;
-        logic [2:0] ctx;
-        for (int k = 0; k < 8; k++) begin
-            s[k] = 3'd0; o[k] = 3'(k);
-            if (has_l && lv == 3'(k)) s[k] = s[k] + 3'd2;
-            if (has_l && has_a && alv == 3'(k)) s[k] = s[k] + 3'd1;
-            if (has_a && av == 3'(k)) s[k] = s[k] + 3'd2;
-        end
-        for (int i = 0; i < 3; i++) begin
-            ms = s[i]; mi = i;
-            for (int j = 1; j < 8; j++)
-                if (j > i && s[j] > ms) begin ms = s[j]; mi = j; end
-            if (mi != i) begin
-                ts = s[mi]; mo = o[mi];
-                for (int k = 7; k >= 1; k--)
-                    if (k <= mi && k > i) begin s[k] = s[k - 1]; o[k] = o[k - 1]; end
-                s[i] = ts; o[i] = mo;
-            end
-        end
-        hsh = 4'(s[0]) + 4'(s[1]) * 4'd2 + 4'(s[2]) * 4'd2;   // Palette_Color_Hash_Multipliers = {1, 2, 2}
-        case (hsh)                                              // Palette_Color_Context
-            4'd2: ctx = 3'd0;
-            4'd5: ctx = 3'd4;
-            4'd6: ctx = 3'd3;
-            4'd7: ctx = 3'd2;
-            4'd8: ctx = 3'd1;
-            default: ctx = 3'd0;                                // unreachable hashes (-1 in the spec table)
-        endcase
-        color_ctx[26:24] = ctx;
-        for (int k = 0; k < 8; k++) color_ctx[3 * k +: 3] = o[k];
-    endfunction
-
     function automatic logic [CDF_AW-1:0] color_cdf(input logic p, input logic [3:0] nn, input logic [2:0] ctx);
         int base;
         case (nn)
@@ -233,19 +193,38 @@ module pal_syntax
         else v_wrapped = 12'(v_val);
     end
 
-    // token context: computed a step ahead into cc_r (2026-10-26) where the next column is decided (T_DIAG for a
-    // diagonal's first column, T_PIX_W for the next one); d1 / d2 only change at a diagonal's end, before T_DIAG
-    // recomputes. From the diagonal buffers through the hash into the CDF address it was 26 levels, -0.73 ns on the
-    // K26 at 100 MHz.
-    logic [26:0] cc_r;
+    // token context (get_palette_color_context, rtl/pal_ctx.sv), two steps ahead of the symbol that uses it, in the
+    // clocks the symbol before it takes anyway (K60-183, docs/chip-clock.md; a single step, from the diagonal buffers
+    // through the context into cc_r in one clock, was the decoder's longest path as a chip, 5.8 ns in Nangate45):
+    //   1. nb_* : the next column's three neighbours out of the diagonal buffers, taken in T_PIX, the clock the current
+    //             column's symbol is requested. A column's context depends on the two diagonals before its own only,
+    //             never on the symbol in flight, with one exception: on a diagonal's last column the next column is
+    //             the next diagonal's first, whose buffers are what d1 / d2 become at the diagonal's end (dcur and
+    //             d1), and its left neighbour may be the very pixel being decoded (in a plane two columns wide, and
+    //             before every plane's last pixel). nb_lfix marks that, and the pixel goes into nb_lv when its symbol
+    //             arrives. Its above neighbour never is: diagonal i ends at column max(0, i - H + 1) and diagonal
+    //             i + 1 starts at min(i + 1, W - 1), which are equal only for i = W + H - 2, the last diagonal.
+    //             The first diagonal's neighbours are the first index, set where it is decoded (T_NS_W / T_NS_X_W).
+    //   2. cc_r : the context and colour order of nb_* (pal_ctx, combinational), loaded when the column becomes the
+    //             current one: with the symbol's sq_done inside a diagonal, in T_DIAG at a diagonal's start.
+    // No clock is added: a symbol takes T_PIX and at least one clock of T_PIX_W, and nb_* is valid from the first.
+    logic [26:0] cc_r, cc_n;
+    logic        nb_hl, nb_ha, nb_lfix;
+    logic [2:0]  nb_lv, nb_alv, nb_av;
+    logic [6:0]  j0n;                                       // the next diagonal's first column
     logic [6:0]  dr;                                        // row of the current column on this diagonal (the map write)
     logic [2:0]  pix_val;
     assign dr = 7'(di) - dj;
-    function automatic logic [26:0] cc_of(input logic [6:0] djx);
-        logic [6:0] drx;
-        drx = 7'(di) - djx;
-        return color_ctx(djx != 7'd0, drx != 7'd0, (djx != 7'd0) ? d1[6'(djx - 7'd1)] : 3'd0, (djx != 7'd0) ? d2[6'(djx - 7'd1)] : 3'd0, d1[djx[5:0]]);
+    pal_ctx u_ctx (.has_l(nb_hl), .has_a(nb_ha), .lv(nb_lv), .alv(nb_alv), .av(nb_av), .cc(cc_n));
+    // a diagonal's first column: min(i, W - 1)
+    function automatic logic [6:0] diag_j0(input logic [7:0] i);
+        return (i < 8'(tw) - 8'd1) ? 7'(i) : tw - 7'd1;
     endfunction
+    // the column after the current one: the next of this diagonal, or the next diagonal's first after the last
+    logic        nb_same;
+    logic [6:0]  nb_jx;
+    assign nb_same = (dj != djmin);
+    assign nb_jx = nb_same ? dj - 7'd1 : j0n;
     always_comb pix_val = cc_r[3 * sq_sym[2:0] +: 3];
     // read_ns(n) parameters
     logic [3:0] ns_w_c;
@@ -432,6 +411,10 @@ module pal_syntax
                     ns_v <= lit_val[3:0];
                     if (lit_val[3:0] < ns_m) begin
                         d1[0] <= lit_val[2:0]; dcur[0] <= lit_val[2:0];        // (cmap[0] written through cm_*)
+                        // diagonal 1's first column: pixel (0, 0) is its left neighbour, or its above one in a plane
+                        // one column wide; the neighbour that does not exist is not looked at
+                        nb_lv <= lit_val[2:0]; nb_av <= lit_val[2:0]; nb_alv <= 3'd0;
+                        nb_hl <= (diag_j0(8'd1) != 7'd0); nb_ha <= (7'd1 - diag_j0(8'd1) != 7'd0);
                         di <= 8'd1; st <= T_DIAG;
                     end else begin lit_n <= 4'd1; lit_val <= '0; lit_ret <= T_NS_X_W; st <= P_LIT; end
                 end
@@ -440,6 +423,8 @@ module pal_syntax
                         logic [3:0] v;
                         v = (ns_v << 1) - ns_m + lit_val[3:0];
                         d1[0] <= v[2:0]; dcur[0] <= v[2:0];
+                        nb_lv <= v[2:0]; nb_av <= v[2:0]; nb_alv <= 3'd0;      // as in T_NS_W
+                        nb_hl <= (diag_j0(8'd1) != 7'd0); nb_ha <= (7'd1 - diag_j0(8'd1) != 7'd0);
                     end
                     di <= 8'd1; st <= T_DIAG;
                 end
@@ -447,13 +432,31 @@ module pal_syntax
                     // for i in 1 .. onscreenHeight + onscreenWidth - 2: j from min(i, W-1) down to max(0, i-H+1)
                     if (di > 8'(tw) + 8'(th) - 8'd2) st <= T_NEXT_PLANE;
                     else begin
-                        dj <= (di < 8'(tw) - 8'd1) ? 7'(di) : tw - 7'd1;
-                        cc_r <= cc_of((di < 8'(tw) - 8'd1) ? 7'(di) : tw - 7'd1);
+                        dj <= diag_j0(di);
+                        cc_r <= cc_n;                                          // nb_* is the first column's
+                        j0n <= diag_j0(di + 8'd1);
                         djmin <= (di + 8'd1 > 8'(th)) ? 7'(di + 8'd1 - 8'(th)) : 7'd0;
                         st <= T_PIX;
                     end
                 end
-                T_PIX: st <= T_PIX_W;
+                T_PIX: begin
+                    // the neighbours of the column after this one (see cc_r)
+                    nb_hl <= (nb_jx != 7'd0);
+                    if (nb_same) begin                                         // the next column of this diagonal
+                        nb_ha  <= (7'(di) - nb_jx != 7'd0);
+                        nb_lv  <= (nb_jx != 7'd0) ? d1[6'(nb_jx - 7'd1)] : 3'd0;
+                        nb_alv <= (nb_jx != 7'd0) ? d2[6'(nb_jx - 7'd1)] : 3'd0;
+                        nb_av  <= d1[nb_jx[5:0]];
+                        nb_lfix <= 1'b0;
+                    end else begin                                             // the next diagonal's first column
+                        nb_ha  <= (7'(di + 8'd1) - nb_jx != 7'd0);
+                        nb_lv  <= (nb_jx != 7'd0) ? dcur[6'(nb_jx - 7'd1)] : 3'd0;
+                        nb_alv <= (nb_jx != 7'd0) ? d1[6'(nb_jx - 7'd1)] : 3'd0;
+                        nb_av  <= dcur[nb_jx[5:0]];
+                        nb_lfix <= (nb_jx != 7'd0) && (7'(6'(nb_jx - 7'd1)) == dj);
+                    end
+                    st <= T_PIX_W;
+                end
                 T_PIX_W: if (sq_done) begin
                     dcur[dj[5:0]] <= pix_val;
                     if (dj == djmin) begin
@@ -461,8 +464,9 @@ module pal_syntax
                             d2[k] <= d1[k];
                             d1[k] <= (7'(k) == dj) ? pix_val : dcur[k];
                         end
+                        if (nb_lfix) nb_lv <= pix_val;                         // the neighbour was this pixel
                         di <= di + 8'd1; st <= T_DIAG;
-                    end else begin dj <= dj - 7'd1; cc_r <= cc_of(dj - 7'd1); st <= T_PIX; end
+                    end else begin dj <= dj - 7'd1; cc_r <= cc_n; st <= T_PIX; end
                 end
                 T_NEXT_PLANE: begin
                     if (!pl && pal_uv != 4'd0) begin pl <= 1'b1; st <= T_START; end

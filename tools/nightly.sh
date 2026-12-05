@@ -204,6 +204,7 @@ run ref_fetch_hw8_far  HW8=1 RF_FAR=1 python tb/runner.py ref_fetch
 run mc_filt_hw8        HW8=1 python tb/runner.py mc_filt
 run mc_lane_hw8        HW8=1 python tb/runner.py mc_lane
 run mc_lane_hw8_lat    HW8=1 TS_AXI_LAT=32 TS_AXI_OUT=16 python tb/runner.py mc_lane
+run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour context (a case analysis since K60-183) vs the specification's procedure, all 2048 inputs
 run tile_syntax_plain  TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
 run tile_syntax_screen TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)

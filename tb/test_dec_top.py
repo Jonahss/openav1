@@ -176,6 +176,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
             idle = 0
             got = TT.blk_views(TT.unpack(TT.BLK_FIELDS, int(dut.blk_rec.value)))
             if got["pal_y"] or got["pal_uv"]:
+                stats["palblocks"] = stats.get("palblocks", 0) + 1     # blocks the RTL decoded with a palette
                 rtl_pal[(got["r"], got["c"])] = ([(got["col_y"] >> (12 * k)) & 0xFFF for k in range(got["pal_y"])],
                                                  [(got["col_u"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])],
                                                  [(got["col_v"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])])
