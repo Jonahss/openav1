@@ -518,7 +518,6 @@ module recon_top
     // blend fb = clip(Round2(m p0 + (64 - m) p1, 6 + post)) happens here.
     // block RAM by attribute (K60-146): Vivado chose LUT RAM in one OOC and 16 RAMB18 in the next; OOC at the card's
     // generics: block 156,540 LUT, 140 tiles; distributed 162,393 LUT, 132 tiles (5,853 LUT for 8 tiles)
-    (* ram_style = "block" *) logic [6:0]  mask_bank [8][0:2047];
     logic        mk_we [8];
     logic [10:0] mk_waddr [8];
     logic [6:0]  mk_wdata [8];
@@ -572,13 +571,17 @@ module recon_top
     logic [3:0]  mb_a_be, mb_b_be;
     logic [47:0] mb_b_pix;
     logic [3:0]  mc_post;                                    // InterPostRound of the block's compound prediction
-    always_ff @(posedge clk) begin
-        for (int k = 0; k < 8; k++) begin
-            if (mk_we[k]) mask_bank[k][mk_waddr[k]] <= mk_wdata[k];
-            mk_q0[k] <= mask_bank[k][mk_ra0[k]];
-            mk_q1[k] <= mask_bank[k][mk_ra1[k]];
+    // One array per bank, each in its own generate scope (K60-184): as one two-dimensional array written and read in a
+    // loop, the chip flow's front end took the eight banks for a 2 x 57,344-bit array read without a register
+    // (114,688 flip-flops and their multiplexers); Vivado made block RAM of either form.
+    generate for (genvar gk = 0; gk < 8; gk++) begin : g_mk
+        (* ram_style = "block" *) logic [6:0] mem [0:2047];
+        always_ff @(posedge clk) begin
+            if (mk_we[gk]) mem[mk_waddr[gk]] <= mk_wdata[gk];
+            mk_q0[gk] <= mem[mk_ra0[gk]];
+            mk_q1[gk] <= mem[mk_ra1[gk]];
         end
-    end
+    end endgenerate
     // Inter-intra (7.11.3.1 / 7.11.3.13, stage 2b.3): the plane's intra prediction (ipred through the transform flow with
     // a virtual transform record of the block size, written into the frame memory first), then the single inter
     // prediction blended in through the OBMC read-modify-write path: fb = Round2(m intra + (64 - m) inter, 6), m from
