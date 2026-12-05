@@ -313,3 +313,50 @@ dec_host_band (5 shards, 20 frames) all PASS ("DONE rc=0"); mf_tall128 / seg_tal
 88a893e changes only the `ifdef SYNTHESIS` branch: no simulation runs it; the gate-level replay of the next batch is
 its test.
 
+
+## Redesign: the chroma planes' CDEF line filter at four lanes (branch `sf-cdef4`, run 26)
+
+Chosen from the census of the standing image (`u200-k4b790-5de5f28`, atium `~/fork/run25/fp-k4b790/census.txt`) over the
+other candidate, `itx_unr` (31,983 LUT, 289 DSP): the unrolled transform is one day old, its generator already shares
+DCT-4 .. 32 inside the DCT64 network, and it is what makes the transform a vector a clock; a smaller form would trade
+the throughput it was built for. The CDEF line filter costs the same in all three planes (`cdef_row` 22,633 / 22,436 /
+22,280 LUT) while a chroma block of the streams we decode is half as wide as a luma block.
+
+Design. A CDEF block in a chroma plane is `(2 >> ssx)` 4x4 blocks wide: 4 samples in 4:2:0 and 4:2:2, 8 in 4:4:4
+(and in luma). `cdef_stream` gets a parameter NL (8 or 4) for the lanes of its `cdef_row`; `fc_plane` builds the chroma
+planes (`LUMA = 0`) with NL = 4 and luma with 8.
+- A block 4 wide (4:2:0 / 4:2:2 chroma): one line a clock as before. The 8-lane filter computed four lanes beyond the
+  block that nothing read; they are gone.
+- A block 8 wide in a 4-lane build (4:4:4 chroma only): a line goes through the filter in two halves on two clocks
+  (`p_h`, left then right; the neighbourhood is the same 5 x 8 window columns shifted by four). Every step of the
+  block sequence (`p_l` and the look-ahead's reads, skip/yd reads, direction take-over) moves on the second clock only,
+  so their order and latencies are those of the one-clock line, only held twice as long (the memories' registered
+  reads see a stable address for two clocks; `cdef_dir` is free-running and its input is held from the look-ahead's
+  start to its take-over). The left half waits in a 48-bit register and the line leaves as one 8-sample segment, so
+  the FIFO, `col_hold`'s arithmetic (lines a column), super-resolution and restoration see what they saw.
+- Cost: 4:4:4 chroma CDEF at half rate (about 18 clocks a block measured in `cdef_stream_444` with column starts,
+  against 8 + start for a full-rate line). 4:4:4 is profile 1 and not in the 4K@60 target; 4:2:0 and 4:2:2 keep their
+  rate. The luma stage and the chroma planes' rate on 4:2:0 are unchanged.
+- Guards: an NL other than 8 / 4, or a 4-lane build given the luma plane, stops a simulation (`$fatal`).
+
+Suites (new): `cdef_stream_nl4` (generated 4:2:2 / 4:4:4 / 4:2:0 frames, as `cdef_stream_fmt`), `cdef_stream_444`
+(4:4:4 only, 33 4x4 columns: the last block's right half outside the plane), `cdef_stream_real4` (4:2:0 chroma of
+real streams). The chroma build is also what `fc_top_*` and the decoder suites run.
+
+Measured (out-of-context synthesis of `fc_top` for xcu200-fsgd2104-2-e at FBX/FBY 12, CW 10, before = main fad07b1's
+RTL, after = this branch; atium `~/fork/ooc/fc_top-r26-before|after2/`, 9-14 min each, peak 15.4 GB):
+
+| | before | after |
+|---|---|---|
+| fc_top "CLB LUTs*" | 229,610 | 212,896 (-16,714) |
+| CLB registers | 80,596 | 76,844 (-3,752) |
+| chroma `u_cdef` (each of two), LUT | 34,643 | 26,286 (-8,357) |
+| luma `u_cdef`, LUT | 40,642 | 40,642 |
+| block RAM tiles / URAM / DSP | 294.5 / 0 / 1,100 | the same |
+
+The routed image counts `cdef_row` about 1.4 times its OOC figure (census: 22.4k routed against 16.3k OOC for N = 8),
+so the image should save roughly 20k LUT; the next image's census is the measurement. Warnings: no new kind;
+Synth 8-326 (timing loops broken through the line filter's neighbourhood mux) 45 -> 15, the chroma planes' ones gone;
+Synth 8-3917 (constant ports of Vivado's own cross-boundary partitions inside cdef_stream) 80 -> 100, the new 20 on
+the 4-lane variant's partitions, the same benign kind the luma instance has. The first build left p_h / tg_h
+registers unused in the 8-lane build (Synth 8-6014, five new); they now exist in the 4-lane build only.
