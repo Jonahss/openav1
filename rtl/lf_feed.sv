@@ -3,7 +3,12 @@
 // request), and gives lf_stream the block with the strengths of its left and top edges (two lf_edge).
 // The neighbour across the left edge is the same row of the column before: kept in a register file over the band's
 // rows. The neighbour across the top edge is the row before in the column, or, for a column's first block, the last
-// block of that column in the band above: kept per column from band to band.
+// block of that column in the band above: kept per column from band to band in a memory with a registered read
+// (sram_1r1w, K60-184). A column's entry is read with the request for the column's first block and lands in the queue
+// with the block: the entry is written only when the column's last block leaves the queue, which is not before its
+// first block leaves, and the band before has left the queue entirely (band_start waits for !busy), so the word read
+// with the request is the word the head of the queue would have read. A request never meets the write of its own
+// column's entry in one clock (the column's last block is requested at least two clocks before it leaves).
 // One block a clock when lf_stream takes them: requests run ahead into a two-entry queue, and the block leaves
 // through a register with its strengths.
 module lf_feed
@@ -66,6 +71,7 @@ module lf_feed
     assign txr_col = MIW'(i_col);
     // ---------------------------------------------------------------- queue of blocks with their mode info
     logic [EW-1:0]   q_e [2];
+    logic [EW-1:0]   q_p [2];                       // the band above's entry of the block's column (read with the request)
     logic [191:0]    q_b [2];
     logic [5:0]      q_r [2];
     logic [CW:0]     q_c [2];
@@ -79,10 +85,11 @@ module lf_feed
     // ---------------------------------------------------------------- neighbours
     logic [EW-1:0]   left_e [NBMAX];                // the column before, by row
     logic [EW-1:0]   above_e;                       // the row before in this column
-    logic [EW-1:0]   top_e [1 << CW];               // the band above: last row of each column
+    logic [EW-1:0]   top_q;                         // the band above: last row of each column, a clock after the request
+    logic            top_we;
     logic [EW-1:0]   pv_e, ph_e;
     assign pv_e = (h_c != '0) ? left_e[h_r[RW-1:0]] : '0;
-    assign ph_e = (h_r != 6'd0) ? above_e : top_e[h_c[CW-1:0]];
+    assign ph_e = (h_r != 6'd0) ? above_e : q_p[q_h];
     mi_lf_t h_info, pv_info, ph_info;
     assign h_info = mi_lf_t'(h_e[EW-1:5]); assign pv_info = mi_lf_t'(pv_e[EW-1:5]); assign ph_info = mi_lf_t'(ph_e[EW-1:5]);
     logic [MIW-1:0] e_row, e_col;
@@ -98,6 +105,9 @@ module lf_feed
     assign in_valid = o_v;
     assign pop = (q_n != 2'd0) && (!o_v || in_ready);
     assign busy = i_act || rq_v || (q_n != 2'd0) || o_v;
+    assign top_we = !rst && pop && (h_r == n_blk - 6'd1);
+    sram_1r1w #(.DW(EW), .AW(CW)) u_top (.clk, .we(top_we), .wa(h_c[CW-1:0]), .wd(h_e),
+                                         .re(issue && (i_row == 6'd0)), .ra(i_col[CW-1:0]), .rd(top_q));
     always_ff @(posedge clk) begin
         if (rst) begin
             i_act <= 1'b0; i_row <= '0; i_col <= '0; rq_v <= 1'b0; rq_row <= '0; rq_col <= '0; q_n <= 2'd0; q_h <= 1'b0;
@@ -114,6 +124,7 @@ module lf_feed
             // the request of the last clock lands at the queue's tail
             if (rq_v) begin
                 q_e[q_t] <= {rd_info, txr_sz};
+                q_p[q_t] <= top_q;
                 q_b[q_t] <= bk_data;
                 q_r[q_t] <= rq_row;
                 q_c[q_t] <= rq_col;
@@ -124,7 +135,6 @@ module lf_feed
                 q_h <= !q_h;
                 left_e[h_r[RW-1:0]] <= h_e;
                 above_e <= h_e;
-                if (h_r == n_blk - 6'd1) top_e[h_c[CW-1:0]] <= h_e;
             end
             q_n <= q_n + 2'(rq_v) - 2'(pop);
         end
