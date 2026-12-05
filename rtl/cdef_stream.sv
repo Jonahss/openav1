@@ -84,11 +84,18 @@ module cdef_stream
     assign bw4 = ssx ? 2'd1 : 2'd2;
     assign bh4 = ssy ? 2'd1 : 2'd2;
     // ---------------------------------------------------------------- column buffers (entry = block row + 2) and carried rows
-    logic [5:0]      cb_we;
+    // The buffers are memories with a registered read (sram_1r1w: a compiled SRAM on a chip, K60-184). The loader's
+    // row counter ld_r is the read address, and the address goes out a clock ahead (cb_ra is the row ld_r will be,
+    // ld_r_n), so cb_rd is entry ld_r + 2 in the clock ld_r names it, as it was when the read had no register.
+    // A buffer is read only while a block column is being filtered (pst != P_IDLE) and only if it holds one of the
+    // window columns the block column needs (cb_re). Those columns are complete before the block column starts
+    // (p_can) and the columns still arriving are further right, so a buffer is never read and written in the same
+    // clock: COLLIDE = 0, which the memory checks in simulation.
+    logic [5:0]      cb_we, cb_re;
     logic [AW-1:0]   cb_wa, cb_ra;
     logic [191:0]    cb_rd [6];
     generate for (genvar k = 0; k < 6; k++) begin : g_cb
-        lf_cbuf #(.DW(192), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .ra(cb_ra), .rd(cb_rd[k]));
+        sram_1r1w #(.DW(192), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .re(cb_re[k]), .ra(cb_ra), .rd(cb_rd[k]));
     end endgenerate
     logic [575:0]    ctx_mem [1 << CW];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
     logic [575:0]    ctx_q;
@@ -132,7 +139,7 @@ module cdef_stream
     // arriving row (rounded down to the block height), and the band starts where the band above stopped
     assign p_first = first_band ? 7'sd0 : -(7'sd2 + 7'(bh4));
     assign p_last  = last_band ? 7'(n_blk) - 7'(bh4) : (ssy ? 7'(n_blk) - 7'sd4 : 7'(n_blk) - 7'sd6);
-    logic signed [6:0] ld_r;                 // the block row being loaded into the window
+    logic signed [6:0] ld_r, ld_r_n;         // the block row being loaded into the window; the row it is next clock
     logic [2:0]      ld_n;                   // rows still to load before the block can be filtered
     logic [191:0]    win [4][4];             // [row r - 1 .. r + 2][column 2C - 1 .. 2C + 2]
     // Look-ahead (blocks two 4x4 rows high): while a block's eight lines go out, the two rows the next block adds are
@@ -155,13 +162,23 @@ module cdef_stream
         c = $signed({2'b0, p_c2}) + $signed({{(CW+1){1'b0}}, k}) - (CW+3)'(1);
         col_ok = (c >= 0) && (c < $signed({2'b0, n_col}));
     endfunction
+    // A window column the block column reads: the block's own columns and one on each side. A plane whose CDEF
+    // block is one 4x4 column wide has no use for the window's fourth column (the line filter reaches two samples
+    // past the block); that column may still be arriving, so it is not read at all and loads as nothing.
+    function automatic logic col_need(input logic [1:0] k);
+        col_need = (3'(k) < 3'(bw4) + 3'd2);
+    endfunction
     // block (row ld_r, window column k): from the carried rows, the column's buffer, or nothing
     logic [191:0] ld_blk [4];
-    assign cb_ra = AW'(ld_r + 7'sd2);
+    assign cb_ra = AW'(ld_r_n + 7'sd2);
+    always_comb begin
+        cb_re = '0;
+        for (int k = 0; k < 4; k++) if (pst != P_IDLE && col_need(2'(k))) cb_re[slot_k(p_base, 2'(k))] = 1'b1;
+    end
     always_comb begin
         for (int k = 0; k < 4; k++) begin
             ld_blk[k] = '0;
-            if (col_ok(2'(k))) begin
+            if (col_ok(2'(k)) && col_need(2'(k))) begin
                 if (ld_r <= -7'sd3) begin
                     if (ld_r >= -7'sd5) ld_blk[k] = ctxw[k][192 * 3'(ld_r + 7'sd5) +: 192];
                 end else if (ld_r <= a_last) ld_blk[k] = cb_rd[slot_k(p_base, 2'(k))];
@@ -272,6 +289,20 @@ module cdef_stream
     logic       p_can;                       // the block column's window is complete
     assign p_can = a_act && (p_c2 < n_col) && ((a_col > p_c2 + (CW+1)'(bw4)) || (a_col == n_col));   // (with !col_hold)
     assign busy = a_act || (pst != P_IDLE) || done_pend;
+    // The loader's row in the next clock: where the sequencing below moves it. It is the column buffers' read address,
+    // so it is formed here, ahead of the register, and the sequencing only says when rows are taken.
+    always_comb begin
+        ld_r_n = ld_r;
+        case (pst)
+            P_CTXW: if (k_cnt == 2'd3) ld_r_n = (p_first > p_last) ? 7'(n_blk) - 7'sd5 : p_first - 7'sd1;
+            P_ROW: ld_r_n = ld_r + 7'sd1;
+            // the next block's rows beside this block's lines: one row (a block one 4x4 row high), or two
+            P_PIX: if (!(hm && !p_h) && la && (p_l == 3'd0 || (p_l == 3'd1 && bh4 != 2'd1))) ld_r_n = ld_r + 7'sd1;
+            P_NEXT: if (p_r >= p_last) ld_r_n = 7'(n_blk) - 7'sd5;
+            P_SAVE_RD: if (!last_band && ld_r != 7'(n_blk) - 7'sd3) ld_r_n = ld_r + 7'sd1;
+            default: ;
+        endcase
+    end
     always_ff @(posedge clk) begin
         band_done <= 1'b0; dir_go <= 1'b0; ctx_we <= 1'b0;
         if (rst) begin
@@ -280,6 +311,7 @@ module cdef_stream
             p_l <= '0; wait_n <= '0; tail <= '0; ctx_a <= '0; ctx_wd <= '0; la <= 1'b0; la_blk <= 1'b0; n_sk_all <= 1'b0; n_cidx <= '0; n_cidx_v <= 1'b0;
             dr_r <= '0; pri_r <= '0; sec_r <= '0; adjp_r <= '0; adjs_r <= '0; odd_r <= 1'b0;
         end else begin
+            ld_r <= ld_r_n;
             if (band_start && !busy) begin
                 a_act <= 1'b1; a_col <= '0; a_row <= a_first; a_slot <= 3'd0; p_c2 <= '0; p_base <= 3'd5; done_pend <= 1'b1;
             end
@@ -312,8 +344,8 @@ module cdef_stream
                     ctx_a <= CW'(p_c2 + (CW+1)'(k_cnt));        // column 2C - 1 + (k_cnt + 1)
                     if (k_cnt == 2'd3) begin
                         p_r <= p_first; ld_n <= 3'd4; k_cnt <= 2'd0;
-                        if (p_first > p_last) begin ld_r <= 7'(n_blk) - 7'sd5; pst <= P_SAVE_RD; end   // a band too short to hold an 8x8 row of its own
-                        else begin ld_r <= p_first - 7'sd1; pst <= P_ROW; end
+                        if (p_first > p_last) pst <= P_SAVE_RD;                 // a band too short to hold an 8x8 row of its own
+                        else pst <= P_ROW;                                      // (ld_r: see ld_r_n)
                     end else pst <= P_CTX;
                 end
                 // rows into the window: four before the column's first block, two before every other
@@ -321,7 +353,7 @@ module cdef_stream
                     for (int k = 0; k < 4; k++) begin
                         win[0][k] <= win[1][k]; win[1][k] <= win[2][k]; win[2][k] <= win[3][k]; win[3][k] <= ld_blk[k];
                     end
-                    ld_r <= ld_r + 7'sd1; ld_n <= ld_n - 3'd1;
+                    ld_n <= ld_n - 3'd1;
                     if (ld_n == 3'd1) begin sk_cnt <= 2'd0; sk_all <= 1'b1; wait_n <= 3'd0; pst <= luma ? P_SKIP : P_DIRW; dir_go <= 1'b1; end
                 end
                 // the four skip flags (address now, flag next clock) and cdef_idx; the direction search runs meanwhile
@@ -351,7 +383,7 @@ module cdef_stream
                     if (la && bh4 == 2'd1) begin
                         // a block one 4x4 row high (chroma): the next block's row and its record during the four lines
                         case (p_l)
-                            3'd0: begin for (int k = 0; k < 4; k++) nx3[k] <= ld_blk[k]; ld_r <= ld_r + 7'sd1; la_blk <= 1'b1; end
+                            3'd0: begin for (int k = 0; k < 4; k++) nx3[k] <= ld_blk[k]; la_blk <= 1'b1; end
                             3'd1: ;                                                 // the yd address is the next block's
                             3'd2: yd_q <= yd;
                             default: begin                                          // line 3: the next block takes over
@@ -368,10 +400,10 @@ module cdef_stream
                     end else if (la) begin
                         // the next block alongside this block's lines
                         case (p_l)
-                            3'd0: begin for (int k = 0; k < 4; k++) nx3[k] <= ld_blk[k]; ld_r <= ld_r + 7'sd1; end
+                            3'd0: for (int k = 0; k < 4; k++) nx3[k] <= ld_blk[k];
                             3'd1: begin
                                 for (int k = 0; k < 4; k++) nx4[k] <= ld_blk[k];
-                                ld_r <= ld_r + 7'sd1; la_blk <= 1'b1; dir_go <= 1'b1; sk_cnt <= 2'd0; n_sk_all <= 1'b1;
+                                la_blk <= 1'b1; dir_go <= 1'b1; sk_cnt <= 2'd0; n_sk_all <= 1'b1;
                             end
                             3'd2: sk_cnt <= 2'd1;                                   // first skip address out
                             3'd3: begin n_sk_all <= n_sk_all && rd_skip; n_cidx_v <= cdr_val[3]; n_cidx <= cdr_val[2:0]; sk_cnt <= 2'd2; yd_q <= yd; end
@@ -393,7 +425,7 @@ module cdef_stream
                     end else if (p_l == ((bh4 == 2'd2) ? 3'd7 : 3'd3)) pst <= P_NEXT;
                 end
                 P_NEXT: begin
-                    if (p_r >= p_last) begin k_cnt <= 2'd0; ld_r <= 7'(n_blk) - 7'sd5; pst <= P_SAVE_RD; end
+                    if (p_r >= p_last) begin k_cnt <= 2'd0; pst <= P_SAVE_RD; end
                     else begin p_r <= p_r + 7'(bh4); ld_n <= 3'(bh4); pst <= P_ROW; end
                 end
                 // the next band's carried rows (n_blk - 5 .. n_blk - 3) of the two columns leaving the window (all four
@@ -405,7 +437,6 @@ module cdef_stream
                     else begin
                         for (int k = 0; k < 4; k++) sv[k][192 * 3'(ld_r - (7'(n_blk) - 7'sd5)) +: 192] <= ld_blk[k];
                         if (ld_r == 7'(n_blk) - 7'sd3) pst <= P_SAVE_WR;
-                        else ld_r <= ld_r + 7'sd1;
                     end
                 end
                 P_SAVE_WR: begin
