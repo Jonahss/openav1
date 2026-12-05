@@ -322,6 +322,105 @@ def test_no_vectored_read_or_write_in_tools_host():
             found += [f"{os.path.relpath(p, here)}:{k + 1}: {ln.strip()[:80]}" for k, ln in enumerate(text.splitlines()) if call.search(ln)]
     assert not found, found
 
+def with_cms(regs, temps=None, alive=True):
+    """Adds the card management subsystem's register map to the model: every watched sensor at 41 C but `temps`."""
+    regs.m[memtest.CMS_MAP] = memtest.CMS_ID if alive else 0
+    for name, off, _ in memtest.HEAT_SENSORS:
+        regs.m[memtest.CMS_MAP + off + 8] = (temps or {}).get(name, 41)
+    return regs
+
+
+def test_heat_sensor_offsets_are_cms_py_s():
+    import cms
+    table = {name: off for name, off, unit, _, _ in cms.SENSORS if unit == "C"}
+    assert memtest.CMS_MAP == 0x80000 + cms.REGMAP and memtest.CMS_ID == cms.VALID_ID
+    for name, off, _ in memtest.HEAT_SENSORS:
+        assert table[name] == off, name
+
+
+def test_cool_card_passes_and_reports_the_temperatures():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        with_cms(regs, {"DIMM_TEMP2": 55, "CAGE_TEMP1": 0})
+        writes = []
+        wr0 = regs.wr
+        regs.wr = lambda a, v: (writes.append(a), wr0(a, v))[1]
+        lines = []
+        res = memtest.run(regs, h2c, c2h, [0, 1], quick=True, chunk=CHUNK, piece=PIECE, out=lines.append, dimm_c=80, fpga_c=85, heat_every=0)
+        assert memtest.report(res, out=lines.append), lines
+        assert any("temperatures watched between transfers" in ln and "DIMM_TEMP2 55 C" in ln and "CAGE_TEMP1 reads 0: not watched" in ln for ln in lines), lines
+        assert any("highest read" in ln and "DIMM_TEMP2 55 C" in ln and "CAGE_TEMP1" not in ln for ln in lines), lines
+        assert not [a for a in writes if a >= 0x80000], "nothing may be written to the card management subsystem"
+
+
+def test_hot_dimm_stops_the_run_and_fails_every_unfinished_bank():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        with_cms(regs)
+        n = [0]
+        rd0 = regs.rd
+
+        def rd(a):          # DIMM 1 reaches 81 C at its 40th reading
+            if a == memtest.CMS_MAP + 0x11C + 8:
+                n[0] += 1
+                return 81 if n[0] >= 40 else 60
+            return rd0(a)
+        regs.rd = rd
+        sent = []
+        real = memtest.PWRITE
+        memtest.PWRITE = lambda fd, b, off: (sent.append(off), real(fd, b, off))[1]
+        try:
+            lines = []
+            res = memtest.run(regs, h2c, c2h, [0, 1, 2, 3], quick=True, chunk=CHUNK, piece=PIECE, out=lines.append, dimm_c=80, fpga_c=85, heat_every=0)
+        finally:
+            memtest.PWRITE = real
+        k = len(sent)
+        assert not memtest.report(res, out=lines.append)
+        assert all(not r.ok() for r in res)
+        assert any("TOO HOT: DIMM_TEMP1 reads 81 C, stop at 80 C" in (r.error or "") for r in res), [r.error for r in res]
+        assert all("TOO HOT" in (r.error or "") for r in res), [r.error for r in res]
+        assert len(sent) == k and k < 60, k        # nothing was sent after the stop
+
+
+def test_hot_fpga_before_the_first_transfer_sends_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        with_cms(regs, {"FPGA_TEMP": 86})
+        sent = []
+        real = memtest.PWRITE
+        memtest.PWRITE = lambda fd, b, off: (sent.append(off), real(fd, b, off))[1]
+        try:
+            lines = []
+            res = memtest.run(regs, h2c, c2h, [0, 1, 2, 3], quick=True, chunk=CHUNK, piece=PIECE, out=lines.append, dimm_c=80, fpga_c=85)
+        finally:
+            memtest.PWRITE = real
+        assert not sent, sent
+        assert all("TOO HOT: FPGA_TEMP reads 86 C, stop at 85 C" in (r.error or "") for r in res), [r.error for r in res]
+
+
+def test_subsystem_not_answering_is_said_and_the_test_goes_on():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        with_cms(regs, {"DIMM_TEMP0": 99}, alive=False)
+        lines = []
+        res = memtest.run(regs, h2c, c2h, [0], quick=True, chunk=CHUNK, piece=PIECE, out=lines.append, dimm_c=80, fpga_c=85, heat_every=0)
+        assert memtest.report(res, out=lines.append), lines
+        assert any("NOT watched by memtest.py" in ln for ln in lines), lines
+
+
+def test_without_the_options_the_subsystem_is_not_read():
+    with tempfile.TemporaryDirectory() as tmp:
+        _, regs, h2c, c2h = fake(tmp)
+        with_cms(regs, {"DIMM_TEMP0": 99})
+        seen = []
+        rd0 = regs.rd
+        regs.rd = lambda a: (seen.append(a), rd0(a))[1]
+        lines = []
+        res = memtest.run(regs, h2c, c2h, [0], quick=True, chunk=CHUNK, piece=PIECE, out=lines.append)
+        assert memtest.report(res, out=lines.append), lines
+        assert not [a for a in seen if a >= 0x80000]
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

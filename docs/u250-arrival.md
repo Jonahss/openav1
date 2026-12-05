@@ -85,7 +85,8 @@ bin/card_arrival.sh u250 soak                          # 4: two hours of 4K deco
 
 `bin/card_arrival.sh u250` with no stage runs 1 to 4 in one go (without `watch`). Every stage prints `read:` lines
 (what it read) and one `STAGE <name>: PASS | FAIL | SKIP` line; the run is appended to
-`~/logs/arrival-u250-<date>.txt`, the temperature samples go to `~/logs/arrival-u250-<date>-<time>-soak.csv`.
+`~/logs/arrival-u250-<date>.txt`, the temperature samples of a stage go to
+`~/logs/arrival-u250-<date>-<time>-<stage>.csv` (`watch`, `ddr4`, `decoder`, `soak`).
 The first hour is steps 1 to 3; the soak is the second and third hour.
 
 A FAIL ends the run: the stages after it are not run (the script says which). A card whose rails read wrong is not
@@ -103,6 +104,73 @@ Both JTAG cables hang off one `hw_server`; a card is found by its device name (`
 cables, and on PCIe by the subsystem id our images carry (`fpga/u200/cards.txt`: U200 decoder 0001, U200 test image
 0002, U250 decoder 0250, U250 test image 0252; every image is `10ee:a710`). `fpga/u200/card.sh u250 xdma` says
 which `/dev/xdmaN_*` is the U250's: with two cards the numbers follow the order the driver found them.
+
+## Which stages watch the temperature
+
+The U250 has no fan of its own. No stage puts work on it without the temperature being read while it works:
+
+| stage | what the card does | watched |
+|---|---|---|
+| `jtag` | nothing | one reading; FAIL above `--stop-c` |
+| `watch` | nothing (whatever image it carries, idle) | the sampler, 5 minutes |
+| `load-memtest`, `restore` | is programmed, about 35 s | no: the JTAG cable is programming |
+| `pcie` | nothing (sysfs, one register) | no |
+| `board` | nothing (register reads, 2 minutes at most) | no; it prints the satellite controller's temperatures once and fails at 85 C FPGA / 80 C elsewhere |
+| `ddr4` | all four DDR4 controllers busy: about a minute with `--quick`, up to 2 h 13 min without | the sampler; and, when `board` has passed on this image, `memtest.py`'s own reading of the DIMMs |
+| `decoder` | programmed by `bin/card_measure.sh`, then decodes | the sampler (silent while the programming runs) |
+| `soak` | decodes 4K for two hours | the sampler |
+
+The sampler is one piece of code for all three (`watch_begin`, `watch_run`, `watch_end` in the script; `soak` was
+the first to have it): `fpga/u200/temp.sh` reads the FPGA's system monitor over JTAG every 10 s into the stage's CSV.
+- The stage's tool is not started before the first sample is in. No sample within 90 s, or a first sample above
+  `--stop-c`: `NOTHING WAS STARTED on the card`, FAIL.
+- A sample above `--stop-c` (default 85; the card's own warning is at 88): the tool is stopped (asked, and after 30 s
+  no longer asked), FAIL `stopped itself: FPGA above 85 C during ...` with the CSV's extremes and its name.
+- No sample for 90 s (Vivado, `hw_server`, the cable): the tool is stopped the same way, FAIL `the temperature watch
+  stopped (no temperature sample for N s ...)`. A passive card is not left working unwatched.
+- A PASS line carries the CSV's extremes: `N samples, FPGA lo..hi C, VCCINT lo..hi V` and the CSV's name.
+- While a `fpga/u200/program.sh` is alive (the one inside `card_measure.sh`; also anyone's on the other card) the
+  sampler makes no reading (`temp.sh --hold-file`: one JTAG client at a time), nothing is stopped, and those seconds
+  are not counted as silence. A programming run that never ends is therefore not ended by the watch either
+  (`card_measure.sh`'s has no limit of its own): the FPGA is not configured for most of it.
+- A stop takes the LOAD away. The card stays powered and configured, and no stage can take its power away: if the
+  idle temperature itself climbs (`watch` says), the remedy is air or shutting atium down. Below that there is only
+  the satellite controller's own cut at 107 C.
+
+The DIMMs have no sensor on JTAG. Their temperatures are in the card management subsystem, which only the test
+image carries. `memtest.py --dimm-stop-c 80 --fpga-stop-c <stop-c>` reads them itself, between its own transfers,
+through the register mapping it already has (reads only, the very registers `cms.py` reads), and stops with
+`TOO HOT: DIMM_TEMPn reads ...`; stage `ddr4` gives it those options when stage `board` has passed on the image now
+on the card, and says `DIMM temperatures are NOT watched` when it has not. A second process (`cms.py` in a loop
+beside `memtest.py`) was NOT used: two openers of one xdma device with DMA under way is nothing we have ever run.
+During `decoder` and `soak` only the FPGA's temperature is watched: the decoder image has no management subsystem.
+
+Not yet seen on a card (2026-12-04, written without one): the sampler beside `memtest.py` and beside
+`card_measure.sh`; `temp.sh --hold-file` under a real Vivado; `memtest.py`'s temperature readings. Proven on
+stand-ins and register models only (a copy of the script with every tool replaced, twelve cases). The U200
+rehearsal of these is `bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick --bank-gb 8`, then `restore pcie`.
+
+### No duct yet
+
+If the card is here before the duct is printed, only what the card can do nearly idle, each step read before the next:
+
+```
+bin/card_arrival.sh u250 jtag watch --stop-c 70                    # the chip, and five minutes idle as the flash left it
+bin/card_arrival.sh u250 load-memtest pcie board watch --stop-c 70 # test image; link; board; five minutes idle WITH our image
+bin/card_arrival.sh u250 ddr4 --quick --stop-c 70                  # about a minute of memory traffic, watched
+```
+
+- `--stop-c 70` is my margin for a card with no air, not a figure of AMD's: samples are 10 s apart and a stop only
+  removes the load.
+- `load-memtest` comes BEFORE `pcie`: `pcie` looks for a PCIe function of one of our images and fails without one
+  (the previous owner's flash image is not ours), and a FAIL ends the run.
+- `load-memtest`, `pcie` and `board` are not watched themselves (table above); the `watch` after them is: it is the
+  idle temperature of the image `ddr4` will leave on the card. If either `watch` shows the temperature still climbing
+  at the end of its five minutes (the last two samples are printed, the CSV has all), stop there: `ddr4` adds heat.
+- `board` before `ddr4`, so the DIMM temperatures are watched too.
+- Waiting for air: `ddr4` without `--quick` (up to two hours), `decoder`, `soak`.
+- Between steps, with nothing running, nothing watches: `bin/card_arrival.sh u250 watch --watch-minutes N` is the
+  way to keep reading. An idle card that is too hot can only be helped by air or by shutting atium down.
 
 ## The stages, and what a failure means
 
@@ -148,7 +216,10 @@ temperatures, fan, serial number, MAC addresses, the controller's firmware versi
 **ddr4** is the stage only this image can do (`tools/host/memtest.py`): the four calibration bits, each bank's size
 as its addresses decode, then three 256 MB windows of each bank, then every byte written with a pattern made from its
 address and read back, and again with the complement; the ECC counters, because one stuck data bit is corrected by
-the 72-bit code and would pass the compare. The last lines name the sound banks.
+the 72-bit code and would pass the compare. The last lines name the sound banks. It runs under the temperature watch
+(above), and with `board` passed it watches the DIMMs itself.
+- `stopped itself: FPGA above ...` or `memtest.py stopped itself: ... TOO HOT ...`: the cooling does not hold four
+  busy memory controllers. Nothing is known about the memory; the test image is idle on the card.
 - A bank smaller than 16 GB (`bank n size: 8192 MB ... address bit 33 has no effect`): the DIMM in that socket is not
   the board files' 16 GB single-rank part (an 8 GB one, or a two-rank one of which the controller selects one rank).
   The memory there is tested and may be sound; the card has less memory than sold. `--bank-gb 8` accepts it. The
@@ -165,7 +236,9 @@ the 72-bit code and would pass the compare. The last lines name the sound banks.
 
 **decoder** loads the U250's decoder image through `bin/card_measure.sh` (the same script that measures every U200
 image): two 1080p clips and the six 4K clips, checked picture by picture against dav1d and run unchecked for the
-frame rate. PASS means every picture identical and the image kept on the card.
+frame rate. PASS means every picture identical and the image kept on the card. It runs under the temperature watch.
+- `stopped itself` / `the temperature watch stopped`: `card_measure.sh` was ended where it was. The image it had
+  loaded is on the card, idle; nothing was put back and no result was kept. On the U200 the way back is `restore`.
 - Differences on a card that passed ddr4: logic or routing resources of the FPGA itself. One more build with
   another placement tells a build problem from a device problem.
 

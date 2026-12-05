@@ -4,7 +4,7 @@
 read back over C2H and compared, then the same with the complement.
 
     memtest.py --dev N [--banks 0,1,2,3] [--bank-gb 16] [--quick] [--passes 2] [--chunk-mb 64] [--piece-mb 1]
-               [--xfer-seconds 30] [--max-seconds N]
+               [--xfer-seconds 30] [--max-seconds N] [--dimm-stop-c C] [--fpga-stop-c C]
 
 --dev N is the xdma driver's number of the card (fpga/u200/card.sh <card> xdma memtest). What it does, in order:
   1. the status word (BAR0 offset 0): the image must be the test image (0x4D54 in the top half), and says which
@@ -36,6 +36,18 @@ It cannot hang. Every pwrite / pread runs under --xfer-seconds (default 30; the 
 does not return is a FAIL naming the bank and the address, the banks not yet finished are reported as not tested
 (the DMA channel is no longer usable), and the process leaves. The whole run stops at --max-seconds (default 600
 with --quick, 7200 without) the same way. Every line is flushed as it is printed.
+
+--dimm-stop-c / --fpga-stop-c: the card's own temperatures, watched by this process. The test image carries AMD's
+card management subsystem (BAR0 0x80000, tools/host/cms.py); its register map holds the satellite controller's
+readings, among them the four DIMMs' and the FPGA's. With either option the readings are taken from that map before
+the first transfer and then at most every five seconds BETWEEN transfers (never during one), in this process and
+through the register mapping it already holds: reads only, the same reads cms.py makes, and nothing is written to
+the subsystem. A DIMM (or the fan-side, SE98 and cage sensors, judged with the DIMMs) at or above --dimm-stop-c, or
+the FPGA at or above --fpga-stop-c, and nothing more is sent: every unfinished bank FAILS with "TOO HOT" and the
+sensor. The subsystem must be answering already (cms.py, card_arrival.sh's stage board, releases it from reset):
+when its register map's id does not read, memtest.py says the temperatures are NOT watched and tests on. A sensor
+that reads 0 is not fitted or not reported and is named as not watched. Without the options nothing of this is read.
+NOT YET RUN ON A CARD (2026-12-04): proven on the register model of test_cms.py only.
 
 The transfers are pread and pwrite, never preadv / readv: the xdma driver (2025.2.0) serves the vectored calls
 through its asynchronous path, and a synchronous preadv there is a kernel BUG (fs/read_write.c: the driver returns
@@ -87,12 +99,58 @@ class Stuck(Exception):
     """A transfer that did not return in time, or the run's time bound reached: nothing more is sent."""
 
 
+CMS_MAP = 0x80000 + 0x28000          # the card management subsystem's register map in the test image's BAR0 (cms.py: base + REGMAP)
+CMS_ID = 0x74736574
+# name, offset of its three words (maximum, average, now), which limit judges it
+HEAT_SENSORS = (("FPGA_TEMP", 0xF8, "fpga"), ("DIMM_TEMP0", 0x110, "dimm"), ("DIMM_TEMP1", 0x11C, "dimm"), ("DIMM_TEMP2", 0x128, "dimm"),
+                ("DIMM_TEMP3", 0x134, "dimm"), ("FAN_TEMP", 0x104, "dimm"), ("SE98_TEMP0", 0x140, "dimm"), ("SE98_TEMP1", 0x14C, "dimm"),
+                ("SE98_TEMP2", 0x158, "dimm"), ("CAGE_TEMP0", 0x170, "dimm"), ("CAGE_TEMP1", 0x17C, "dimm"))
+
+
+class Heat:
+    """The board's temperatures from the card management subsystem's register map (module text): reads only.
+    check() returns the reason to stop, or None; it reads at most once in `every` seconds."""
+    def __init__(self, regs, dimm_c, fpga_c, out, every=5.0):
+        self.regs, self.limit, self.every, self.last, self.peak = regs, {"dimm": dimm_c, "fpga": fpga_c}, every, None, {}
+        magic = regs.rd(CMS_MAP)
+        self.on = magic == CMS_ID
+        if not self.on:
+            out(f"temperatures: the card management subsystem's register map id reads 0x{magic:08x}, not 0x{CMS_ID:08x} "
+                f"(not released from reset: tools/host/cms.py does that): the board's temperatures are NOT watched by memtest.py")
+            return
+        now = self.read()
+        self.names = [n for n in now if now[n] > 0]
+        self.limits = ", ".join(f"{k.upper() if k == 'fpga' else 'DIMM and board'} stop at {v:g} C" for k, v in self.limit.items() if v is not None)
+        out("temperatures watched between transfers: " + (" ".join(f"{n} {now[n]} C" for n in self.names) or "none")
+            + f" ({self.limits})" + "".join(f"; {n} reads 0: not watched" for n in now if now[n] <= 0))
+
+    def read(self):
+        return {name: self.regs.rd(CMS_MAP + off + 8) for name, off, kind in HEAT_SENSORS if self.limit[kind] is not None}
+
+    def check(self):
+        if not self.on or (self.last is not None and time.monotonic() - self.last < self.every):
+            return None
+        self.last = time.monotonic()
+        now = self.read()
+        for name, off, kind in HEAT_SENSORS:
+            v = now.get(name, 0)
+            if name not in self.names or v > 300:       # above 300: not a temperature (a register that stopped answering reads all ones)
+                continue
+            self.peak[name] = max(self.peak.get(name, 0), v)
+            if v >= self.limit[kind]:
+                return f"TOO HOT: {name} reads {v} C, stop at {self.limit[kind]:g} C (the card management subsystem's reading): nothing more is sent"
+        return None
+
+    def summary(self):
+        return "temperatures over the run, highest read: " + (" ".join(f"{n} {v} C" for n, v in self.peak.items()) or "none read")
+
+
 class Guard:
     """Runs each transfer in one worker thread and waits for it no longer than xfer_s; the run as a whole ends at
     max_s. A call that does not return leaves the worker blocked (a thread in a system call cannot be taken back):
     the guard is then dead and every later call raises Stuck at once."""
     def __init__(self, xfer_s, max_s):
-        self.xfer_s, self.end, self.dead = xfer_s, time.monotonic() + max_s, None
+        self.xfer_s, self.end, self.dead, self.heat = xfer_s, time.monotonic() + max_s, None, None
         self.req, self.ans = queue.Queue(), queue.Queue()
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -110,6 +168,10 @@ class Guard:
         if time.monotonic() > self.end:
             self.dead = "the run's time bound (--max-seconds) was reached"
             raise Stuck(f"stopped at {what}: {self.dead}")
+        hot = self.heat.check() if self.heat else None
+        if hot:
+            self.dead = hot
+            raise Stuck(f"stopped before {what}: {hot}")
         self.req.put(fn)
         try:
             good, v = self.ans.get(timeout=self.xfer_s)
@@ -268,7 +330,8 @@ def say(line):
     print(line, flush=True)
 
 
-def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 << 20, out=say, xfer_s=30.0, max_s=None, expect=None):
+def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 << 20, out=say, xfer_s=30.0, max_s=None, expect=None, dimm_c=None, fpga_c=None,
+        heat_every=5.0):
     """The test proper, on open devices: returns the Bank records. (tools/host/test_memtest.py calls it on files.)
     expect: the bytes a bank should have (default BANK_BYTES)."""
     g = Guard(xfer_s, max_s if max_s is not None else (600 if quick else 7200))
@@ -281,6 +344,8 @@ def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 <<
     out(f"scratch register: wrote 0xa5c35a3c, read 0x{scratch:08x}")
     if scratch != 0xA5C35A3C:
         sys.exit("memtest: the scratch register does not read back: the register path is not sound")
+    if dimm_c is not None or fpga_c is not None:
+        g.heat = Heat(regs, dimm_c, fpga_c, out, heat_every)
     res = [Bank(b) for b in banks]
     live = []
     for r in res:
@@ -343,6 +408,8 @@ def run(regs, h2c, c2h, banks, quick=False, passes=2, chunk=64 << 20, piece=1 <<
         ecc_read(regs, r)
         out(f"bank {r.n} ECC after: status {status_text(r.ecc_status)}, corrected-error count {r.ce}"
             + (f" (255 = at least; first at {ffa_text(r.ce_addr)})" if r.ce else ""))
+    if g.heat and g.heat.on:
+        out(g.heat.summary())
     return res
 
 
@@ -397,6 +464,8 @@ def main():
     ap.add_argument("--piece-mb", type=int, default=1, help="megabytes a pwrite / pread (3 MB in one pwrite returned EIO on the U200, 2026-10-27)")
     ap.add_argument("--xfer-seconds", type=float, default=30.0, help="a pwrite / pread that has not returned after this long is a FAIL (default 30)")
     ap.add_argument("--max-seconds", type=float, default=None, help="the whole run stops here (default 600 with --quick, 7200 without)")
+    ap.add_argument("--dimm-stop-c", type=float, default=None, help="stop when a DIMM or board sensor of the card management subsystem reads this or more (default: not read)")
+    ap.add_argument("--fpga-stop-c", type=float, default=None, help="stop when the subsystem's FPGA temperature reads this or more (default: not read)")
     a = ap.parse_args()
     banks = [int(b) for b in a.banks.split(",")]
     if any(b not in range(4) for b in banks):
@@ -406,7 +475,7 @@ def main():
     h2c, c2h = os.open(prefix + "_h2c_0", os.O_WRONLY), os.open(prefix + "_c2h_0", os.O_RDONLY)
     t0 = time.time()
     res = run(regs, h2c, c2h, banks, a.quick, a.passes, a.chunk_mb << 20, a.piece_mb << 20, xfer_s=a.xfer_seconds, max_s=a.max_seconds,
-              expect=a.bank_gb << 30)
+              expect=a.bank_gb << 30, dimm_c=a.dimm_stop_c, fpga_c=a.fpga_stop_c)
     good = report(res)
     say(f"memtest {'quick ' if a.quick else ''}{'PASS' if good else 'FAIL'}: banks sound: {' '.join(str(r.n) for r in res if r.ok()) or 'none'}; "
           f"not sound: {' '.join(str(r.n) for r in res if not r.ok()) or 'none'}; {time.time() - t0:.0f} s")
