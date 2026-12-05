@@ -159,15 +159,37 @@ module ipred #(
         bweA_r[b] <= bweA[b] && !rst; bwaA_r[b] <= bwaA[b]; bwdA_r[b] <= bwdA[b];
         bweL_r[b] <= bweL[b] && !rst; bwaL_r[b] <= bwaL[b]; bwdL_r[b] <= bwdL[b];
     end
+    // The values that are computed from edge reads (the edge filter's, the upsampler's, the smoothed corner) are not
+    // posted as requests (K60-183): their operands are registered (aw_*, below, with the sequencer) and the value is
+    // formed in the clock the write lands in, in front of the bank's write data. It lands in the same clock as when
+    // it was a request, so the sequencer and its bubbles are unchanged; the edge read and the filter arithmetic are
+    // no longer one path (address select, 65-entry read, five-term sum, clip and the request merge into bwdA_r /
+    // bwdL_r: 2.78 ns in Nangate45, the block's longest). A request to the same bank wins, as a later slot did.
+    logic          aw_v_r, aw_both_r, aw_side_r;      // an arithmetic write: to both sides (the corner), else to side
+    logic [9:0]    aw_e_r;                            // edge index + EOFF
+    logic [PW-1:0] aw_d;                              // its value, formed from the registered operands
+    logic          bwwA [4], bwwL [4];
+    logic [6:0]    bwxA [4], bwxL [4];
+    logic [PW-1:0] bwyA [4], bwyL [4];
+    always_comb for (int b = 0; b < 4; b++) begin
+        logic hit;
+        hit = aw_v_r && (aw_e_r[1:0] == 2'(b));
+        bwwA[b] = bweA_r[b] || (hit && (aw_both_r || !aw_side_r));
+        bwxA[b] = bweA_r[b] ? bwaA_r[b] : aw_e_r[8:2];
+        bwyA[b] = bweA_r[b] ? bwdA_r[b] : aw_d;
+        bwwL[b] = bweL_r[b] || (hit && (aw_both_r || aw_side_r));
+        bwxL[b] = bweL_r[b] ? bwaL_r[b] : aw_e_r[8:2];
+        bwyL[b] = bweL_r[b] ? bwdL_r[b] : aw_d;
+    end
     always_ff @(posedge clk) begin
-        if (bweA_r[0]) A0[bwaA_r[0]] <= bwdA_r[0];
-        if (bweA_r[1]) A1[bwaA_r[1]] <= bwdA_r[1];
-        if (bweA_r[2]) A2[bwaA_r[2]] <= bwdA_r[2];
-        if (bweA_r[3]) A3[bwaA_r[3]] <= bwdA_r[3];
-        if (bweL_r[0]) L0[bwaL_r[0]] <= bwdL_r[0];
-        if (bweL_r[1]) L1[bwaL_r[1]] <= bwdL_r[1];
-        if (bweL_r[2]) L2[bwaL_r[2]] <= bwdL_r[2];
-        if (bweL_r[3]) L3[bwaL_r[3]] <= bwdL_r[3];
+        if (bwwA[0]) A0[bwxA[0]] <= bwyA[0];
+        if (bwwA[1]) A1[bwxA[1]] <= bwyA[1];
+        if (bwwA[2]) A2[bwxA[2]] <= bwyA[2];
+        if (bwwA[3]) A3[bwxA[3]] <= bwyA[3];
+        if (bwwL[0]) L0[bwxL[0]] <= bwyL[0];
+        if (bwwL[1]) L1[bwxL[1]] <= bwyL[1];
+        if (bwwL[2]) L2[bwxL[2]] <= bwyL[2];
+        if (bwwL[3]) L3[bwxL[3]] <= bwyL[3];
     end
     logic [PW-1:0] TL_in;                    // top-left as written through the port
 
@@ -672,7 +694,6 @@ module ipred #(
         ef_calc = PW'((s + 8) >> 4);
     endfunction
 
-    logic [PW-1:0] ef_out;
     int ef_m0, ef_m1, ef_m3, ef_m4;                   // positions kk-2, kk-1, kk+1, kk+2 clamped to 0 .. sz-1
     always_comb begin
         ef_m0 = int'(k) - 2; ef_m1 = int'(k) - 1; ef_m3 = int'(k) + 1; ef_m4 = int'(k) + 2;
@@ -686,23 +707,31 @@ module ipred #(
         else if (m >= 1 && m == kk - 2) ef_src = o0;
         else                            ef_src = ef_side ? rpL_d[q] : rpA_d[q];
     endfunction
-    always_comb
-        ef_out = ef_calc(ef_src(ef_m0, int'(k), 0), ef_src(ef_m1, int'(k), 1), ef_src(int'(k), int'(k), 2),
-                         ef_src(ef_m3, int'(k), 3), ef_src(ef_m4, int'(k), 4), ef_str);
+    logic [PW-1:0] ef_e [5];                          // the step's five original values (the filter's operands)
+    always_comb begin
+        ef_e[0] = ef_src(ef_m0, int'(k), 0); ef_e[1] = ef_src(ef_m1, int'(k), 1); ef_e[2] = ef_src(int'(k), int'(k), 2);
+        ef_e[3] = ef_src(ef_m3, int'(k), 3); ef_e[4] = ef_src(ef_m4, int'(k), 4);
+    end
 
     // ------------------------------------------------------------------ upsample step (descending i)
     // dup[i]=buf[i-2] (i==0 -> buf[-1]), dup[i+1]=buf[i-1], dup[i+2]=buf[i], dup[i+3]=buf[i+1] (clamped to numPx-1).
     // Writes buf[2i-1] and buf[2i]. Processing i descending keeps every read original except buf[1] (saved).
-    logic [PW-1:0] up_s, up_d2;
+    function automatic logic [PW-1:0] up_calc(input logic [PW-1:0] d0, d1, d2, d3, input logic [PW-1:0] pmax);
+        int s;
+        s = -int'(d0) + 9 * int'(d1) + 9 * int'(d2) - int'(d3);
+        s = (s + 8) >>> 4;                 // arithmetic: s may be negative (then Clip1 -> 0)
+        up_calc = clip1i(s, pmax);
+    endfunction
+    logic [PW-1:0] up_e [4], up_d2;                   // the step's four values (the upsampler's operands); buf[i]
     int up_i;                                         // i = k-1
     always_comb begin
         up_i  = int'(k) - 1;
     end
     always_comb begin
-        int i, n, s;
+        int i, n;
         logic [PW-1:0] d0, d1, d2, d3;
         logic side;
-        s = 0; d0 = '0; d1 = '0; d2 = '0; d3 = '0;
+        d0 = '0; d1 = '0; d2 = '0; d3 = '0;
         side = (state == S_UP_L);
         i = up_i; n = int'(ef_sz);
         d0 = side ? rpL_d[0] : rpA_d[0];               // ports 0..3 hold buf[i-2], buf[i-1], buf[i], buf[i+1]
@@ -713,9 +742,7 @@ module ipred #(
         if (i - 1 == 1) d1 = up_save1;
         if (i == 1)     d2 = up_save1;
         if (i + 1 == 1 && n - 1 >= 1) d3 = up_save1;
-        s = -int'(d0) + 9 * int'(d1) + 9 * int'(d2) - int'(d3);
-        s = (s + 8) >>> 4;                 // arithmetic: s may be negative (then Clip1 -> 0)
-        up_s  = clip1i(s, pix_max);
+        up_e[0] = d0; up_e[1] = d1; up_e[2] = d2; up_e[3] = d3;
         up_d2 = d2;
     end
 
@@ -741,8 +768,41 @@ module ipred #(
 
     // ------------------------------------------------------------------ sequencer
     // ------------------------------------------------------------------ edge-write requests (one slot per site)
-    logic [PW-1:0] corner_v;                 // smoothed top-left for the directional corner case
-    assign corner_v = PW'((int'(rpL_d[0]) * 5 + int'(rpA_d[0]) * 6 + int'(rpA_d[1]) * 5 + 8) >> 4);   // L[0], A[-1], A[0]
+    // The arithmetic write of this clock (registered below; the value is formed in the next, where the write lands):
+    // the smoothed top-left of the directional corner case, (5 L[0] + 6 A[-1] + 5 A[0] + 8) >> 4, which is the edge
+    // filter at strength 2 on those three, to both sides; the edge filter's side[k-1]; the upsampler's odd sample.
+    logic          aw_v, aw_both, aw_side, aw_up;
+    logic signed [9:0] aw_idx;
+    logic [1:0]    aw_str;
+    logic [PW-1:0] aw_e [5];
+    always_comb begin
+        aw_v = 1'b0; aw_both = 1'b0; aw_side = 1'b0; aw_up = 1'b0; aw_idx = '0; aw_str = ef_str;
+        for (int t = 0; t < 5; t++) aw_e[t] = ef_e[t];
+        if (!rst) case (state)
+            S_CORNER: if (p_angle > 90 && p_angle < 180 && wh >= 24) begin
+                aw_v = 1'b1; aw_both = 1'b1; aw_idx = -10'sd1; aw_str = 2'd2;
+                aw_e[1] = rpL_d[0]; aw_e[2] = rpA_d[0]; aw_e[3] = rpA_d[1];                     // L[0], A[-1], A[0]
+            end
+            S_EF: if (!(ef_str == 0 || k >= ef_sz)) begin   // side[k-1] (= edge[k]) <- filtered
+                aw_v = 1'b1; aw_side = ef_side; aw_idx = 10'(int'(k) - 1);
+            end
+            S_UP_A, S_UP_L: if (k != 0) begin               // the upsampled odd sample for i = k-1
+                aw_v = 1'b1; aw_side = (state == S_UP_L); aw_up = 1'b1; aw_idx = 10'(2 * (int'(k) - 1) - 1);
+                for (int t = 0; t < 4; t++) aw_e[t] = up_e[t];
+            end
+            default: ;
+        endcase
+    end
+    logic          aw_up_r;
+    logic [1:0]    aw_str_r;
+    logic [PW-1:0] aw_e_q [5];
+    always_ff @(posedge clk) begin
+        aw_v_r <= aw_v && !rst; aw_both_r <= aw_both; aw_side_r <= aw_side; aw_e_r <= 10'(aw_idx + 10'sd2);
+        aw_up_r <= aw_up; aw_str_r <= aw_str;
+        for (int t = 0; t < 5; t++) aw_e_q[t] <= aw_e[t];
+    end
+    assign aw_d = aw_up_r ? up_calc(aw_e_q[0], aw_e_q[1], aw_e_q[2], aw_e_q[3], pix_max)
+                          : ef_calc(aw_e_q[0], aw_e_q[1], aw_e_q[2], aw_e_q[3], aw_e_q[4], aw_str_r);
     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
         rq_v[slot] = 1'b1; rq_side[slot] = side; rq_idx[slot] = 10'(idx); rq_d[slot] = d;
     endtask
@@ -756,19 +816,12 @@ module ipred #(
                 if (edge_we_q && edge_side_q == 2'd1) post(4, 1'b1, int'(edge_idx_q), edge_data_q);
                 if (start_q) begin post(5, 1'b0, -1, TL_in); post(6, 1'b1, -1, TL_in); end
             end
-            S_CORNER: if (p_angle > 90 && p_angle < 180 && wh >= 24) begin
-                post(0, 1'b0, -1, corner_v);
-                post(1, 1'b1, -1, corner_v);
-            end
-            S_EF: if (!(ef_str == 0 || k >= ef_sz))    // side[k-1] (= edge[k]) <- filtered
-                post(0, ef_side, int'(k) - 1, ef_out);
-            S_UP_A: if (k != 0) begin                  // upsampled pair for i = k-1, plus edge[-2] on the last step
-                post(0, 1'b0, 2 * (int'(k) - 1) - 1, up_s);
+            // (the corner's, the edge filter's and the upsampler's computed values go as the arithmetic write, aw_*)
+            S_UP_A: if (k != 0) begin                  // the even sample of the pair for i = k-1, plus edge[-2] on the last step
                 post(1, 1'b0, 2 * (int'(k) - 1), up_d2);
                 if (k == 9'd1) post(2, 1'b0, -2, rpA_d[4]);     // A[-1] on port 4
             end
             S_UP_L: if (k != 0) begin
-                post(0, 1'b1, 2 * (int'(k) - 1) - 1, up_s);
                 post(1, 1'b1, 2 * (int'(k) - 1), up_d2);
                 if (k == 9'd1) post(2, 1'b1, -2, rpL_d[4]);
             end
