@@ -1290,9 +1290,13 @@ module recon_top
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
-                    logic [19:0] v;
-                    v = 20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + (20'd64 - 20'(ob_a3_m[l])) * 20'(ob_a3_pix[l*12 +: 12]);
-                    ob_b_pix[l*12 +: 12] <= 12'((v + 20'd32) >> 6);
+                    // m f + (64 - m) a + 32 as one product and one addition (K60-183): m (f - a) + {a, 32}. It was two
+                    // products, their sum and the rounding in series behind the frame memory's read data.
+                    logic signed [12:0] d;
+                    logic signed [20:0] v;
+                    d = 13'(signed'({1'b0, fb_rdata4[l*12 +: 12]})) - 13'(signed'({1'b0, ob_a3_pix[l*12 +: 12]}));
+                    v = 21'(signed'({1'b0, ob_a3_m[l]})) * 21'(d) + 21'(signed'({1'b0, ob_a3_pix[l*12 +: 12], 6'd32}));
+                    ob_b_pix[l*12 +: 12] <= v[17:6];
                 end
             end
         end
@@ -1379,7 +1383,8 @@ module recon_top
                     logic signed [16:0] p0, p1;
                     m = (r_pl == 2'd0 && r_mb_diff) ? mb_a_dm[l] : mb_wm[l];
                     p0 = signed'(mb_a_pair[17*l +: 17]); p1 = signed'(mb_a_pair[68 + 17*l +: 17]);
-                    v = (24'(signed'({1'b0, m})) * 24'(p0) + 24'(signed'({1'b0, 7'd64 - m})) * 24'(p1) + (24'sd1 <<< (r_post + 4'd5))) >>> (r_post + 4'd6);
+                    // m p0 + (64 - m) p1 as one product: m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum fits)
+                    v = (24'(signed'({1'b0, m})) * (24'(p0) - 24'(p1)) + (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5))) >>> (r_post + 4'd6);
                     mb_b_pix[l*12 +: 12] <= (v < 24'sd0) ? 12'd0 : (v > 24'(pix_max)) ? pix_max : 12'(v);
                 end
             end
@@ -1536,9 +1541,9 @@ module recon_top
 
     // ---------------------------------------------------------------- dequant parameters (per tx block)
     logic [7:0]  qindex, dc_qi, ac_qi;
-    logic [14:0] dc_q, ac_q;
+    logic [14:0] dc_q, ac_q, dc_q_r, ac_q_r;
     logic [3:0]  qm_lvl;
-    logic        use_qm;
+    logic        use_qm, use_qm_r;
     logic [1:0]  bd_idx;
     logic [1:0]  dq_shift;
     logic signed [10:0] q_base;
@@ -1820,9 +1825,9 @@ module recon_top
         begin
             logic [14:0] qv;
             logic [22:0] prod;
-            qv = (pci == 7'd0 && pcj == 7'd0) ? dc_q : ac_q;      // dequant of the position issued last cycle
+            qv = (pci == 7'd0 && pcj == 7'd0) ? dc_q_r : ac_q_r;  // dequant of the position issued last cycle
             prod = 23'(qv) * 23'(qm_data);
-            q_eff = use_qm ? 18'((prod + 23'd16) >> 5) : 18'(qv);
+            q_eff = use_qm_r ? 18'((prod + 23'd16) >> 5) : 18'(qv);
         end
         dq_full = 40'(q_data_r) * 40'(signed'({1'b0, q_eff_r}));
         dq_abs = (dq_full_r < 0) ? 24'(-dq_full_r) : 24'(dq_full_r);       // & 0xFFFFFF
@@ -1835,6 +1840,18 @@ module recon_top
             else if (v > 25'(lim_pos) - 25'sd1) dq_out = TW'(25'(lim_pos) - 25'sd1);
             else dq_out = TW'(v);
         end
+    end
+    // The transform block's quantisers are registered (K60-183): dc_q / ac_q follow from the block's record and the
+    // tile's header through the segment's quantiser index, two clamps and the 256-entry tables, and stood in front
+    // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
+    // over the transform block, which is taken (t, tx_par) at least three clocks before its first coefficient is
+    // dequantised (R_SETUP, R_RESID, R_DQ's first position), so a register loaded every clock holds them by then.
+    always_ff @(posedge clk) begin
+        dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
+`ifndef SYNTHESIS
+        if (!rst && p_valid && (rs == R_DQ || rs == R_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
+            $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
+`endif
     end
     always_ff @(posedge clk) begin                            // dequant stage 1 -> 2
         dq_v2 <= p_valid && (rs == R_DQ || rs == R_DQ_LAST) && !rst;
