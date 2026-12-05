@@ -22,3 +22,18 @@ set_property EXCLUDE_PLACEMENT 1 [get_pblocks pb_pcie]
 create_pblock pb_ddr
 add_cells_to_pblock [get_pblocks pb_ddr] [get_cells -quiet sys_i/ddr]
 resize_pblock [get_pblocks pb_ddr] -add {CLOCKREGION_X4Y6:CLOCKREGION_X4Y8}
+
+# 2026-12-03 (Ossipago run 24, K60-153 wide fetch): the reference-fetch bridge (sys_i/rfb) and the memory
+# interconnect (sys_i/sc_mem) next to the DDR4 controller. In k4r3h90-24774f1 (HW8 = 1) the placer put the
+# recon block (u_rc, whose two fetchers feed rfb) in SLR0 and rfb / sc_mem with it, south of XDMA's box
+# (rfb X4Y1-X4Y3, sc_mem X4Y3 / X5Y2-3, 119 SLR-crossing sites in rfb), while the controller sits in X4Y6-X4Y8:
+# 3,094 failing 300 MHz endpoints, 1-2 logic levels and 2.7-2.9 ns of route each. The box below keeps their
+# 300 MHz side beside the controller; the decoder-clock side (11.1 ns at 90 MHz) is the one that travels.
+# Box X3Y6:X4Y8 (pb_ddr X4Y6:X4Y8 nested in it, so the controller stays where it was). Not exclusive: the
+# decoder may still use what rfb and sc_mem leave free. Capacity read from k4r390 / k4r3h90 (place24.tcl): the
+# six regions hold 4,680 SLICEL and 5,040 SLICEM; the controller takes about 4,300 slices, rfb + sc_mem took
+# 2,991 slices (k4r3h90) and need 22 RAMB36 + 3 RAMB18 (67 RAMB36 sites were free in the box in k4r390).
+create_pblock pb_mem
+add_cells_to_pblock [get_pblocks pb_mem] [get_cells -quiet {sys_i/rfb sys_i/sc_mem}]
+resize_pblock [get_pblocks pb_mem] -add {CLOCKREGION_X3Y6:CLOCKREGION_X4Y8}
+set_property PARENT pb_mem [get_pblocks pb_ddr]

@@ -5,7 +5,7 @@
 # (build/dec_host_fb9x9_rec_<shard>), so the five shards run side by side; the VAR=value arguments are the twin's
 # environment (parameters, TS_IVF, TS_FSTATE_B ...). Then the port VCD -> per-cycle vectors (tools/vcd2vec.py), cut to the
 # harness's 450,000. Writes <gate dir>/rec_<shard>.log (the twin), <shard>_vec.hex / .out, and <gate dir>/rec_<shard>.status:
-# the "twin ..." and "vectors ..." lines for the gate's verdict file and a last line REC_OK or REC_FAIL <why>.
+# the "twin ...", "vectors ..." and "census ..." lines for the gate's verdict file and a last line REC_OK or REC_FAIL <why>.
 set -u
 W=$1; G=$2; RT=$3; T=$4; IN=$5; OUT=$6; shift 6
 S=$G/rec_$T.status; : > $S
@@ -25,5 +25,9 @@ NV=$(wc -l < $G/${T}_vec.hex); NR=$(wc -l < $G/${T}_raw.hex)
 echo "vectors $T: $NV of $NR recorded cycles ($(tail -1 $G/${T}_vec.err | cut -c1-80))" >> $S
 [ "$TRC" = 0 ] && grep -q "OK: {" $G/rec_$T.log && ! grep -q "AssertionError" $G/rec_$T.log && [ "$NV" -ge 100000 ] \
   || fail "twin $T rc=$TRC, $NV cycles recorded (need rc 0, an OK line, no AssertionError, >= 100000)"
+# what the replayed vectors exercise, read from the ports (RCH2: the second channel's reads; PK10: reads of packed
+# pictures): gate.sh requires every option the decoder is built with to show here in at least one shard (WF-45)
+C=$(python tools/gate_vec_census.py $T $G/${T}_vec.err $G/${T}_vec.hex $G/${T}_vec.hex.out --in $IN --out $OUT 2>&1) || fail "census: $C"
+echo "$C" >> $S
 rm -f $V $G/${T}_raw.hex
 echo REC_OK >> $S

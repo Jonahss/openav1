@@ -1,0 +1,1 @@
+{"name": "p1 c16", "desc": "DC / H 16 px a clock", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_const_px": 16}}

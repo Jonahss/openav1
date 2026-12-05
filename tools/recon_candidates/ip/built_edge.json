@@ -1,0 +1,1 @@
+{"name": "edge need built (K60-173)", "desc": "built_cfl4 and only the edge samples a prediction reads loaded (rtl/recon_top.sv need_ar / need_bl)", "include": ["built_cfl4.json"], "rules": {"edge_need": 1}}

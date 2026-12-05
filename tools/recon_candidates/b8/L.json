@@ -1,0 +1,1 @@
+{"name": "b8 L cfl/4", "desc": "f1 with CfL load, DC and emit at a quarter of the clocks (sensitivity)", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"cfl_scale": 0.25}}

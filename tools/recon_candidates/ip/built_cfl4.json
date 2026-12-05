@@ -1,0 +1,1 @@
+{"name": "cfl4 built (K60-174)", "desc": "rtl/cfl.sv with EL = 4 on built_ip4: the luma in runs of 16 subsampled as it arrives, the DC from the predictor as a value, 4 pixels a clock out; tb/test_cfl.py holds every block to these rules", "include": ["built_ip4.json"], "rules": {"cfl_el": 4}}

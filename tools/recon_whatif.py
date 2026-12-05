@@ -10,6 +10,10 @@ Inputs
 
   recon_whatif.py check  <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE]     baseline vs card, per state
   recon_whatif.py whatif <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE] --cand FILE... [--cand-dir DIR]
+                        [--frames-csv FILE]   (each frame's stage clocks per candidate, for tools/host/perf_budget.py --stage)
+  tools/recon_whatif.py frame <census prefix> <frame> --cand FILE [--sim-csv recon.csv]
+                        one frame state by state: the model with the candidate's rules, and beside it the counters of
+                        a simulation of that frame (bin/whatif_frame.sh --card leaves logs/whatif-<tag>-recon.csv)
 
 --base FILE: the candidate file that describes the design of image TAG (the card's counters are compared with it and
 the candidates are ranked against it); without it the baseline is the design of u200-k4rb80-3bc7c9a, before any
@@ -48,6 +52,12 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "ip_px":       pixels a clock in S_PIX for every intra mode (4 today; ceil(w / px) clocks a row)
   "ip_const_px": pixels a clock for modes whose output is constant along a row (DC incl. CfL's DC, H_PRED at
                  angle 180); an integer, or "row" (a whole row a clock)
+  K60-172 (docs/intra-throughput.md), all optional:
+  "ip_fi_px":    pixels a clock of a filter-intra block (default: ip_px; the built predictor keeps 4, a patch a clock)
+  "ip_v_px":     pixels a clock of V_PRED at angle 90 (two edge reads a lane, both on the above row)
+  "ip_fixed":    clocks of R_IP_W outside setup and pixels (6 today)
+  "ip_dc_setup": clocks of the DC edge sum when an edge exists (today ceil(n / 8) + 1; 1 = the sum is formed while
+                 the edges are loaded and only the division is left)
   "itx_rows":    "all" (today) or "extent": the row pass transforms only rows 0..rext-1 (rext = last row a scan
                  position < eob touches), rows below it are masked as zero, not stored (today rows >= 32 are stored
                  as zeros at one clock a row); the column pass is unchanged (spec order: the row pass output is dense)
@@ -56,6 +66,12 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  group loading while the one before is in the engine and the one before that is stored: a group
                  every max(ceil(G / k), 2 + L) clocks after the first (G rows a group), not G + 2 + L + G
   "itx_dc_only": clocks of R_ITX_W for blocks with eob = 1 (a fixed cost; today itx2d + 2)
+  "edge_need":   1 = K60-173: only the edge samples the prediction reads are loaded (above w, + h for a directional
+                 mode below 90 degrees; left h, + w above 180 degrees): R_EDGE = above / 4 + left + 4
+  "cfl_el":      K60-174's CfL with this many pixels a clock out (4 or 8): the luma read in runs of 16 and subsampled
+                 as it arrives, R_CFL_L = h * max(1, (w << ssx) / 16) * (1 + ssy) + 3; the DC taken from the
+                 predictor as a value (no R_CFL_D / R_CFL_D2, and the block's R_IP_W has no pixel clocks);
+                 R_CFL_W = h * ceil(w / el) + 5
   K60-135 (docs/itx-fast.md), all optional:
   "itx_pipe":    true: the engine pass with the loader, the engine and the store side by side: a pass of m groups
                  (sizes s_0 .. s_m-1, all but the last 64 / N) costs
@@ -80,6 +96,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
   "dq_tail":     how many of the one-clock states R_DQ_LAST2 and R_ITX_START remain (2 today)
   "edge_scale":  factor on R_EDGE
+  "cfl_scale":   factor on R_CFL_L, R_CFL_D and R_CFL_W (a sensitivity, like edge_scale: CfL's load, DC and emit
+                 at 1 / f of today's clocks)
   "add_px":      pixels a clock in R_ADD (4 today)
   "miw":         "unit" (today, one 4x4 unit a clock), "row" (one row of units a clock) or "free"
 """
@@ -151,7 +169,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -249,6 +267,64 @@ def itx_block(blk, rules, parts=False):
     return p if parts else sum(p.values())
 
 
+def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules, dc_only=None):
+    """R_IP_W of an intra-predicted transform block (arrays or scalars): the rule tb/test_ipred.py holds rtl/ipred.sv to"""
+    w = np.asarray(w); h = np.asarray(h); mode = np.asarray(mode); fi = np.asarray(fi); ha = np.asarray(ha); hl = np.asarray(hl)
+    pang = np.asarray(pang); ft = np.asarray(ft); apx = np.asarray(apx); lpx = np.asarray(lpx); efe = np.asarray(efe)
+    n = w.shape[0] if w.ndim else 1
+    isdir = (mode >= 1) & (mode <= 8) & ~fi
+    isdc = (mode == 0) & ~fi
+    setup = np.zeros(n)
+    dc_n = np.where(hl, h, 0) + np.where(ha, w, 0)
+    setup += np.where(isdc & (dc_n > 0), rules["ip_dc_setup"] if "ip_dc_setup" in rules else -(-dc_n // 8) + 1, 0)
+    efp = isdir & efe & (pang != 90) & (pang != 180)
+    wh = w + h
+    d_a = np.abs(pang - 90); d_l = np.abs(pang - 180)
+    s_a = edge_strength(wh, ft, d_a); s_l = edge_strength(wh, ft, d_l)
+    ef_a = apx + np.where(pang < 90, h, 0) + 1
+    ef_l = lpx + np.where(pang > 180, w, 0) + 1
+    ef = 1 + np.where(ha | hl, 1, 0) + np.where(ha, np.where(s_a > 0, ef_a, 1), 0) + np.where(hl, np.where(s_l > 0, ef_l, 1), 0)
+    up_a = use_upsample(wh, ft, d_a); up_l = use_upsample(wh, ft, d_l)
+    up_na = w + np.where(pang < 90, h, 0); up_nl = h + np.where(pang > 180, w, 0)
+    ef += np.where(up_a, up_na + 1, 1) + np.where(up_l, up_nl + 2, 1)
+    setup += np.where(efp, ef, 0)
+    px = rules.get("ip_px", 4)
+    rowc = -(-w // px)
+    firow = -(-w // rules.get("ip_fi_px", px))
+    pix = np.where(fi, firow * h + (h // 2) * firow, rowc * h)
+    if rules.get("ip_v_px") is not None:
+        pix = np.where(isdir & (pang == 90), np.minimum(-(-w // int(rules["ip_v_px"])) * h, pix), pix)
+    cpx = rules.get("ip_const_px")
+    if cpx is not None:
+        const = (isdc | (isdir & (pang == 180)))
+        cpix = h if cpx == "row" else -(-w // int(cpx)) * h
+        pix = np.where(const, np.minimum(cpix, pix), pix)
+    if dc_only is not None:                               # a CfL block's DC: the value alone, no pixels (K60-174)
+        pix = np.where(np.asarray(dc_only), 0, pix)
+    return rules.get("ip_fixed", 6) + setup + pix
+
+
+def edge_clocks(w, h, mode, fi, pang, rules):
+    """R_EDGE of an intra transform block: the above row in groups of 4, the left column and the corner one a clock"""
+    if not rules.get("edge_need"):
+        return (w + h) // 4 + (w + h) + 4
+    dirm = (mode >= 1) & (mode <= 8) & ~fi                # K60-173: only the samples the prediction reads
+    na = w + np.where(dirm & (pang < 90), h, 0)
+    nl = h + np.where(dirm & (pang > 180), w, 0)
+    return na // 4 + nl + 4
+
+
+def cfl_clocks(w, h, ssx, ssy, rules):
+    """the CfL states of a chroma transform block (arrays or scalars): the rule tb/test_cfl.py holds rtl/cfl.sv to"""
+    w = np.asarray(w); h = np.asarray(h); ssx = np.asarray(ssx); ssy = np.asarray(ssy)
+    el = rules.get("cfl_el")
+    if el is None:                                        # until K60-174: a sample a clock, four passes
+        return {"R_CFL_L": (h << ssy) * (w << ssx) + 1, "R_CFL_D": w * h + 1, "R_CFL_D2": 0 * w + 1, "R_CFL_W": 2 * w * h + 3}
+    lw = w << ssx
+    return {"R_CFL_L": h * np.maximum(1, lw // 16) * (1 + ssy) + 3, "R_CFL_D": 0 * w, "R_CFL_D2": 0 * w,
+            "R_CFL_W": h * -(-w // int(el)) + 5}
+
+
 def block_costs(blk, meta, rules):
     """per-block clocks of every R_ state (float arrays), R_MIW from the in-order recurrence"""
     sz = blk["txsz"]; w = TX_W[sz]; h = TX_H[sz]
@@ -263,42 +339,17 @@ def block_costs(blk, meta, rules):
     c["R_RESID"][:] = 1
     c["R_PAL"] = np.where(pal, w * h, 0).astype(float)
     c["R_PAL_LAST"] = pal.astype(float)
-    c["R_EDGE"] = np.where(pred, (w + h) // 4 + (w + h) + 4, 0) * rules.get("edge_scale", 1.0)
+    c["R_EDGE"] = np.where(pred, edge_clocks(w, h, blk["mode"], blk["fi"] == 1, blk["pang"], rules), 0) * rules.get("edge_scale", 1.0)
 
     # ---- ipred
-    mode = blk["mode"]; fi = blk["fi"] == 1; ha = blk["ha"] == 1; hl = blk["hl"] == 1
-    pang = blk["pang"]; ft = blk["ft"]; apx = blk["apx"]; lpx = blk["lpx"]
-    efe = meta["efe_blk"] == 1
-    isdir = (mode >= 1) & (mode <= 8) & ~fi
-    isdc = (mode == 0) & ~fi
-    setup = np.zeros(n)
-    dc_n = np.where(hl, h, 0) + np.where(ha, w, 0)
-    setup += np.where(isdc & (dc_n > 0), -(-dc_n // 8) + 1, 0)
-    efp = isdir & efe & (pang != 90) & (pang != 180)
-    wh = w + h
-    d_a = np.abs(pang - 90); d_l = np.abs(pang - 180)
-    s_a = edge_strength(wh, ft, d_a); s_l = edge_strength(wh, ft, d_l)
-    ef_a = apx + np.where(pang < 90, h, 0) + 1
-    ef_l = lpx + np.where(pang > 180, w, 0) + 1
-    ef = 1 + np.where(ha | hl, 1, 0) + np.where(ha, np.where(s_a > 0, ef_a, 1), 0) + np.where(hl, np.where(s_l > 0, ef_l, 1), 0)
-    up_a = use_upsample(wh, ft, d_a); up_l = use_upsample(wh, ft, d_l)
-    up_na = w + np.where(pang < 90, h, 0); up_nl = h + np.where(pang > 180, w, 0)
-    ef += np.where(up_a, up_na + 1, 1) + np.where(up_l, up_nl + 2, 1)
-    setup += np.where(efp, ef, 0)
-    px = rules.get("ip_px", 4)
-    rowc = -(-w // px)
-    pix = rowc * h + np.where(fi, (h // 2) * rowc, 0)
-    cpx = rules.get("ip_const_px")
-    if cpx is not None:
-        const = (isdc | (isdir & (pang == 180)))
-        cpix = h if cpx == "row" else -(-w // int(cpx)) * h
-        pix = np.where(const, np.minimum(cpix, pix), pix)
-    c["R_IP_W"] = np.where(pred, 6 + setup + pix, 0).astype(float)
+    c["R_IP_W"] = np.where(pred, ip_w_clocks(w, h, blk["mode"], blk["fi"] == 1, blk["ha"] == 1, blk["hl"] == 1, blk["pang"],
+                                             blk["ft"], blk["apx"], blk["lpx"], meta["efe_blk"] == 1, rules,
+                                             dc_only=cfl if rules.get("cfl_el") is not None else None), 0).astype(float)
     ssx, ssy = meta["ssx_blk"], meta["ssy_blk"]
-    c["R_CFL_L"] = np.where(cfl, (h << ssy) * (w << ssx) + 1, 0).astype(float)
-    c["R_CFL_D"] = np.where(cfl, w * h + 1, 0).astype(float)
-    c["R_CFL_D2"] = cfl.astype(float)
-    c["R_CFL_W"] = np.where(cfl, 2 * w * h + 3, 0).astype(float)
+    for k, v in cfl_clocks(w, h, ssx, ssy, rules).items():
+        c[k] = np.where(cfl, v, 0).astype(float)
+    for k in ("R_CFL_L", "R_CFL_D", "R_CFL_W"):          # cfl_scale: a sensitivity, not a design (2026-12-04, task 622)
+        c[k] = c[k] * rules.get("cfl_scale", 1.0)
 
     # ---- residual
     eob = blk["eob"]
@@ -480,6 +531,14 @@ def cmd_whatif(a):
         results[cand["name"]], overlap = run_candidate(a.prefix, cand["rules"], cards, overlap)
         print(f"[whatif] {cand['name']} done", file=sys.stderr, flush=True)
     base = results["today"]
+    if a.frames_csv:                     # per frame and candidate: the stage's clocks (every R_ state but R_IDLE)
+        with open(a.frames_csv, "w") as fh:
+            fh.write("clip,frame,candidate,stage_clocks\n")
+            for cand in cands:
+                for clip, (frames, per) in results[cand["name"]].items():
+                    tot = sum(v for s_, v in per.items() if s_ != "R_IDLE")
+                    for k, f in enumerate(frames):
+                        fh.write(f"{clip},{f['frame']},{cand['name']},{int(round(tot[k]))}\n")
     out = []
     p = out.append
     p("## Candidates\n")
@@ -555,6 +614,28 @@ def cmd_whatif(a):
     print("\n".join(out))
 
 
+def cmd_frame(a):
+    """one frame, state by state: the model with a candidate's rules beside a simulation's counters (the recon.csv
+    bin/whatif_frame.sh --card leaves), so that a built design is held to its rules on a real frame"""
+    cand = load_candidate(a.cand)
+    frames, per = clip_frames(a.prefix, cand["rules"])
+    k = [f["frame"] for f in frames].index(a.frame)
+    sim = read_card(a.sim_csv)[a.frame] if a.sim_csv else None
+    print(f"{clip_name(a.prefix)} frame {a.frame}, {cand['name']}" + (f", simulation {a.sim_csv}" if sim else ""))
+    bad = 0
+    for st in STATES:
+        m = int(round(per[st][k]))
+        if sim is None:
+            print(f"  {st:12s} model {m:>10,}")
+        else:
+            d = sim[st] - m
+            bad += (d != 0) and st != "R_MIW"
+            print(f"  {st:12s} model {m:>10,}  simulation {sim[st]:>10,}  {'equal' if d == 0 else f'differs by {d:+,}'}")
+    if sim is not None:
+        print("FRAME VERDICT: " + ("every state but R_MIW equals the model" if not bad else f"{bad} states differ from the model (R_MIW not counted)"))
+        sys.exit(1 if bad else 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -567,8 +648,12 @@ def main():
         if name == "whatif":
             s.add_argument("--cand", action="append")
             s.add_argument("--cand-dir")
+            s.add_argument("--frames-csv", help="write each frame's modelled stage clocks per candidate here")
+    s = sp.add_parser("frame")
+    s.add_argument("prefix"); s.add_argument("frame", type=int)
+    s.add_argument("--cand", required=True); s.add_argument("--sim-csv")
     a = ap.parse_args()
-    {"check": cmd_check, "whatif": cmd_whatif}[a.cmd](a)
+    {"check": cmd_check, "whatif": cmd_whatif, "frame": cmd_frame}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1 @@
+{"name": "b8 B ip8", "desc": "f1 with every intra mode 8 pixels a clock", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_px": 8}}

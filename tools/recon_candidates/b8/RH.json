@@ -1,0 +1,1 @@
+{"name": "b8 RH itx row hidden", "desc": "f1 with every row pass free (bound of a second transform engine)", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"itx_row_hidden": true}}

@@ -24,6 +24,8 @@ import recon_model as rm                # noqa: E402
 import test_tile_syntax as TT           # noqa: E402
 import xcheck_frame as xf               # noqa: E402
 
+NL = int(os.environ.get("CDEF_NL", "8"))       # lanes of the build (rtl/cdef_stream.sv NL): 4 is a chroma plane's build
+
 
 def blk_of(plane_rows, y, x):
     v = 0
@@ -145,10 +147,14 @@ async def one_plane(dut, hdr, state, dbl, post, sb_lines, rng, tag, stats, plane
     stats["changed"] += sum(1 for y in range(H) for x in range(W) if post[y][x] != dbl[y][x])
 
 
-async def run_frame(dut, hdr, state, dbl, post, tag, stats, rng):
+def set_hdr(dut, hdr):
     dut.bit_depth.value = hdr.BitDepth
     dut.ch.value = ((hdr.cdef_damping & 7) << 98) | (sum(v << (6 * i) for i, v in enumerate(hdr.cdef_y_strengths)) << 48) \
         | sum(v << (6 * i) for i, v in enumerate(hdr.cdef_uv_strengths))
+
+
+async def run_frame(dut, hdr, state, dbl, post, tag, stats, rng):
+    set_hdr(dut, hdr)
     for sb in (64, 128):
         await one_plane(dut, hdr, state, dbl, post, sb, rng, tag, stats)
         stats["runs"] += 1
@@ -171,7 +177,11 @@ async def one_frame(dut, tiles, tag, stats, rng):
         return
     cd = cdm.Cdef(hdr, state, planes)
     post = cd.apply()
-    await run_frame(dut, hdr, state, planes[0], post[0], tag, stats, rng)
+    if NL == 8:
+        await run_frame(dut, hdr, state, planes[0], post[0], tag, stats, rng)
+    else:                                                    # the 4-lane build filters chroma planes only
+        set_hdr(dut, hdr)
+        stats["frames"] += 1
     dirs = {}
 
     def ydir(r, c):                                          # the luma direction of the 8x8 block, as the luma stage would store it
