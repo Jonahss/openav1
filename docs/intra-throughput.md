@@ -90,14 +90,14 @@ to hold it to yet. First step if it is wanted: add the left neighbour's writer t
 Model (tools/recon_whatif.py on the censuses of both clips, card image u200-k4b790-5de5f28 as "today"), whole clip,
 mean per frame of the reconstruction stage; each row on top of the one above it unless it says otherwise.
 
-| step | taras: stage clocks a frame | saved a frame | 4thTT: stage clocks a frame | saved a frame | area (not measured yet, see OOC below) |
+| step | taras: stage clocks a frame | saved a frame | 4thTT: stage clocks a frame | saved a frame | area added (OOC below) |
 |---|---:|---:|---:|---:|---|
 | today | 3,175,244 | | 1,935,023 | | |
-| predictor, 4 lanes (built_ip4) | 2,578,621 | 596,622 | 1,705,930 | 229,094 | ipred n4 against base |
-| CfL, 4 pixels a clock (built_cfl4) | 2,330,805 | 247,816 | 1,701,742 | 4,188 | cfl el4 against base (smaller stores) |
-| edges: needed samples only (built_edge) | 2,124,082 | 206,723 | 1,592,047 | 109,695 | none measurable (two counters) |
-| alternative: predictor 8 lanes instead of 4 (built_ip8 against built_ip4) | | 69,677 | | 44,557 | ipred n8 against n4: four more lanes |
-| alternative: CfL 8 pixels a clock (built_cfl8 against built_cfl4) | | 4,590 | | 77 | four more multipliers |
+| predictor, 4 lanes (built_ip4) | 2,578,621 | 596,622 | 1,705,930 | 229,094 | -751 LUT, -19 FF, +1 DSP |
+| CfL, 4 pixels a clock (built_cfl4) | 2,330,805 | 247,816 | 1,701,742 | 4,188 | +299 LUT, +590 FF, +9 DSP |
+| edges: needed samples only (built_edge) | 2,124,082 | 206,723 | 1,592,047 | 109,695 | not synthesised (two 9-bit counts) |
+| alternative: predictor 8 lanes instead of 4 (built_ip8 against built_ip4) | | 69,677 | | 44,557 | +31,907 LUT, +6,902 FF, +35 DSP as written (store fell out of RAM) |
+| alternative: CfL 8 pixels a clock (built_cfl8 against built_cfl4) | | 4,590 | | 77 | +235 LUT, +50 FF, +12 DSP |
 
 Directional modes, 8 pixels a clock against 4 with the overhead removed (stage clocks against today, taras / 4thTT):
 8 lanes alone 0.861 / 0.904; 4 lanes with the constant rows, V and the overhead removed 0.812 / 0.882; both 0.790 /
@@ -106,22 +106,28 @@ for four more lanes. So `IP_LANES` stays 4 and CfL's `EL` stays 4. 16 lanes were
 
 ## OOC synthesis (xcu200, 10 ns clock; slack at 90 MHz = WNS + 1.111 ns)
 
-Not read yet: the build machine's queue stood behind three image builds for the whole session, and synthesis goes
-through ramq. The jobs are queued; each leaves `/tmp/ooc_synth_<top>_<tag>.log` and reports under
-`~/openav1-synth/<top>-<tag>/`. Fill this table from them (LUT, FF, DSP, worst slack) before choosing anything wider.
+Read from `~/openav1-synth/<top>-<tag>/util.rpt` and `timing.rpt` (all six jobs rc=0, 2026-12-05):
 
-| module | tag | what | ramq job |
-|---|---|---|---|
-| ipred | ip-base | next 5de5f28 | ip-ooc-ipred-ip-base |
-| ipred | ip-n4 | this branch, NL = 4 | ip-ooc-ipred-ip-n4 |
-| ipred | ip-n8 | this branch, NL = 8 | ip-ooc-ipred-ip-n8 |
-| cfl | ip-base | next 5de5f28 | ip-ooc-cfl-ip-base |
-| cfl | ip-el4 | this branch, EL = 4 | ip-ooc-cfl-ip-el4 |
-| cfl | ip-el8 | this branch, EL = 8 | ip-ooc-cfl-ip-el8 |
+| module | tag | what | LUT logic | LUT memory | FF | DSP | WNS at 10 ns | slack at 90 MHz |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| ipred | ip-base | next 5de5f28 | 10,410 | 2,528 | 1,364 | 62 | 3.169 | 4.280 |
+| ipred | ip-n4 | this branch, NL = 4 | 9,659 | 2,528 | 1,345 | 63 | 2.285 | 3.396 |
+| ipred | ip-n8 | this branch, NL = 8 | 43,614 | 480 | 8,247 | 98 | 2.074 | 3.185 |
+| cfl | ip-base | next 5de5f28 | 669 | 1,504 | 180 | 3 | 4.771 | 5.882 |
+| cfl | ip-el4 | this branch, EL = 4 | 1,920 | 552 | 770 | 12 | 5.999 | 7.110 |
+| cfl | ip-el8 | this branch, EL = 8 | 2,155 | 552 | 820 | 24 | 5.966 | 7.077 |
 
-Until then the area column of the table above is a description, not a measurement. recon_top itself has no
-before / after job: its change is the predictor's and CfL's write moving to the 16-sample port (the 1-pixel port
-keeps the palette) and two edge counts.
+* The 4-lane predictor is smaller than the one it replaces (751 fewer logic LUTs, one more DSP) and loses 0.9 ns of
+  slack, still 3.4 ns clear at 90 MHz. Its clocks are saved for no area.
+* The 8-lane predictor as written is not a design to use: 43,614 logic LUTs and 8,247 flip-flops, with the memory
+  LUTs down from 2,528 to 480. Part of the edge store has left distributed RAM for flip-flops and muxes (the 2 NL
+  read addresses a clock). It passes every simulation. Before NL = 8 is considered again the store has to be
+  written so that it stays a RAM, and synthesised again; its 69,677 clocks a frame are not worth this.
+* CfL at 4 pixels: 299 more LUTs in all (1,251 more logic, 952 fewer memory), 590 more flip-flops, 9 more DSPs.
+  Twelve DSPs for four 6 x 16 multiplies is three each, more than the arithmetic needs: the multiply-round-add-clip
+  is being packed into DSPs. Open point for the chip view: write the multiply so it is one multiplier a lane.
+* recon_top itself has no before / after job: its change is the predictor's and CfL's write moving to the 16-sample
+  port (the 1-pixel port keeps the palette) and two edge counts.
 
 ## What is proven, and how to repeat it
 
@@ -139,4 +145,4 @@ Not proven yet (queued behind the image builds): the intra suites on this head (
 small / large, dec_host gen / tall / bd10 / inter / inter_argon / cardload, argon_features; log
 `logs/nightly-ip-s2.txt`), the card-form 4K frame (`ip-w1`, taras frame 1; then
 `python3 tools/recon_whatif.py frame ~/fork/rank/taras-YGehldC-PA 1 --cand tools/recon_candidates/ip/built_edge.json --sim-csv logs/whatif-ip-w1-recon.csv`,
-which prints FRAME VERDICT), the OOC numbers, the nightly and the gate.
+which prints FRAME VERDICT), the nightly and the gate.
