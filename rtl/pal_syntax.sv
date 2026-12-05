@@ -1,7 +1,7 @@
 // Palette syntax for one block (spec 5.11.46 palette_mode_info, 5.11.49 palette_tokens, 5.11.50
 // get_palette_cache, 5.11.51 get_palette_color_context). Driven by blk_syntax in two phases:
 //   1. start_mi  : palette_mode_info -> pal_y / pal_uv sizes and the sorted colour lists (col_y/col_u/col_v)
-//   2. start_tok : palette_tokens    -> colour index maps (cmap_y / cmap_uv, read through pm_*)
+//   2. start_tok : palette_tokens    -> colour index maps (cmap, read through pm_*)
 // One symbol at a time through the shared symbol sequencer (sq_*: kind 0 = CDF symbol, 2 = literal bit).
 //
 // Colour-index context: the wavefront visits anti-diagonals; pixel (r, c) on diagonal i = r + c needs
@@ -96,14 +96,13 @@ module pal_syntax
     logic [2:0]  dcur [64];
     logic [3:0]  ns_m, ns_v;
     // colour maps
-    // colour maps: one write per clock from the FSM (through cm_*), one registered read (pm_idx): block RAM
-    logic [2:0]  cmap_y  [0:4095];
-    logic [2:0]  cmap_uv [0:4095];
+    // colour maps: one write per clock from the FSM (through cm_*), one registered read (pm_idx): block RAM.
+    // One array for both maps, the plane as the address's top bit (K60-184): as two arrays behind one output register
+    // the read had a multiplexer between the arrays and the register, which no memory has inside it, so for a chip
+    // both maps were flip-flops (24,576 a tile engine).
+    logic [2:0]  cmap [0:8191];                    // {0, row, column}: the luma map; {1, row, column}: the chroma map
     logic        cm_we; logic [11:0] cm_addr; logic [2:0] cm_data;
-    always_ff @(posedge clk) begin
-        if (cm_we && pl)  cmap_uv[cm_addr] <= cm_data;
-        if (cm_we && !pl) cmap_y[cm_addr] <= cm_data;
-    end
+    always_ff @(posedge clk) if (cm_we) cmap[{pl, cm_addr}] <= cm_data;
 
     // ---------------------------------------------------------------- helpers
     function automatic logic [3:0] ceil_log2(input logic [12:0] x);
@@ -257,7 +256,7 @@ module pal_syntax
         pm_xc = (7'(pm_x) >= tw_p[pm_plane]) ? 6'(tw_p[pm_plane] - 7'd1) : pm_x;
         pm_yc = (7'(pm_y) >= th_p[pm_plane]) ? 6'(th_p[pm_plane] - 7'd1) : pm_y;
     end
-    always_ff @(posedge clk) pm_idx <= pm_plane ? cmap_uv[{pm_yc, pm_xc}] : cmap_y[{pm_yc, pm_xc}];
+    always_ff @(posedge clk) pm_idx <= cmap[{pm_plane, pm_yc, pm_xc}];
     // colour-map write: the first colour (index 0) from the literal states, then one pixel per diagonal step
     always_comb begin
         logic [3:0] v;
