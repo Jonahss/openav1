@@ -254,6 +254,15 @@ module blk_syntax
     // first scanned sample alone (used when no sample is valid, spec: NumSamples = 1 then)
     logic [3:0]  ws_n, ws_nv;
     logic signed [31:0] ls_v [7], ls_1 [7];
+    // The sample's terms take two clocks (K60-183): S_WS_P registers the sample's (sx, sy, dx, dy) and what is to be
+    // done with its terms (ls_go: add them; ls_first: it is the first scanned sample; ls_ok: it is a valid one; ls_z:
+    // its terms are zero), and the seven products and the additions follow in the next clock, whatever state that
+    // is. The next sample's S_WS_P is at least four clocks later (S_WS, S_WS_W, S_WS_W2, S_WS_R) and the sums are
+    // read into the block record long after the scan, so the block spends no clock more. (From the registered entry
+    // through the centre and difference adders, a 16 x 16 product and the accumulator in one clock was the longest
+    // path left in the block: 2.57 ns in Nangate45, 2.89 ns in the decoder.)
+    logic        ls_go, ls_first, ls_ok, ls_z;
+    logic signed [15:0] ls_sx, ls_sy, ls_dx, ls_dy;
     mv_ent_t     ws_ent;                                 // the scanned neighbour's entry, registered (S_WS_R)
     logic        ws_wr;
     logic [223:0] ls_rec;
@@ -821,6 +830,19 @@ module blk_syntax
         blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; tx_req <= 1'b0; tx_we <= 1'b0; rbc_we <= 1'b0;
         cf_start_a <= 1'b0; cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvs_start <= 1'b0; mvm_we <= 1'b0;
+        // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
+        ls_go <= 1'b0;
+        if (ls_go) begin
+            logic signed [31:0] t [7];
+            if (!ls_z) begin
+                t[0] = ls_product(ls_sx, ls_sx) + 32'sd8; t[1] = ls_product(ls_sx, ls_sy) + 32'sd4;
+                t[2] = ls_product(ls_sy, ls_sy) + 32'sd8; t[3] = ls_product(ls_sx, ls_dx) + 32'sd8;
+                t[4] = ls_product(ls_sy, ls_dx) + 32'sd4; t[5] = ls_product(ls_sx, ls_dy) + 32'sd4;
+                t[6] = ls_product(ls_sy, ls_dy) + 32'sd8;
+            end else for (int i = 0; i < 7; i++) t[i] = 32'sd0;
+            if (ls_first) for (int i = 0; i < 7; i++) ls_1[i] <= t[i];
+            if (ls_ok) for (int i = 0; i < 7; i++) ls_v[i] <= ls_v[i] + t[i];
+        end
         if (rst) begin
             st <= S_IDLE; unsupported <= 1'b0; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
             blk_rec <= '0;                     // defined until the first record (the netlist stores some fields inverted: gate replay 2026-10-19)
@@ -1055,7 +1077,6 @@ module blk_syntax
                             logic [7:0] thr;
                             logic [15:0] mvd, ws_bw, ws_bh;
                             logic valid;
-                            logic signed [31:0] t [7];
                             ws_found <= 1'b1;
                             crow = nb_row & ~MIW'(srch - 6'd1); ccol = nb_col & ~MIW'(srcw - 6'd1);
                             cmy = (20'(signed'({1'b0, crow})) * 20'sd4 + 20'(signed'({1'b0, srch})) * 20'sd2 - 20'sd1) * 20'sd8;
@@ -1071,15 +1092,12 @@ module blk_syntax
                             mvd = 16'(dmr[15] ? -dmr : dmr) + 16'(dmc[15] ? -dmc : dmc);
                             valid = (mvd <= 16'(thr));
                             // the sample's terms (zero when |sx - dx| or |sy - dy| >= LS_MV_MAX: warp_estimation skips it)
-                            if ((dmr < 16'sd256 && dmr > -16'sd256) && (dmc < 16'sd256 && dmc > -16'sd256)) begin
-                                t[0] = ls_product(16'(sx), 16'(sx)) + 32'sd8; t[1] = ls_product(16'(sx), 16'(sy)) + 32'sd4;
-                                t[2] = ls_product(16'(sy), 16'(sy)) + 32'sd8; t[3] = ls_product(16'(sx), 16'(dx)) + 32'sd8;
-                                t[4] = ls_product(16'(sy), 16'(dx)) + 32'sd4; t[5] = ls_product(16'(sx), 16'(dy)) + 32'sd4;
-                                t[6] = ls_product(16'(sy), 16'(dy)) + 32'sd8;
-                            end else for (int i = 0; i < 7; i++) t[i] = 32'sd0;
+                            // are formed and added in the next clock, from these registers
+                            ls_go <= 1'b1; ls_first <= (ws_n == 4'd0); ls_ok <= valid;
+                            ls_z <= !((dmr < 16'sd256 && dmr > -16'sd256) && (dmc < 16'sd256 && dmc > -16'sd256));
+                            ls_sx <= 16'(sx); ls_sy <= 16'(sy); ls_dx <= 16'(dx); ls_dy <= 16'(dy);
                             ws_n <= ws_n + 4'd1;
-                            if (ws_n == 4'd0) for (int i = 0; i < 7; i++) ls_1[i] <= t[i];
-                            if (valid) begin ws_nv <= ws_nv + 4'd1; for (int i = 0; i < 7; i++) ls_v[i] <= ls_v[i] + t[i]; end
+                            if (valid) ws_nv <= ws_nv + 4'd1;
                         end
                         case (ws_ph)
                             3'd0: begin
