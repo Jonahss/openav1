@@ -7,6 +7,8 @@ through the RTL block by block: phase A (all_zero), the intra_tx_type symbol thr
 sequencer port when the model read one, phase B; then eob / culLevel / dcCategory / every Quant entry are
 compared. CDF adaptation is exercised end to end since all blocks of a tile share one store.
 
+While a block is decoded, Quant is also read in every clock beside the writes (reads_beside_writes, K60-184).
+
 Env: COEF_TRIALS (default 6), COEF_BLOCKS (default 40), COEF_SEED (default 1).
 """
 import os
@@ -191,6 +193,61 @@ async def monitor_syms(dut, log):
             pend = None
 
 
+async def reads_beside_writes(dut, ctl, rng):
+    """While a block's coefficients are decoded (ctl["on"]), read Quant through q_addr in every clock and compare
+    q_data a clock later with what the non-zero flags and the stored values were BEFORE that clock's own write
+    (K60-184: the flag words are in memories with registered reads). The addresses favour the position being
+    stored and the one read the clock before, in changing order, so that a read in the clock of the write, in the
+    clock after it, and two reads in a row of different bits of one word all occur (counted in ctl)."""
+    c = dut.u_coef
+    words = {}          # nz row word by row, as written through the write port (slot 0: the unit test has one)
+    quant = {}
+    exp = None
+    last = 0
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        due, exp = exp, None
+        we = int(c.nz_we.value)
+        pos = int(c.pos.value)
+        row_ok = int(c.nz_row_ok[0].value)
+        wa, wd, v, sg = int(c.nz_waddr.value) & 31, int(c.nz_wdata.value), int(c.val20.value), int(c.sign.value)
+        await Timer(1, "ns")
+        if ctl["on"]:
+            # the address the coming clock edge takes, with this clock's write (if any) not yet in the shadows
+            r = rng.random()
+            if r < 0.45:
+                a = pos
+            elif r < 0.7:
+                a = (pos & ~31) | rng.randrange(32)
+            elif r < 0.85:
+                a = last
+            else:
+                a = rng.randrange(1024)
+            dut.q_addr.value = a
+            ok = (row_ok >> (a >> 5)) & 1
+            bit = (words.get(a >> 5, 0) >> (a & 31)) & 1
+            exp = (a, quant.get(a, 0) if (ok and bit) else 0, "same clock as its write" if (we and a == pos) else "")
+            if we and a == pos:
+                ctl["same_clock"] += 1
+            if ctl.get("wrote") == a:
+                ctl["clock_after"] += 1
+            if a != last and (a >> 5) == (last >> 5):
+                ctl["same_word_other_bit"] += 1
+            last = a
+        ctl["wrote"] = pos if we else None
+        if we:
+            words[wa] = wd
+            quant[pos] = ((-v) & 0x1FFFFF) if sg else v
+        if due is not None:
+            # the read of the clock before, looked at once this clock's address is on q_addr (as a user's register
+            # behind q_data sees it: the answer must not depend on the address that follows)
+            await Timer(1, "ns")
+            got = int(dut.q_data.value)
+            assert got == due[1], f"reads beside writes: q_data {got:#x} a clock after q_addr {due[0]}, expected {due[1]:#x} ({due[2]})"
+            ctl["checked"] += 1
+
+
 def model_syms(rec, idmap, lo, hi):
     out = []
     for (kind, cdf, v, na), (name, cid) in zip(rec.events[lo:hi], rec.meta[lo:hi]):
@@ -217,6 +274,8 @@ async def coef_vs_model(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = dict(blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
+    rbw = dict(on=False, checked=0, same_clock=0, clock_after=0, same_word_other_bit=0)
+    cocotb.start_soon(reads_beside_writes(dut, rbw, random.Random(184)))   # its own generator: the blocks stay the ones they were
     for t in range(trials):
         th, rec, idmap, blocks, data = gen_tile(rng, nblocks)
         stats["syms"] += len(rec.events)
@@ -283,7 +342,9 @@ async def coef_vs_model(dut):
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             dut.start_b.value = 0
+            rbw["on"] = True
             await wait_pulse(dut, dut.done_b, tag + " done_b")
+            rbw["on"] = False
             eob = int(dut.eob_o.value)
             cul = int(dut.cul_level.value)
             dcc = int(dut.dc_category.value)
@@ -321,4 +382,7 @@ async def coef_vs_model(dut):
             stats["coefs"] += sum(1 for v in q if v)
         # let the byte feeder finish (eos)
         await ClockCycles(dut.clk, 4)
-    dut._log.info(f"OK: {stats}")
+    for k in ("same_clock", "clock_after", "same_word_other_bit"):
+        assert rbw[k] > 0, f"reads beside writes: no read of kind {k}"
+    dut._log.info(f"OK: {stats}; reads beside writes: {rbw['checked']} checked, {rbw['same_clock']} in the clock of the write, "
+                  f"{rbw['clock_after']} in the clock after, {rbw['same_word_other_bit']} of another bit of the word read before")

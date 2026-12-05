@@ -116,14 +116,24 @@ module coef_rd
     logic [1023:0] lev_ok;
     function automatic logic [3:0] levv(input logic [9:0] a); levv = lev_ok[a] ? lev[a] : 4'd0; endfunction
     // nz bitmap: per slot 32 rows of 32 coefficient flags. Row-valid flops (cleared with the slot) plus the row
-    // words in distributed RAM; a set reads its row word asynchronously, merges the bit and writes it back in the
-    // same cycle; a read ANDs the row-valid bit with the word bit. (As 8 x 1024 flops with per-bit writes and a
+    // words in memory; a set takes its row word (read the clock before), merges the bit and writes it back in
+    // P_STORE; a read ANDs the row-valid bit with the word bit. (As 8 x 1024 flops with per-bit writes and a
     // random read: 8k flops and 15.6k LUTs.)
     logic [31:0] nz_row_ok [0:7];
-    (* ram_style = "distributed" *) logic [31:0] nz_mem [0:255];      // {slot, row}
+    // The words ({slot, row}) are in two memories with registered reads, written alike (sram_1r1w, K60-184; until
+    // then one distributed RAM read twice without a register, 8,192 flip-flops as a chip):
+    //   u_nzl  the read side: the row word of q_addr, with the row-valid bit and q_addr[4:0] registered beside it
+    //          and the bit picked behind the memory; q_nz is what the register behind the unregistered read held.
+    //          A read of the word being written in that clock takes the OLD word (COLLIDE = 1).
+    //   u_nzm  the set's own row word, read in the clock before P_STORE: pos and w_slot stand from P_CHK on and
+    //          P_STORE never follows P_STORE, so no write falls between that read and the merge (no bypass), and
+    //          with no read in P_STORE itself this copy never reads and writes one word in a clock (COLLIDE = 0).
+    logic [31:0] nzl_q;
+    logic        q_ok;
+    logic [4:0]  q_bit;
     logic        nz_we;
     logic [7:0]  nz_waddr;
-    logic [31:0] nz_wdata, nz_wcur;
+    logic [31:0] nz_wdata, nz_wcur, nzm_q;
     // quant_mem: block RAM, registered read; the non-zero mask is applied after the read register
     logic signed [20:0] quant_mem [0:8*1024-1];
     logic signed [20:0] q_raw; logic q_nz;
@@ -429,15 +439,26 @@ module coef_rd
 
     // nz row-word write port: mirrors the P_STORE condition above
     always_comb begin
-        nz_wcur  = nz_mem[{w_slot, pos[9:5]}];
+        nz_wcur  = nzm_q;
         nz_we    = !rst && (st == P_STORE) && (lv != 4'd0);
         nz_waddr = {w_slot, pos[9:5]};
         nz_wdata = (nz_row_ok[w_slot][pos[9:5]] ? nz_wcur : 32'd0) | (32'd1 << pos[4:0]);
     end
-    always_ff @(posedge clk) if (nz_we) nz_mem[nz_waddr] <= nz_wdata;
+    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b1)) u_nzl (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(1'b1), .ra({q_slot, q_addr[9:5]}), .rd(nzl_q));
+    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b0)) u_nzm (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(st != P_STORE), .ra(nz_waddr), .rd(nzm_q));
+`ifndef SYNTHESIS
+    // the word merged in P_STORE was read at this address a clock before: w_slot must not move in a block
+    logic [7:0] nzm_ra_q;
+    always_ff @(posedge clk) begin
+        nzm_ra_q <= nz_waddr;
+        if (nz_we && nzm_ra_q != nz_waddr) $error("coef_rd %m: the nz word's address moved in the clock before P_STORE (%0d to %0d)", nzm_ra_q, nz_waddr);
+    end
+`endif
     always_ff @(posedge clk) begin
         q_raw <= quant_mem[{q_slot, q_addr}];
-        q_nz <= nz_row_ok[q_slot][q_addr[9:5]] & nz_mem[{q_slot, q_addr[9:5]}][q_addr[4:0]];
+        q_ok <= nz_row_ok[q_slot][q_addr[9:5]];
+        q_bit <= q_addr[4:0];
     end
+    assign q_nz = q_ok & nzl_q[q_bit];
     assign q_data = q_nz ? q_raw : 21'sd0;
 endmodule
