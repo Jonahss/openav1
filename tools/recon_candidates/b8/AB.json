@@ -1,0 +1,1 @@
+{"name": "b8 AB", "desc": "f1 with intra 8 pixels a clock and DC / H a row a clock", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"ip_px": 8, "ip_const_px": "row"}}

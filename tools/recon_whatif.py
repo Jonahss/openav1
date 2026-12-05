@@ -10,6 +10,7 @@ Inputs
 
   recon_whatif.py check  <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE]     baseline vs card, per state
   recon_whatif.py whatif <prefix>... --recon-csv-dir DIR [--image TAG] [--base FILE] --cand FILE... [--cand-dir DIR]
+                        [--frames-csv FILE]   (each frame's stage clocks per candidate, for tools/host/perf_budget.py --stage)
 
 --base FILE: the candidate file that describes the design of image TAG (the card's counters are compared with it and
 the candidates are ranked against it); without it the baseline is the design of u200-k4rb80-3bc7c9a, before any
@@ -80,6 +81,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
   "dq_tail":     how many of the one-clock states R_DQ_LAST2 and R_ITX_START remain (2 today)
   "edge_scale":  factor on R_EDGE
+  "cfl_scale":   factor on R_CFL_L, R_CFL_D and R_CFL_W (a sensitivity, like edge_scale: CfL's load, DC and emit
+                 at 1 / f of today's clocks)
   "add_px":      pixels a clock in R_ADD (4 today)
   "miw":         "unit" (today, one 4x4 unit a clock), "row" (one row of units a clock) or "free"
 """
@@ -151,7 +154,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -299,6 +302,8 @@ def block_costs(blk, meta, rules):
     c["R_CFL_D"] = np.where(cfl, w * h + 1, 0).astype(float)
     c["R_CFL_D2"] = cfl.astype(float)
     c["R_CFL_W"] = np.where(cfl, 2 * w * h + 3, 0).astype(float)
+    for k in ("R_CFL_L", "R_CFL_D", "R_CFL_W"):          # cfl_scale: a sensitivity, not a design (2026-12-04, task 622)
+        c[k] = c[k] * rules.get("cfl_scale", 1.0)
 
     # ---- residual
     eob = blk["eob"]
@@ -480,6 +485,14 @@ def cmd_whatif(a):
         results[cand["name"]], overlap = run_candidate(a.prefix, cand["rules"], cards, overlap)
         print(f"[whatif] {cand['name']} done", file=sys.stderr, flush=True)
     base = results["today"]
+    if a.frames_csv:                     # per frame and candidate: the stage's clocks (every R_ state but R_IDLE)
+        with open(a.frames_csv, "w") as fh:
+            fh.write("clip,frame,candidate,stage_clocks\n")
+            for cand in cands:
+                for clip, (frames, per) in results[cand["name"]].items():
+                    tot = sum(v for s_, v in per.items() if s_ != "R_IDLE")
+                    for k, f in enumerate(frames):
+                        fh.write(f"{clip},{f['frame']},{cand['name']},{int(round(tot[k]))}\n")
     out = []
     p = out.append
     p("## Candidates\n")
@@ -567,6 +580,7 @@ def main():
         if name == "whatif":
             s.add_argument("--cand", action="append")
             s.add_argument("--cand-dir")
+            s.add_argument("--frames-csv", help="write each frame's modelled stage clocks per candidate here")
     a = ap.parse_args()
     {"check": cmd_check, "whatif": cmd_whatif}[a.cmd](a)
 

@@ -1,0 +1,1 @@
+{"name": "b8 F edge/2", "desc": "f1 with R_EDGE halved (sensitivity)", "include": ["../itx/f1_rtl_itx2d_unroll.json"], "rules": {"edge_scale": 0.5}}
