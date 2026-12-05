@@ -132,7 +132,8 @@ keeps the palette) and two edge counts.
 | declaration order, lint | `tools/check_decl_order.py rtl/*.sv`; Verilator lint of dec_top at IP_LANES 4 and 8 | rc=0; "warnings=0 errors=0" both |
 | decoder, generated frames (mono, 4:2:0, 4:4:4, 8 / 12 bit) | `TS_SEEDS=4 TS_PERF=1 python tb/runner.py dec_top` | "OK: {'frames': 4, 'tiles': 7, 'blocks': 56, 'txblocks': 2088 ...}" PASS (no CfL block in these) |
 | a real frame's states against the model: natural_lf_only_8bit frames 0, 1 | dec_top with TS_PERF, `tools/recon_whatif.py frame <census> <n> --cand tools/recon_candidates/ip/built_edge.json` | EDGE 4436 / 4452 and IP_W 31525 / 32402 in the simulation, the same four numbers from the model; pictures PASS |
-| the same on a 1024x576 window of a 4K stream (g6crop_q44 frame 0, 8,178 transform blocks, CfL present) | as above, FBX=11 FBY=10 TS_FRAMES=0 | simulation EDGE 122534, IP_W 171977, CFL_L 4498, CFL_W 4798, no CFL_D; model 122,534 / 171,977 / 4,498 / 4,798 / 0. The picture verdict of this run was not yet read (the Python filter model of the frame was still running). |
+| the same on a 1024x576 window of a 4K stream (g6crop_q44 frame 0, 8,178 transform blocks, CfL present) | as above, FBX=11 FBY=10 TS_FRAMES=0 | simulation EDGE 122534, IP_W 171977, CFL_L 4498, CFL_W 4798, no CFL_D; model 122,534 / 171,977 / 4,498 / 4,798 / 0. Pictures: "OK: {frames: 1, tiles: 1, blocks: 2126, txblocks: 8178, pixels: 884736 ...}" TESTS=1 PASS=1 FAIL=0 |
+| Argon streams against the reference pictures, model-free (test60 and test7463 with CfL blocks, test6617) | `TS_NOMODEL=1 TS_PERF=1 FBX=12 FBY=9 TS_IVF=<stream> python tb/runner.py dec_top` | TESTS=1 PASS=1 FAIL=0 each; CFL_L counters 208 (test60) and 196 / 120 / 92 (the tiles of test7463) |
 
 Not proven yet (queued behind the image builds): the intra suites on this head (`ip-s2`: the unit benches, dec_top
 small / large, dec_host gen / tall / bd10 / inter / inter_argon / cardload, argon_features; log
