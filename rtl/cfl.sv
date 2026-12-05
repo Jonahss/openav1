@@ -75,35 +75,54 @@ module cfl #(
             vs[j] = (sub_y && j < 8) ? (PW+2)'(hold[j % 8]) + (PW+2)'(hs[j]) : (PW+2)'(hs[j]);
         end
     end
+    // ... and, beside the sums, where this run lies against the last available column and the block's width (K60-183):
+    // which lanes hold an available column, which are summed, which lane the last available column is. These follow
+    // from the run's number and from inputs that hold still for the whole load, so stage 2 starts at registers.
+    logic [5:0]         jmax, cb;            // the last available chroma column; the run's first chroma column
+    logic [5:0]         jd;                  // jmax - cb
+    logic               jge, pick_here_c;
+    logic [15:0]        av_c, in_c;
+    always_comb begin
+        jmax = 6'((luma_avail_w >> sub_x) - 7'd1);
+        cb   = sub_x ? {1'b0, q_run, 3'b000} : {q_run, 4'b0000};
+        jd   = jmax - cb;
+        jge  = (jmax >= cb);
+        pick_here_c = jge && (jd < (sub_x ? 6'd8 : 6'd16));
+        for (int c = 0; c < 16; c++) begin
+            av_c[c] = (cb + 6'(c) <= jmax);
+            in_c[c] = (c < 8 || !sub_x) && (7'(cb) + 7'(c) < (7'd1 << log2w));
+        end
+    end
     logic               r1_v;
     logic [LW-1:0]      r1_val [16];
     logic [4:0]         r1_row;
     logic [1:0]         r1_run;
+    logic [3:0]         r1_pidx;             // the lane of the last available column, if it is in this run
+    logic               r1_jge, r1_ph;       // the last available column is in this run or a later one; in this run
+    logic [15:0]        r1_av, r1_in;        // the lane's column is available; the lane is inside the block (summed)
     always_ff @(posedge clk) begin
         r1_v <= q_we && (!sub_y || q_second) && !rst;
         r1_row <= q_row; r1_run <= q_run;
+        r1_pidx <= 4'(jd); r1_jge <= jge; r1_ph <= pick_here_c; r1_av <= av_c; r1_in <= in_c;
         if (q_we && !q_second) for (int j = 0; j < 8; j++) hold[j] <= hs[j];
         for (int j = 0; j < 16; j++) r1_val[j] <= LW'(vs[j]) << (2'd3 - 2'(sub_x) - 2'(sub_y));
     end
     // stage 2: the clamp at the last available column, the store, the sum of the row's values inside the block.
     // The chroma row's values in words of eight: word (row, column >> 4) of half column[3] (two halves, so that a run
     // of 16 chroma values, 4:4:4, is stored in one clock).
-    logic [5:0]         jmax, cb;            // the last available chroma column; the run's first chroma column
-    logic               pick_here;
+    // The sum is one sum of sixteen terms (a lane outside the block adds 0), not sixteen conditional additions one
+    // behind the other: a synthesis tool builds the first as a carry-save tree.
     logic [LW-1:0]      pick, lastv, lastsel;
     logic [LW-1:0]      cv [16];
     logic [LW+3:0]      s2_c, s2;
     logic               s2_v, s2_first;
     always_comb begin
-        jmax = 6'((luma_avail_w >> sub_x) - 7'd1);
-        cb   = sub_x ? {1'b0, r1_run, 3'b000} : {r1_run, 4'b0000};
-        pick_here = (jmax >= cb) && (jmax - cb < (sub_x ? 6'd8 : 6'd16));
-        pick = r1_val[4'(jmax - cb)];
-        lastsel = (jmax >= cb) ? pick : lastv;
+        pick = r1_val[r1_pidx];
+        lastsel = r1_jge ? pick : lastv;
         s2_c = '0;
         for (int c = 0; c < 16; c++) begin
-            cv[c] = (cb + 6'(c) <= jmax) ? r1_val[c] : lastsel;
-            if ((c < 8 || !sub_x) && (7'(cb) + 7'(c) < (7'd1 << log2w))) s2_c += (LW+4)'(cv[c]);
+            cv[c] = r1_av[c] ? r1_val[c] : lastsel;
+            s2_c = s2_c + ((LW+4)'(cv[c]) & {(LW+4){r1_in[c]}});
         end
     end
     (* ram_style = "distributed" *) logic [8*LW-1:0] H0 [64];
@@ -113,7 +132,7 @@ module cfl #(
     logic [LW+9:0]      lsum;                // up to 1024 values
     always_ff @(posedge clk) begin
         s2_v <= r1_v && !rst; s2 <= s2_c; s2_first <= (r1_row == 5'd0) && (r1_run == 2'd0);
-        if (r1_v && pick_here) lastv <= pick;
+        if (r1_v && r1_ph) lastv <= pick;
         if (r1_v) begin
             if (sub_x) begin
                 if (!r1_run[0]) H0[{r1_row, r1_run[1]}] <= cv_lo;
@@ -159,11 +178,17 @@ module cfl #(
     logic [PW-1:0]        o_c [EL];
     always_comb begin
         for (int l = 0; l < EL; l++) begin
+            // dc + Round2Signed(alpha * (L - avg), 6) as one product and one addition (K60-183): Round2Signed(sc, 6) is
+            // (sc + 32) >> 6 for sc >= 0 and -((-sc + 32) >> 6) = (sc + 31) >> 6 (arithmetic) for sc < 0, and dc goes in
+            // above the six bits shifted out. The sign is the operands' (a product of 0 rounds to 0 with 31 or 32).
             logic signed [LW+6:0] sc;        // 6 x (LW + 1) bits, signed
+            logic signed [LW+6:0] rs;
             logic signed [LW+6:0] r;
-            sc = l_alpha * e_d[l];
-            if (sc >= 0) r = (sc + (LW+7)'(32)) >>> 6; else r = -((-sc + (LW+7)'(32)) >>> 6);      // Round2Signed(sc, 6)
-            r = r + $signed({1'b0, (LW + 6 - PW)'(0), l_dc});
+            logic                 pos;       // the product is not negative: add 32, else 31
+            sc  = l_alpha * e_d[l];
+            pos = !(l_alpha[5] ^ e_d[l][LW]);
+            rs = sc + $signed({1'b0, (LW - PW)'(0), l_dc, pos, {5{!pos}}});
+            r  = rs >>> 6;
             if (r < 0) o_c[l] = '0;
             else if (r > $signed((LW+7)'((32'd1 << l_bd) - 32'd1))) o_c[l] = PW'((32'd1 << l_bd) - 32'd1);
             else o_c[l] = PW'(r);
