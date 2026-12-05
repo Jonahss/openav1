@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # card.sh <card> <what>: what the host scripts need to know about an Alveo card of fpga/u200/cards.txt, so that none of
 # them names a card by position (two cards may sit in the machine at once):
-#   card.sh u250 field part|board|idcode|decoder|memtest|place   a column of the card's line in cards.txt
+#   card.sh u250 field part|board|idcode|decoder|memtest|place|bankgb|flash|usb   a column of the card's line in cards.txt
 #   card.sh u250 pci [decoder|memtest]    the PCI address (0000:61:00.0) of the card's function: vendor 10ee, device a710,
 #                                         the subsystem id our images give that card (either design, or the one named).
 #                                         Fails when there is none, or more than one
@@ -15,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 2 ] || { echo "usage: card.sh <card> field <name> | pci [design] | design | xdma [design] | image-file" >&2; exit 2; }
 card=$1; what=$2; arg=${3:-}
 line=$(grep "^$card " "$here/cards.txt") || { echo "card.sh: no card $card in $here/cards.txt" >&2; exit 2; }
-read -r _ part board idcode sub_decoder sub_memtest place <<< "$line"
+read -r _ part board idcode sub_decoder sub_memtest place bankgb flash usb _ <<< "$line"
 functions() {    # "<pci address> <design>" for every function that carries one of this card's subsystem ids
     local d s
     for d in /sys/bus/pci/devices/*; do
@@ -34,7 +34,8 @@ one() {          # the one function of the card (of design $1 when given)
 }
 case "$what" in
     field) case "$arg" in part) echo "$part";; board) echo "$board";; idcode) echo "$idcode";; decoder) echo "$sub_decoder";; memtest) echo "$sub_memtest";; place) echo "$place";;
-           *) echo "card.sh: field is part, board, idcode, decoder, memtest or place" >&2; exit 2;; esac;;
+           bankgb) echo "$bankgb";; flash) echo "$flash";; usb) echo "$usb";;
+           *) echo "card.sh: field is part, board, idcode, decoder, memtest, place, bankgb, flash or usb" >&2; exit 2;; esac;;
     pci) f=$(one "$arg"); echo "${f% *}";;
     design) f=$(one ""); echo "${f#* }";;
     xdma) f=$(one "$arg"); n=$(ls "/sys/bus/pci/devices/${f% *}/xdma" 2>/dev/null | sed -nE 's/^xdma([0-9]+)_user$/\1/p')

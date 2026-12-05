@@ -8,7 +8,14 @@
 #
 #   jtag          the JTAG chain shows the card's device (IDCODE against cards.txt), its DNA (the device's serial number),
 #                 FPGA temperature and core rails from the system monitor (fpga/u200/temp.sh). Works on a card in any
-#                 state: nothing has to be programmed
+#                 state: nothing has to be programmed. Also what the Xilinx JTAG adapters on USB announce (product
+#                 string and serial number, from sysfs): the card's string of cards.txt must be among them
+#   cool          loads Vivado's flash-access helper image (fpga/u200/program.sh --cool): a near-empty design, the
+#                 card's lowest-power state short of power-off, then three temperature readings 20 s apart. For a
+#                 passive card with no air: after EVERY power-on such a card loads whatever its flash holds (the
+#                 U250: the previous owner's image, 29 -> 45 C in six minutes and not levelling, 2026-12-05). The
+#                 flash is neither read nor written. The card has no PCIe function afterwards; load-memtest, decoder
+#                 or restore bring an image back. Not part of the default run
 #   load-memtest  programs the card's test image over JTAG (fpga/u200/program.sh --card; build.sh --design memtest). The
 #                 decoder is off the card from here until stage decoder, or until the standing image is programmed back
 #   pcie          the link trained at x16 and 8 GT/s (sysfs current against maximum, lspci's LnkSta when sudo allows; a
@@ -21,7 +28,7 @@
 #   board         the board beyond the FPGA's own monitor, through AMD's card management subsystem in the test image
 #                 (tools/host/cms.py): board rails and currents, board / DIMM temperatures, fan, serial number, MAC
 #   ddr4          all four DDR4 banks through the test image (tools/host/memtest.py): calibration, each bank's size as
-#                 its addresses decode (FAIL unless --bank-gb, default 16: the U200 of atium has 8 a bank), a quick
+#                 its addresses decode (FAIL unless --bank-gb; default the card's of cards.txt: 8 on atium's U200, 16 on the U250), a quick
 #                 pass, then every byte written and read back twice (pattern, complement), ECC counters. Under the
 #                 watch; and when stage board has passed on this image, memtest.py itself reads the board's DIMM and
 #                 FPGA temperatures from the card management subsystem between transfers and stops at 80 C / --stop-c
@@ -38,10 +45,10 @@
 #                 idle baseline, or a look at the cooling. Not part of the default run
 #
 # Options: --memtest-bit FILE, --decoder-bit FILE (default: the card's newest image of that design in
-# ~/logs/u200-builds.log whose line says rc=0 and MET), --quick (ddr4: the quick pass only), --bank-gb N, --soak-minutes N,
+# ~/logs/u200-builds.log whose line says rc=0 and MET), --quick (ddr4: the quick pass only), --bank-gb N (default: cards.txt), --soak-minutes N,
 # --watch-minutes N, --stop-c N.
-# A stage that needs an image the card does not carry says so and FAILs; nothing is programmed but by load-memtest and
-# decoder. Every stage refuses (SKIP) while something else is using a card: a measurement, a decode, a programming run.
+# A stage that needs an image the card does not carry says so and FAILs; nothing is programmed but by cool,
+# load-memtest, decoder and restore. Every stage refuses (SKIP) while something else is using a card: a measurement, a decode, a programming run.
 # Read-only stages (safe on a card in use by nobody, whatever its image): jtag, pcie, watch.
 # The kernel log is read (sudo -n dmesg) before the first stage and after every stage: a new line matching
 # "kernel BUG|Oops|BUG:|xdma.*timed out" FAILS that stage with the line quoted and ENDS the run: no later stage, nothing
@@ -52,21 +59,21 @@
 # No stage can hang: board ends within 2 minutes, ddr4 within 11 minutes (--quick) or 2 h 13 min (the full run), by
 # the tools' own limits (tools/host/memtest.py: 30 s a transfer, 600 / 7200 s a run) and a timeout around them here;
 # their lines appear as they are printed (python -u). The JTAG reading of stage jtag ends within 3 minutes, the
-# temperature sampler of watch / soak within its stage's time plus a margin, a programming run (load-memtest, restore)
+# temperature sampler of watch / soak within its stage's time plus a margin, a programming run (cool, load-memtest, restore)
 # within 5 minutes: one that has not ended by then is left behind, the stage FAILS and the run ends (on 2026-12-03 a
 # program.sh sat for good in the kernel's removal of the PCIe function; nothing can kill that, it can only be left).
 # Stage decoder is bin/card_measure.sh: its decodes have their own limits, its programming run has none.
-# Not watched at all: load-memtest, pcie, board, restore (seconds to two minutes, the design idle).
+# Not watched at all: cool, load-memtest, pcie, board, restore (seconds to two minutes, the design idle).
 # A FAIL ends the run: the stages after it are not run (a card whose rails read wrong is not programmed, a card whose
 # memory fails is not soaked). To run one all the same, name it.
 set -u
 W=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--bank-gb N] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|cool|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--bank-gb N] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
 card=$1; shift
-stages=""; mbit=""; dbit=""; quick=0; bgb=16; soakmin=120; watchmin=5; stopc=85
+stages=""; mbit=""; dbit=""; quick=0; bgb=""; soakmin=120; watchmin=5; stopc=85
 while [ $# -gt 0 ]; do
     case "$1" in
-        jtag|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch) stages="$stages $1"; shift;;
+        jtag|cool|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch) stages="$stages $1"; shift;;
         --memtest-bit) mbit=$2; shift 2;; --decoder-bit) dbit=$2; shift 2;; --quick) quick=1; shift;; --bank-gb) bgb=$2; shift 2;;
         --soak-minutes) soakmin=$2; shift 2;; --watch-minutes) watchmin=$2; shift 2;; --stop-c) stopc=$2; shift 2;;
         *) echo "card_arrival.sh: unknown stage or option $1" >&2; exit 2;;
@@ -77,6 +84,8 @@ cd "$W" || exit 2
 C=fpga/u200/card.sh
 CMSOK=~/logs/arrival-$card-cms-ok        # stage board passed on the image now on the card (removed by every programming run of this script)
 $C "$card" field part > /dev/null || exit 2
+[ -n "$bgb" ] || bgb=$($C "$card" field bankgb)       # what is in this card's sockets (cards.txt)
+case "$bgb" in ''|*[!0-9]*) echo "card_arrival.sh: no GB a bank for the $card: cards.txt has none and --bank-gb was not given" >&2; exit 2;; esac
 mkdir -p ~/logs
 LOG=~/logs/arrival-$card-$(date +%F).txt
 exec > >(tee -a "$LOG") 2>&1
@@ -105,7 +114,7 @@ aer() {       # the three AER totals of the card's function: "cor N nonfatal N f
 between() { awk -v v="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(v + 0 >= lo && v + 0 <= hi) }'; }
 
 stage_jtag() {
-    local out rc id rd idcode want dna t vint vaux vbram why=""
+    local out rc id rd idcode want dna t vint vaux vbram usb why=""
     out=$(timeout -k 10 180 fpga/u200/temp.sh --card "$card" --id -n 1 2>&1); rc=$?; echo "$out" | sed 's/^/read: /'
     [ $rc = 124 ] || [ $rc = 137 ] && { verdict jtag FAIL "fpga/u200/temp.sh did not end within 180 s and was stopped (hw_server or the JTAG cable does not answer)"; return; }
     id=$(echo "$out" | grep "^ID " | head -1); rd=$(echo "$out" | grep " temp " | head -1)
@@ -116,6 +125,12 @@ stage_jtag() {
     echo "read: device revision ${idcode:0:1}, DNA $dna"
     for d in $dna; do [ -n "$(echo "${d#0x}" | tr -d 0)" ] || why="$why a DNA reads zero;"; done
     [ "$(echo $dna | tr ' ' '\n' | sort -u | wc -l)" = "$(echo $dna | wc -w)" ] || why="$why two SLRs report the same DNA;"
+    usb=$(usb_adapters); want=$($C "$card" field usb)
+    echo "read: USB JTAG adapters (manufacturer Xilinx): $(echo "${usb:-none}" | paste -sd';' | sed 's/;/; /g')"
+    if [ -n "$want" ] && [ "$want" != - ]; then
+        echo "$usb" | grep -q "^$want serial " && echo "read: the $card's adapter announces $want as cards.txt has it, $(echo "$usb" | grep "^$want serial " | head -1 | cut -d' ' -f2-) (the card's own serial number)" \
+            || why="$why no USB JTAG adapter announces $want (cards.txt: the $card's product string; another card, or cards.txt is to be corrected);"
+    fi
     [ -n "$rd" ] || { verdict jtag FAIL "$why no system monitor reading"; return; }
     set -- $rd; t=$5; vint=$9; vaux=${11}; vbram=${13}
     # limits: the stop temperature of this script; the rails by DS923 (Virtex UltraScale+ data sheet, revision 1.20 of
@@ -131,7 +146,25 @@ stage_jtag() {
     [ -z "$why" ] && verdict jtag PASS "IDCODE $idcode, $(echo $dna | wc -w) SLR DNAs read, $t C, VCCINT $vint VCCAUX $vaux VCCBRAM $vbram" || verdict jtag FAIL "$why"
 }
 
-program() {      # program <stage> <bitstream>: fpga/u200/program.sh under a time bound; its output in $pout, printed. Returns 1 (verdict given) when not programmed
+usb_adapters() {   # "<product> serial <serial>" of every USB device whose manufacturer string is Xilinx (the cards' JTAG adapters): sysfs, no JTAG
+    local d
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat "$d/manufacturer" 2>/dev/null)" = Xilinx ] && echo "$(cat "$d/product" 2>/dev/null) serial $(cat "$d/serial" 2>/dev/null)"
+    done
+    return 0
+}
+stage_cool() {
+    local out rc first last
+    echo "read: the decoder image to put back afterwards: $(cat "$($C "$card" image-file)" 2>/dev/null || echo "none recorded for the $card") ($($C "$card" image-file); bin/card_arrival.sh $card restore)"
+    program cool --cool || return
+    if $C "$card" pci > /dev/null 2>&1; then verdict cool FAIL "the helper was loaded, but a PCIe function of one of our images is still recorded for the $card ($($C "$card" pci)): its record was not removed (program.sh's lines above)"; return; fi
+    out=$(timeout -k 10 180 fpga/u200/temp.sh --card "$card" -n 3 -s 20 2>&1); rc=$?; echo "$out" | sed 's/^/read: /'
+    first=$(echo "$out" | grep " temp " | head -1 | awk '{print $5}'); last=$(echo "$out" | grep " temp " | tail -1 | awk '{print $5}')
+    [ -n "$last" ] || { verdict cool FAIL "the helper was loaded, but no temperature reading after it (rc=$rc; hw_server, the JTAG cable)"; return; }
+    between "$last" 1 "$stopc" || { verdict cool FAIL "the helper is loaded and the FPGA still reads $last C (stop at $stopc): air, or shut atium down"; return; }
+    verdict cool PASS "the flash-access helper is on the $card (no PCIe function; the flash was neither read nor written): FPGA $first -> $last C over 40 s. Stage watch reads on; load-memtest, decoder or restore bring an image back"
+}
+program() {      # program <stage> <bitstream | --cool>: fpga/u200/program.sh under a time bound; its output in $pout, printed. Returns 1 (verdict given) when not programmed
     local pf rc; pf=$(mktemp); rm -f "$CMSOK"
     # to a file, not a pipe: a program.sh child stuck in the kernel would hold a pipe open for good
     timeout -k 10 300 fpga/u200/program.sh --card "$card" "$2" > "$pf" 2>&1; rc=$?
@@ -225,7 +258,7 @@ stage_ddr4() {
     if grep -hq "TOO HOT" "$out"-*.log; then verdict ddr4 FAIL "memtest.py stopped itself: $(grep -ho "TOO HOT: [^(]*" "$out"-*.log | head -1)(the card management subsystem's reading; $(csv_summary "$W_CSV"), $W_CSV). The test image is idle now; the card is still powered"; return; fi
     if [ $full = 0 ]; then
         [ "$rc" = 124 ] && { verdict ddr4 FAIL "the quick pass did not end within 660 s and was stopped (memtest.py's own limits should have ended it: say so)"; return; }
-        [ "$rc" = 0 ] || { verdict ddr4 FAIL "the quick pass (three 256 MB windows a bank) already fails: the bank lines above say which banks are sound, and a 'size' line says when a bank is not $bgb GB (--bank-gb accepts another size)"; return; }
+        [ "$rc" = 0 ] || { verdict ddr4 FAIL "the quick pass (three 256 MB windows a bank) already fails: the bank lines above say which banks are sound, and a 'size' line says when a bank is not $bgb GB (cards.txt has what this card should hold; --bank-gb accepts another size)"; return; }
         verdict ddr4 PASS "quick pass only (--quick): four banks calibrated, each $bgb GB, 3 x 256 MB a bank twice, no bad word, no corrected error; $(csv_summary "$W_CSV") ($W_CSV)"; return
     fi
     [ "$rc" = 124 ] && { verdict ddr4 FAIL "the full run did not end within 7320 s and was stopped"; return; }
@@ -378,7 +411,7 @@ for s in $stages; do
     echo "----- stage $s   $(date -Is)"
     b=$(busy)
     if [ -n "$b" ]; then echo "read: in use: $b"; verdict "$s" SKIP "a card is in use (above): not touched; run the stage again when it is free"; continue; fi
-    case "$s" in jtag) stage_jtag;; load-memtest) stage_load_memtest;; pcie) stage_pcie;; board) stage_board;; ddr4) stage_ddr4;; decoder) stage_decoder;; soak) stage_soak;; restore) stage_restore;; watch) stage_watch;; esac
+    case "$s" in jtag) stage_jtag;; cool) stage_cool;; load-memtest) stage_load_memtest;; pcie) stage_pcie;; board) stage_board;; ddr4) stage_ddr4;; decoder) stage_decoder;; soak) stage_soak;; restore) stage_restore;; watch) stage_watch;; esac
     klog > "$K1" || { verdict "$s" FAIL "the kernel log could not be read after the stage (sudo -n dmesg)"; break; }
     new=$(grep -vxFf "$K0" "$K1")
     if [ -n "$new" ]; then

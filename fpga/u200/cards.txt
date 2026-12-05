@@ -1,6 +1,15 @@
 # The Alveo cards of this flow, one a line (read by card_project.tcl, build.sh, card.sh):
 #   card  part  board-files  JTAG-IDCODE(28 bits, Vivado's part database)  PCIe-subsystem-id: decoder, memtest  placement-boxes
+#   GB-a-DDR4-bank  configuration-flash(Vivado's cfgmem part)  USB-product-string-of-the-JTAG-adapter
 # Every image is PCIe 10ee:a710; the subsystem id says which card and which design a function is (the U200's decoder
 # has been 0001 since October). The placement file is the card's own clock regions, - for none.
-u200 xcu200-fsgd2104-2-e  au200 4b37093 0001 0002 pcie_pblock.xdc
-u250 xcu250-figd2104-2L-e au250 4b57093 0250 0252 pcie_pblock_u250.xdc
+# GB a bank is what is IN THE SOCKETS of the card we have, the default of card_arrival.sh's --bank-gb: atium's U200 is
+# a factory 32 GB card (four MTA18ASF1G72PZ-2G6F1QI, 8 GB 1Rx4, read by eye 2026-12-04; memtest.py found 8 GB a bank),
+# the U250 has four 16 GB (one read by eye: MTA18ASF2G72PZ-2G9E1VI, 16 GB 1Rx4; memtest.py found 16 GB a bank,
+# 2026-12-05). The images' DDR4 controllers are configured for the board files' 16 GB part on both cards.
+# The flash part is what program.sh --cool gives Vivado to pick its flash-access helper image: used on the U250 on
+# 2026-12-05 (Vivado read the flash's id 20 bb 21 with it); the U200's is taken to be the same and has NOT been tried.
+# The USB product string is what the card's JTAG adapter announces (read 2026-12-05 from the kernel log / lsusb; the
+# serial number beside it is the card's own): stage jtag of card_arrival.sh prints it, - for not known.
+u200 xcu200-fsgd2104-2-e  au200 4b37093 0001 0002 pcie_pblock.xdc      8  mt25qu01g-spi-x1_x2_x4 A-U200-A32G
+u250 xcu250-figd2104-2L-e au250 4b57093 0250 0252 pcie_pblock_u250.xdc 16 mt25qu01g-spi-x1_x2_x4 A-U250-P64G

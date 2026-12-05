@@ -19,7 +19,10 @@ Where a fact comes from is said beside it. "Read" means read from Vivado 2025.2.
 | PCIe hard block of the edge connector | PCIE40E4_X1Y2, region X5Y5, SLR1 | PCIE40E4_X0Y1, region X7Y4, SLR1 | read: AMD's example design for the CMS IP, `get_sites` |
 | PCIe transceivers (banks 224..227) | X5Y5 .. X5Y8, SLR1 | X7Y4 .. X7Y7, SLR1 | read: package pins of the board file |
 | DDR4 bank 0 / 1 / 2 / 3 | SLR0 / SLR1 / SLR1 / SLR2 (I/O columns X2 and X4) | SLR0 / SLR1 / SLR2 / SLR3 (I/O column X4) | read: package pins of the board file |
-| memory | 4 x 16 GB DDR4-2400 RDIMM, 72 bits with ECC | the same | board files' preset; not read from a card |
+| memory in the sockets | 4 x 8 GB RDIMM (MTA18ASF1G72PZ-2G6F1QI, 8 GB 1Rx4), 72 bits with ECC: a factory 32 GB card | 4 x 16 GB RDIMM (one read: MTA18ASF2G72PZ-2G9E1VI, 16 GB 1Rx4, PC4-2933Y, date 2145) | labels read by eye, 2026-12-04; `memtest.py` found 8 GB and 16 GB a bank (2026-12-04, 12-05) |
+| memory the images are built for | 4 x 16 GB DDR4-2400, the board files' preset | the same | board files; on the U200 the top address bit of a bank has no effect |
+| JTAG adapter on USB (manufacturer Xilinx) | product `A-U200-A32G`, serial 22100106600J | product `A-U250-P64G`, serial 21330834408C | read 2026-12-05 (kernel log / `lsusb`; Claw's journal for the U250's); in `cards.txt`, checked by stage `jtag` |
+| labels | regulatory `A-U200-A`, no memory code | regulatory `A-U250-P64G` | Jonah's photos, 2026-12-04 |
 | cooling | its own fan | passive: needs our two 40 mm fans and the printed duct | Jonah, 2026-11-29 |
 | temperature limits | | warning 88 C, critical 97 C, the satellite controller cuts power at 107 C | data sheet, as noted on 2026-11-29 |
 
@@ -77,13 +80,19 @@ source /opt/Xilinx/2025.2.1/Vivado/settings64.sh; nohup hw_server -s tcp::3121 >
 lspci -d 10ee: -nn                                     # what the two cards say before anything is loaded
 cat ~/measure1080/card_image.txt                       # READ it: restore programs whatever this names
 bin/card_arrival.sh u200 restore pcie                  # the standing image back (the one that file names), and its link
-bin/card_arrival.sh u250 jtag watch                    # 1: is it the right chip, is it cool while idle (5 min)
+bin/card_arrival.sh u250 jtag                          # 1: is it the right chip; then, WITH NO FANS, at once:
+bin/card_arrival.sh u250 cool watch                    #    the near-empty helper image instead of what the flash loaded
 bin/card_arrival.sh u250 load-memtest pcie board ddr4  # 2: test image; link, board health, 64 GB twice
 bin/card_arrival.sh u250 decoder                       # 3: the decoder image, 1080p + six 4K clips bit-exact
 bin/card_arrival.sh u250 soak                          # 4: two hours of 4K decoding under the temperature watch
 ```
 
-`bin/card_arrival.sh u250` with no stage runs 1 to 4 in one go (without `watch`). Every stage prints `read:` lines
+The U250 loads the previous owner's image from its flash at EVERY power-on, and that image heats a card without
+fans from 29 to 45 C in six minutes without levelling (2026-12-05). `cool` replaces it over JTAG with Vivado's
+flash-access helper, a near-empty design: the card rested at 42 C under it and fell from 54 C within a minute. With
+fans and duct on, `jtag watch` is the first step instead and `cool` is not needed.
+
+`bin/card_arrival.sh u250` with no stage runs 1 to 4 in one go (without `cool` and `watch`). Every stage prints `read:` lines
 (what it read) and one `STAGE <name>: PASS | FAIL | SKIP` line; the run is appended to
 `~/logs/arrival-u250-<date>.txt`, the temperature samples of a stage go to
 `~/logs/arrival-u250-<date>-<time>-<stage>.csv` (`watch`, `ddr4`, `decoder`, `soak`).
@@ -113,6 +122,7 @@ The U250 has no fan of its own. No stage puts work on it without the temperature
 |---|---|---|
 | `jtag` | nothing | one reading; FAIL above `--stop-c` |
 | `watch` | nothing (whatever image it carries, idle) | the sampler, 5 minutes |
+| `cool` | is programmed with the flash-access helper, about 35 s | no while programming; three readings 20 s apart after it, FAIL above `--stop-c` |
 | `load-memtest`, `restore` | is programmed, about 35 s | no: the JTAG cable is programming |
 | `pcie` | nothing (sysfs, one register) | no |
 | `board` | nothing (register reads, 2 minutes at most) | no; it prints the satellite controller's temperatures once and fails at 85 C FPGA / 80 C elsewhere |
@@ -145,20 +155,27 @@ on the card, and says `DIMM temperatures are NOT watched` when it has not. A sec
 beside `memtest.py`) was NOT used: two openers of one xdma device with DMA under way is nothing we have ever run.
 During `decoder` and `soak` only the FPGA's temperature is watched: the decoder image has no management subsystem.
 
-Not yet seen on a card (2026-12-04, written without one): the sampler beside `memtest.py` and beside
-`card_measure.sh`; `temp.sh --hold-file` under a real Vivado; `memtest.py`'s temperature readings. Proven on
-stand-ins and register models only (a copy of the script with every tool replaced, twelve cases). The U200
-rehearsal of these is `bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick --bank-gb 8`, then `restore pcie`.
+Seen on the U250 on 2026-12-05 (`~/logs/arrival-u250-2026-12-05.txt`): the sampler beside `memtest.py`, and
+`memtest.py`'s own temperature readings (`ddr4 --quick` PASS, peak FPGA 56 C, DIMM 49 C). Not yet seen on a card:
+the sampler beside `card_measure.sh`, and `temp.sh --hold-file` under a real Vivado (stage `decoder`); proven on
+stand-ins only (a copy of the script with every tool replaced).
 
 ### No duct yet
 
 If the card is here before the duct is printed, only what the card can do nearly idle, each step read before the next:
 
 ```
-bin/card_arrival.sh u250 jtag watch --stop-c 70                    # the chip, and five minutes idle as the flash left it
+bin/card_arrival.sh u250 jtag --stop-c 70                          # the chip. Do not wait here: the flash's image is heating it
+bin/card_arrival.sh u250 cool watch --stop-c 70                    # the helper image; five minutes idle under it (it should FALL)
 bin/card_arrival.sh u250 load-memtest pcie board watch --stop-c 70 # test image; link; board; five minutes idle WITH our image
 bin/card_arrival.sh u250 ddr4 --quick --stop-c 70                  # about a minute of memory traffic, watched
+bin/card_arrival.sh u250 cool watch --stop-c 70                    # and back to the helper image: nothing else rests the card
 ```
+
+What this order did on 2026-12-05 with no fans at all: 29 C at `jtag`; 42 C after five minutes of the flash's image;
+under the test image 47.4 -> 53.8 C in three minutes and still rising (33.3 W on the board's own meter, idle);
+`ddr4 --quick` peaked at 56 C. About 2 C a minute under any real image: a card with no fans gets minutes, not a
+stage like the full `ddr4`, and it goes back under `cool` (or out of the machine) between steps.
 
 - `--stop-c 70` is my margin for a card with no air, not a figure of AMD's: samples are 10 s apart and a stop only
   removes the load.
@@ -176,7 +193,10 @@ bin/card_arrival.sh u250 ddr4 --quick --stop-c 70                  # about a min
 
 **jtag** reads the chain: the device's IDCODE (must be x4B57093: an xcu250), the DNA of each SLR (the chip's serial
 number, written to the log: the record that it is this card), FPGA temperature and VCCINT / VCCAUX / VCCBRAM from
-the system monitor. Needs nothing programmed.
+the system monitor. Needs nothing programmed. It also prints what the Xilinx JTAG adapters announce on USB (product
+string and serial number, from sysfs, no JTAG): the card's own string of `cards.txt` (`A-U250-P64G`) must be among
+them. The string carries the memory the card was built with (`A32G` on our U200: 4 x 8 GB; `64G`: 4 x 16 GB).
+- No adapter announces the card's string: another card than the one `cards.txt` describes is on the cable.
 - No device on the cable: cable, the card's USB-JTAG bridge, or a card that is not powered (look at the LEDs). With
   no JTAG we cannot load anything; the Vitis flash route is not ours. Likely a return.
 - A different IDCODE: it is not a U250 (a U200 or U280 sold as one). The flow has no line for it in `cards.txt`.
@@ -186,10 +206,29 @@ the system monitor. Needs nothing programmed.
 **watch** (five minutes of readings with nothing loaded) is the cooling check: the idle temperature should settle,
 not climb.
 
+**cool** loads Vivado's flash-access helper image through `fpga/u200/program.sh --card u250 --cool`: the small
+design Vivado itself puts on the FPGA before it reads or writes the configuration flash (the flash part is in
+`cards.txt`). Here it is only loaded; the flash is neither read nor written. The card's PCIe function goes away (its
+record is removed), so every stage that needs an image fails until `load-memtest`, `decoder` or `restore` has run.
+After a power cycle the flash's image is back: `cool` again.
+- Not programmed / `no cfgmem part`: Vivado has no helper for that flash part; nothing changed on the card.
+- `still reads N C`: even a near-empty FPGA is too hot: air, or shut atium down.
+- On the U200 it has not been run (its flash part in `cards.txt` is taken to be the U250's); `restore` undoes it.
+
 **load-memtest** programs the test image (`build.sh --card u250 --design memtest`: no decoder; XDMA, all four DDR4
 banks, AMD's card management subsystem). After the load the script removes the card's old PCIe function and rescans.
 - Programming fails (`DONE` does not go high): configuration logic or a damaged device. Return.
-- Programmed but no PCIe function appears: the slot's port did not train with what the flash held at power-up. The
+- Programmed but no PCIe function appears, first cause, FIXED 2026-12-05: the record of what the slot held before
+  was still there and the rescan did not look behind it. That night the U250's slot held `1c9d:0103` (the previous
+  owner's image, loaded from flash at power-on) at `0000:61:00.0`; `program.sh` only looked for Xilinx's vendor id,
+  left the record, and our image appeared only after `echo 1 > /sys/bus/pci/devices/0000:61:00.0/remove` and a
+  rescan by hand. `program.sh` now asks `fpga/u200/pci_stale.py` which records to drop: the card's own function,
+  and any function without a driver whose record no longer matches what its configuration space answers (another
+  vendor or device id, no answer, or a base address register back at zero). It never names a function with another
+  card's subsystem id, a device with a driver of its own, or a bridge; its lines `removing ...` / `leaving ...` say
+  why. Unit test: `fpga/u200/test_pci_stale.py` (stand-in sysfs trees, that night's among them); read against
+  atium's 66 other PCI functions it names none. Not yet seen on a card.
+- Programmed but no PCIe function appears, second cause: the slot's port did not train with what the flash held at power-up. The
   FPGA keeps its configuration over a WARM reboot, so reboot atium with Jonah at the machine, start `hw_server`
   again, and go on with `pcie`. If it still does not appear, the PCIe side of the card is dead (see pcie).
 
@@ -220,10 +259,11 @@ the 72-bit code and would pass the compare. The last lines name the sound banks.
 (above), and with `board` passed it watches the DIMMs itself.
 - `stopped itself: FPGA above ...` or `memtest.py stopped itself: ... TOO HOT ...`: the cooling does not hold four
   busy memory controllers. Nothing is known about the memory; the test image is idle on the card.
-- A bank smaller than 16 GB (`bank n size: 8192 MB ... address bit 33 has no effect`): the DIMM in that socket is not
-  the board files' 16 GB single-rank part (an 8 GB one, or a two-rank one of which the controller selects one rank).
-  The memory there is tested and may be sound; the card has less memory than sold. `--bank-gb 8` accepts it. The
-  decoder uses 2 GB at 0x1000_0000 of bank 1 and does not notice.
+- The size a bank must have is the card's in `cards.txt` (U250: 16 GB, U200: 8 GB; `--bank-gb` overrides). A smaller
+  bank on the U250 (`bank n size: 8192 MB ... address bit 33 has no effect`): the DIMM in that socket is not the
+  16 GB part the card was sold with. The memory there is tested and may be sound; the card has less memory than
+  sold. The decoder uses 2 GB at 0x1000_0000 of bank 1 and does not notice. (The U200 is such a card by build: a
+  factory 32 GB card with 8 GB DIMMs under images configured for 16 GB; found 2026-12-04, below.)
 - The counters after the first pass's writes are printed and not judged (`ECC after the first writes (not judged)`):
   the controller reads a cell before writing it and checks that read, and a cell nothing wrote since power-up fails
   the check. What counts is what is counted after that.
@@ -287,16 +327,19 @@ The rules since:
   The same numbers come out of `memtest.py` on a sparse file when address bit 33 is given no effect, and none when
   it has (`test_memtest.py`). In simulation the controller as built, with AMD's model of the 16 GB part, keeps 0,
   4, 8 and 12 GB apart (`bin/memtwin.sh direct`, `read check: 0 bad beats of 6`). The bit is the row address's top
-  one (A16; `ddr4_v2_2_ui_cmd.sv`, address order ROW_COLUMN_BANK_INTLV). So the U200's DIMMs answer as 8 GB: NOT
-  SEEN BY EYE: the labels on the four DIMMs say which part they are. The interconnect of the test image was not
-  simulated; its ports carry all 34 address bits.
+  one (A16; `ddr4_v2_2_ui_cmd.sv`, address order ROW_COLUMN_BANK_INTLV). So the U200's DIMMs answer as 8 GB, and
+  they are: read by eye the same day, MTA18ASF1G72PZ-2G6F1QI, 8 GB 1Rx4, and the card's JTAG adapter announces
+  `A-U200-A32G`: a factory 32 GB card, not a 64 GB one with sticks swapped (its regulatory label, `A-U200-A`, has no
+  memory code). The earlier guess here, "an 8 GB part or a two-rank one", is settled: 8 GB single-rank parts. The
+  interconnect of the test image was not simulated; its ports carry all 34 address bits.
 - `ECC after: status 0x3, corrected-error count 255 (first at controller address 0xff0010000000280f)`. The register
   map was right (read from the controller's source in the build). Bit 44 of that address is the controller's
   read-modify-write flag: the errors were counted on the reads it makes before writing, of cells never written. The
   standing decoder image's `status 3, count 255` on bank 1 has this cause or the one given below (reads of memory
   never written); either way it is not a fault of the memory.
-`memtest.py` now finds each bank's size first and tests that, and clears the counters after the first writes. For the
-U200 as it is: `--bank-gb 8`.
+`memtest.py` now finds each bank's size first and tests that, and clears the counters after the first writes. The
+size a card's banks should have is in `cards.txt` (U200 8, U250 16) and is `ddr4`'s default. On the U250, 2026-12-05:
+four banks of 16384 MB, 0 bad words, 0 corrected errors after the passes (`ddr4 --quick`).
 
 ## Proving the memory test on the U200 first (needs Claw's say)
 
@@ -305,8 +348,8 @@ the standing image is put back:
 
 ```
 cat ~/measure1080/card_image.txt                                # READ it: this is what restore will put back
-bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick --bank-gb 8   # the one-minute answer first (8: this U200's banks)
-bin/card_arrival.sh u200 ddr4 --bank-gb 8                       # then every byte twice (the test image is still on the card)
+bin/card_arrival.sh u200 load-memtest pcie board ddr4 --quick   # the one-minute answer first (8 GB a bank: cards.txt)
+bin/card_arrival.sh u200 ddr4                                   # then every byte twice (the test image is still on the card)
 bin/card_arrival.sh u200 restore pcie                           # the image that file names back, and its link
 ```
 
@@ -318,6 +361,26 @@ stays on the card: `restore` is run by hand, unless the FAIL was a kernel fault 
 bank 1 reads ECC status 3 and a corrected-error count of 255 (saturated) under the standing image (read 2026-12-03).
 Reads of memory that was never written do that, and the decoder does read such memory, so it is probably not a
 fault; the memory test clears the counters and settles it.
+
+## The U250's flash as found (2026-12-05)
+
+The card came with a previous owner's design in its configuration flash; it loads at every power-on (PCIe
+`1c9d:0103`, a vendor id not in the public lists Claw searched). A copy was taken before anything else, read-only:
+
+- The copy: atium `~/u250-flash/u250_flash_asfound.bin`, 134217728 bytes (the whole 1 Gbit flash), file mode
+  read-only, sha256 beginning `0d05bff2acb22bfa9a1a` (Claw's journal, 2026-12-05).
+- How (`~/u250-flash/flashread.sh`, Claw's script of that night, not in this repository): Vivado's hardware manager
+  finds the `xcu250` device, `create_hw_cfgmem` with the part `mt25qu01g-spi-x1_x2_x4`, the flash-access helper is
+  loaded (`create_hw_bitstream ... PROGRAM.HW_CFGMEM_BITFILE`, `program_hw_devices`), the temperature is read three
+  times over a minute (the script stops if it is above 60 C or rose more than 6 C), then
+  `readback_hw_cfgmem -file u250_flash_asfound.bin -format BIN -all`. Read that night: flash id `20 bb 21`, the
+  readback took 6 min 40 s, the FPGA went from 45.4 to 42.4 C during it (it was under the helper image).
+- What the copy holds (Claw's reading of it): two configuration images, one at 0x50 (not encrypted, IDCODE 04b57093,
+  warm-boot address 0x04000000) and one at 0x4000050 (AES-encrypted).
+- The procedure only READS. The flash is NEVER WRITTEN OR ERASED WITHOUT JONAH: no `program_hw_cfgmem`, no Vitis /
+  `xbflash`. The previous owner's image is the only thing known to bring this card up from power-on, and the copy is
+  the way back to it if the flash is ever rewritten. `cool` (above) uses the same helper image and touches the flash
+  not at all.
 
 ## The images
 

@@ -14,7 +14,8 @@ read back over C2H and compared, then the same with the complement.
      and the start read back each time. When the start then reads as the block of bank + 2^k, address bit k has no
      effect and the bank is 2^k bytes that repeat. The test image's controllers are configured for the board files'
      16 GB single-rank part and its address map gives a bank 16 GB whatever is in the socket: on the U200 of atium
-     (2026-12-04) every bank read its address + 8 GB at its start, that is 8 GB a bank, twice. The passes test the
+     (2026-12-04) every bank read its address + 8 GB at its start, that is 8 GB a bank, twice: it is a factory
+     32 GB card with four 8 GB 1Rx4 DIMMs (read by eye). The passes test the
      size found; the bank FAILS unless that is --bank-gb (default 16).
   3. a pass: ALL banks written, then ALL banks read back (so a fault in the address decode between banks shows as
      well as one inside a bank). The pattern of a 64-bit word is a hash of its card address / 8: every word of the
@@ -435,7 +436,7 @@ def report(res, out=say):
             why.append(r.error)
         if r.size is not None and r.size != r.expect:
             why.append(f"the bank is {r.size >> 20} MB, not {r.expect >> 20} MB: address bit {r.size.bit_length() - 1} has no effect "
-                       f"(a smaller or a two-rank DIMM under a controller set for the board files' part; --bank-gb {r.size >> 30} accepts it)"
+                       f"(a smaller DIMM than expected, under a controller set for the board files' 16 GB part; --bank-gb {r.size >> 30} accepts it)"
                        if r.size < r.expect else f"the bank is {r.size >> 20} MB, not the {r.expect >> 20} MB asked for (--bank-gb)")
         if r.bad_words:
             a, want, got = r.first
