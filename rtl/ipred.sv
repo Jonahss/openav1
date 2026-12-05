@@ -166,7 +166,7 @@ module ipred #(
     // no longer one path (address select, 65-entry read, five-term sum, clip and the request merge into bwdA_r /
     // bwdL_r: 2.78 ns in Nangate45, the block's longest). A request to the same bank wins, as a later slot did.
     logic          aw_v_r, aw_both_r, aw_side_r;      // an arithmetic write: to both sides (the corner), else to side
-    logic [9:0]    aw_e_r;                            // edge index + EOFF
+    logic [8:0]    aw_e_r;                            // edge index + EOFF (0 .. 259)
     logic [PW-1:0] aw_d;                              // its value, formed from the registered operands
     logic          bwwA [4], bwwL [4];
     logic [6:0]    bwxA [4], bwxL [4];
@@ -797,7 +797,7 @@ module ipred #(
     logic [1:0]    aw_str_r;
     logic [PW-1:0] aw_e_q [5];
     always_ff @(posedge clk) begin
-        aw_v_r <= aw_v && !rst; aw_both_r <= aw_both; aw_side_r <= aw_side; aw_e_r <= 10'(aw_idx + 10'sd2);
+        aw_v_r <= aw_v && !rst; aw_both_r <= aw_both; aw_side_r <= aw_side; aw_e_r <= 9'(aw_idx + 10'sd2);
         aw_up_r <= aw_up; aw_str_r <= aw_str;
         for (int t = 0; t < 5; t++) aw_e_q[t] <= aw_e[t];
     end

@@ -74,11 +74,11 @@ module warp_setup
     // (K60-183: it was a 64-bit subtraction, a 64-bit addition and two 64-bit shifts in series, 2.9 ns to dfac in
     // Nangate45). a = 0 is no divisor; it keeps the value the long form gave it (f = 256).
     function automatic logic [21:0] resolve_fin(input logic [63:0] a, input logic [5:0] n, input logic neg);
-        logic [63:0] x;
+        logic [9:0] x;                                   // bits 63 .. 54 of a shifted up
         logic [8:0] f;
         logic signed [15:0] df;
-        x = a << (6'd63 - n);
-        f = x[63] ? 9'({1'b0, x[62:55]}) + 9'(x[54]) : 9'd256;
+        x = 10'((a << (6'd63 - n)) >> 54);
+        f = x[9] ? 9'({1'b0, x[8:1]}) + 9'(x[0]) : 9'd256;
         df = 16'(DIV_LUT[f]);
         return {6'(n + 6'd14), neg ? -df : df};
     endfunction
