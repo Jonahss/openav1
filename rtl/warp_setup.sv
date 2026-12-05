@@ -38,18 +38,26 @@ module warp_setup
         for (int i = 63; i >= 0; i--) if (v[i]) return 6'(i);
         return 6'd0;
     endfunction
-    // Round2Signed(v, s), s = 0 .. 63
+    // Round2Signed(v, s), s = 0 .. 63, as one addition and an arithmetic shift (K60-183): for v < 0 the spec's
+    // -((-v + h) >> s) with h = 2^(s-1) is floor((v + h - 1) / 2^s), because 2^s - h = h; so the half is added, less one
+    // for a negative v, and the shift keeps the sign. One bit wider than v, so that no v overflows. (It was |v|, the
+    // addition, the shift and a second negation: two 64-bit negations in series with the adder. A third form, the
+    // shift first and a carry from the bits shifted out, measured slower: 2.9 ns to q against 2.0.)
     function automatic logic signed [63:0] r2s(input logic signed [63:0] v, input logic [5:0] s);
-        logic [63:0] a, r;
+        logic signed [64:0] t;
         if (s == 6'd0) return v;
-        a = v[63] ? 64'(-v) : 64'(v);
-        r = (a + (64'd1 << (s - 6'd1))) >> s;
-        return v[63] ? -64'(signed'(r)) : 64'(signed'(r));
+        t = 65'(v) + 65'(signed'({1'b0, 64'd1 << (s - 6'd1)})) - 65'(signed'({1'b0, v[63]}));
+        return 64'(t >>> s);
     endfunction
     function automatic logic signed [15:0] clip16(input logic signed [63:0] v);
         if (v < -64'sd32768) return -16'sd32768;
         if (v > 64'sd32767) return 16'sd32767;
         return 16'(v);
+    endfunction
+    function automatic logic signed [25:0] clip26(input logic signed [63:0] v);
+        if (v < -64'sd33554432) return -26'sd33554432;
+        if (v > 64'sd33554431) return 26'sd33554431;
+        return 26'(v);
     endfunction
     function automatic logic signed [23:0] clip24(input logic signed [63:0] v, input logic signed [23:0] lo, input logic signed [23:0] hi);
         if (v < 64'(lo)) return lo;
@@ -60,23 +68,22 @@ module warp_setup
     // resolve_divisor in two halves (K60-163 run 23): the magnitude and its floor log2 (resolve_abs), then the rest from
     // those (resolve_fin). The local case registers the first half in W_DIVR and finishes in the next clock: det ->
     // dfac in one clock was 30 to 35 logic levels, within 0.1 ns at 90 MHz in three images.
+    // The second half: a (not 0) has its top bit at n. The spec's f = Round2(a - 2^n, n - 8) for n > 8, else
+    // (a - 2^n) << (8 - n), is the eight bits of a below its top bit plus, as rounding, the bit below those (bits that
+    // do not exist are 0). So a is shifted up until its top bit is bit 63, and f is bits 62 .. 55 plus bit 54
+    // (K60-183: it was a 64-bit subtraction, a 64-bit addition and two 64-bit shifts in series, 2.9 ns to dfac in
+    // Nangate45). a = 0 is no divisor; it keeps the value the long form gave it (f = 256).
     function automatic logic [21:0] resolve_fin(input logic [63:0] a, input logic [5:0] n, input logic neg);
-        logic [63:0] e;
+        logic [63:0] x;
         logic [8:0] f;
         logic signed [15:0] df;
-        e = a - (64'd1 << n);
-        if (n > 6'd8) f = 9'((e + (64'd1 << (n - 6'd9))) >> (n - 6'd8));           // Round2(e, n - DIV_LUT_BITS)
-        else f = 9'(e << (6'd8 - n));
+        x = a << (6'd63 - n);
+        f = x[63] ? 9'({1'b0, x[62:55]}) + 9'(x[54]) : 9'd256;
         df = 16'(DIV_LUT[f]);
         return {6'(n + 6'd14), neg ? -df : df};
     endfunction
     function automatic logic [63:0] resolve_abs(input logic signed [63:0] d);
         return d[63] ? 64'(-d) : 64'(d);
-    endfunction
-    function automatic logic [21:0] resolve_div(input logic signed [63:0] d);
-        logic [63:0] a;
-        a = resolve_abs(d);
-        return resolve_fin(a, floor_log2_64(a), d[63]);
     endfunction
 
     // ---------------------------------------------------------------- state
@@ -98,11 +105,31 @@ module warp_setup
     logic signed [31:0] dfac;                             // divFactor (after the left shift of the local case)
     logic signed [23:0] q [0:5];                          // the parameters being built
     logic signed [15:0] a0, b0, g0, d0;
+    // delta0 = clip16(p5 - Round2Signed(p3 p4 divFactor, divShift) - 2^16) over two clocks (K60-183): W_SD2 registers
+    // the rounded product, clamped to 26 bits (d_r), and d0 is formed from it in W_FIN, in front of the rounding to
+    // delta and the validity test, which are short. The clamp does not change d0: p5 - 2^16 lies within +-2^23 + 2^16,
+    // so a rounded product beyond +-2^25 puts d0 at the same end of its range as the clamped one. (The rounding, the
+    // 64-bit subtraction and the clamp in W_SD2 were 2.8 ns in Nangate45.)
+    logic signed [25:0] d_r;
+    assign d0 = clip16(64'(q[5]) - 64'(d_r) - 64'sd65536);
     logic signed [40:0] t_xa, t_xb, t_ya, t_yb;           // the block centre's products for p0 / p1 (16 x 25 bits)
     logic lvalid;
     logic [63:0] dv_a;                                    // |det| and its floor log2, registered in W_DIVR
-    logic [5:0]  dv_n;
+    // (fsm_encoding none on the two floor log2 registers: a register loaded from a priority encoder's constants looks
+    // like a state register to yosys, which recoded dv_n as a 64-state machine and did not finish on sh_n)
+    (* fsm_encoding = "none" *) logic [5:0]  dv_n;
     logic        dv_neg, dv_go;                           // dv_go: finish the divisor this clock (W_N2's product wait)
+    // The shear's divisor (resolve_divisor of p2) in the same two halves (K60-183): |p2| and its floor log2 are
+    // registered a clock before W_SH0, which finishes from them. Global: from gm_p in the clock of start (W_SH0 is
+    // the next). Local: in W_V, where q[2] has been final since W_Q2. No clock is added on either way.
+    logic [23:0] sh_a;
+    (* fsm_encoding = "none" *) logic [5:0]  sh_n;
+    logic        sh_neg;
+    function automatic logic [30:0] shear_half(input logic signed [23:0] p2);
+        logic [63:0] a;
+        a = resolve_abs(64'(p2));
+        return {p2[23], floor_log2_64(a), a[23:0]};
+    endfunction
     assign busy = st != W_IDLE;
 
     always_ff @(posedge clk) begin
@@ -133,6 +160,7 @@ module warp_setup
                 lvalid <= 1'b1;
                 if (mode) begin
                     for (int i = 0; i < 6; i++) q[i] <= 24'(signed'(gm_p[24 * i +: 24]));
+                    {sh_neg, sh_n, sh_a} <= shear_half(24'(signed'(gm_p[48 +: 24])));
                     st <= W_SH0;
                 end else begin m_a <= 64'(ls_a00); m_b <= ls_a11; st <= W_DET; end
             end
@@ -176,6 +204,7 @@ module warp_setup
                 vy = (64'(mv_row) <<< 13) - (64'(t_ya) + 64'(t_yb));
                 q[0] <= clip24(vx, -24'sd8388608, 24'sd8388607);
                 q[1] <= clip24(vy, -24'sd8388608, 24'sd8388607);
+                {sh_neg, sh_n, sh_a} <= shear_half(q[2]);
                 st <= W_SH0;
             end
             // ---- setup_shear of q
@@ -183,13 +212,13 @@ module warp_setup
                 logic [21:0] rd;
                 a0 <= clip16(64'(q[2]) - 64'sd65536);
                 b0 <= clip16(64'(q[3]));
-                rd = resolve_div(64'(q[2]));
+                rd = resolve_fin(64'(sh_a), sh_n, sh_neg);
                 dsh <= rd[21:16]; dfac <= 32'(signed'(rd[15:0]));
                 m_a <= 64'(q[4]) <<< 16; m_b <= 32'(signed'(rd[15:0])); st <= W_SG;
             end
             W_SG: begin g0 <= clip16(r2s(prod, dsh)); m_a <= 64'(q[3]); m_b <= 32'(q[4]); st <= W_SD1; end
             W_SD1: begin m_a <= prod; m_b <= dfac; st <= W_SD2; end
-            W_SD2: begin d0 <= clip16(64'(q[5]) - r2s(prod, dsh) - 64'sd65536); st <= W_FIN; end
+            W_SD2: begin d_r <= clip26(r2s(prod, dsh)); st <= W_FIN; end
             W_FIN: begin
                 logic signed [17:0] al, be, ga, de;
                 logic [19:0] s1, s2;
