@@ -5,9 +5,9 @@
 //   cc          : {ctx[2:0], order[7] .. order[0]} (order k at [3k +: 3])
 // The specification scores the eight colours, moves the three best to the front by a selection sort that keeps the
 // others in place, and hashes the three best scores. Written out like that (a score array, three rounds of
-// find-the-maximum and shift) it was the decoder's longest path as a chip: about 4.4 ns of a 5.8 ns path in Nangate45
-// (K60-183, docs/chip-clock.md). Only three colours can have a score, so the result is one of eight cases of which
-// neighbours are equal:
+// find-the-maximum and shift), behind the reads of the diagonal buffers, it was the decoder's longest path as a chip:
+// 5.8 ns in Nangate45 (K60-183, docs/chip-clock.md). Only three colours can have a score, so the result is one of
+// eight cases of which neighbours are equal:
 //   the front of the order ("top") is the scored colours, best first, equal scores lower colour first;
 //   the rest is every other colour in ascending order: colour c sits at c + (the number of top colours above c);
 //   the context follows from the case alone (the hash of the sorted scores: 5 -> 4, 4+2 -> 3, 3+4 -> 2, 2+4+2 -> 1,
