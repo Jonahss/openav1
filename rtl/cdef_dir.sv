@@ -76,10 +76,44 @@ module cdef_dir
     logic [2:0]  best_dir_w;
     logic signed [35:0] best_cost_w;
     logic [31:0] var_w;
+    // The best direction is the first d whose cost is greater than every cost before it and than 0, and the variance is
+    // its cost less the opposite direction's (d + 4). Found as a tree three compares deep (K60-183, docs/chip-clock.md;
+    // as a loop over d it was eight 36-bit compares in series, then a multiplexer for the opposite cost and the
+    // subtraction: 3.9 ns in Nangate45, the second longest path of the decoder as a chip):
+    //   level 1: each pair of opposite directions (d, d + 4): the greater cost, its direction (d when equal), and the
+    //            difference greater - smaller, which is the variance should this pair hold the best direction;
+    //   levels 2, 3: the greater of two, the lower direction when equal, the difference carried along;
+    //   then the comparison with 0 that the loop started from (no cost above 0: direction 0, variance 0 - cost[4]).
+    // The same values as the loop for every input: tools/equiv_rtl.sh cdef_dir <the commit before> proves it.
+    function automatic logic take(input logic signed [35:0] ca, input logic [2:0] da, input logic signed [35:0] cb, input logic [2:0] db);
+        take = (cb > ca) || (cb == ca && db < da);                  // b instead of a
+    endfunction
     always_comb begin
-        best_cost_w = 36'sd0; best_dir_w = 3'd0;
-        for (int d = 0; d < 8; d++) if (cost_r[d] > best_cost_w) begin best_cost_w = cost_r[d]; best_dir_w = 3'(d); end
-        var_w = 32'((best_cost_w - cost_r[(best_dir_w + 3'd4) & 3'd7]) >>> 10);
+        logic signed [35:0] wc1 [4], wv1 [4], wc2 [2], wv2 [2], wv3;
+        logic [2:0] wd1 [4], wd2 [2];
+        for (int p = 0; p < 4; p++) begin
+            logic hi;
+            hi = cost_r[p + 4] > cost_r[p];
+            wc1[p] = hi ? cost_r[p + 4] : cost_r[p];
+            wd1[p] = hi ? 3'(p + 4) : 3'(p);
+            wv1[p] = hi ? cost_r[p + 4] - cost_r[p] : cost_r[p] - cost_r[p + 4];
+        end
+        for (int q = 0; q < 2; q++) begin
+            logic t;
+            t = take(wc1[2 * q], wd1[2 * q], wc1[2 * q + 1], wd1[2 * q + 1]);
+            wc2[q] = t ? wc1[2 * q + 1] : wc1[2 * q];
+            wd2[q] = t ? wd1[2 * q + 1] : wd1[2 * q];
+            wv2[q] = t ? wv1[2 * q + 1] : wv1[2 * q];
+        end
+        begin
+            logic t;
+            t = take(wc2[0], wd2[0], wc2[1], wd2[1]);
+            best_cost_w = t ? wc2[1] : wc2[0];
+            best_dir_w  = t ? wd2[1] : wd2[0];
+            wv3         = t ? wv2[1] : wv2[0];
+        end
+        if (!(best_cost_w > 36'sd0)) begin best_cost_w = 36'sd0; best_dir_w = 3'd0; wv3 = 36'sd0 - cost_r[4]; end
+        var_w = 32'(wv3 >>> 10);
     end
     always_ff @(posedge clk) begin
         v1 <= v_in && !rst; v2 <= v1 && !rst; v3 <= v2 && !rst; v_out <= v3 && !rst;
