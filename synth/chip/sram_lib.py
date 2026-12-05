@@ -11,6 +11,7 @@ OpenROAD-flow-scripts (fakeram45: 0.305 ns, fakeram7: 0.218 ns; setup 0.050), no
 the memory paths visible, they do not measure them. No area (memories are reported in bits). With <out.lef>, an
 abstract of each macro too (a 10 x 10 um block, every pin a small rectangle on <layer>), which OpenROAD needs to
 link the netlist; the abstract has no meaning beyond that."""
+import os
 import re
 import sys
 
@@ -27,6 +28,24 @@ def ports(detail):
             out.append(('w', wi, int(m.group(1)), int(m.group(2)))); wi += 1; continue
         raise SystemExit(f'sram_lib.py: port {tok!r} not understood')
     return out
+
+
+def thresholds():
+    """the measurement thresholds of the standard-cell library (env SRAM_LIKE: one of its liberty files), so that a
+    slew crossing between a cell and a macro is not converted: with 20/80 here against Nangate45's 30/70, OpenSTA's
+    conversion compounded from load pin to load pin on the decoder (x1.5 each, slews of 1e19 ns, 2026-12-05)"""
+    v = {}
+    names = [f'{k}_threshold_pct_{e}' for k in ('input', 'output', 'slew_lower', 'slew_upper') for e in ('rise', 'fall')]
+    for line in open(os.environ['SRAM_LIKE'], errors='replace'):
+        m = re.match(r'\s*(\w+)\s*:\s*([0-9.]+)\s*;', line)
+        if m and m.group(1) in names + ['slew_derate_from_library'] and m.group(1) not in v:
+            v[m.group(1)] = m.group(2)
+        if re.match(r'\s*cell\s*\(', line):
+            break
+    missing = [n for n in names if n not in v]
+    if missing:
+        raise SystemExit(f"sram_lib.py: {os.environ['SRAM_LIKE']} lacks {missing}")
+    return ''.join(f'  {k} : {x};\n' for k, x in v.items())
 
 
 def main():
@@ -46,8 +65,7 @@ def main():
     o.write('library (chip_macros) {\n  delay_model : table_lookup;\n  time_unit : "1ns";\n  voltage_unit : "1V";\n'
             '  current_unit : "1mA";\n  capacitive_load_unit (1, pf);\n  pulling_resistance_unit : "1kohm";\n'
             '  leakage_power_unit : "1nW";\n  default_max_transition : 0.5;\n  nom_voltage : 1.1;\n  nom_temperature : 25;\n  nom_process : 1;\n'
-            '  input_threshold_pct_rise : 50;\n  input_threshold_pct_fall : 50;\n  output_threshold_pct_rise : 50;\n  output_threshold_pct_fall : 50;\n'
-            '  slew_lower_threshold_pct_rise : 20;\n  slew_lower_threshold_pct_fall : 20;\n  slew_upper_threshold_pct_rise : 80;\n  slew_upper_threshold_pct_fall : 80;\n')
+            + thresholds())
     for w in sorted(widths):
         o.write(f'  type (b{w}) {{ base_type : array; data_type : bit; bit_width : {w}; bit_from : {w - 1}; bit_to : 0; downto : true; }}\n')
 

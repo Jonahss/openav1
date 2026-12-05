@@ -13,6 +13,9 @@ link_design $::env(RP_TOP)
 set p $::env(RP_PERIOD)
 create_clock -name clk -period $p [get_ports clk]
 if {[llength [get_ports -quiet clk2x]] > 0} { create_clock -name clk2x -period [expr {$p / 2.0}] [get_ports clk2x] }
+# ideal clocks reach every flip-flop with this transition (a clock tree's leaf slew), not with the slew of one
+# input port driving all of them: on the decoder that put the setup lookup off the table (-2.0e37 ns, 2026-12-05)
+set_clock_transition $::env(RP_CLK_SLEW) [all_clocks]
 set ins [list]
 foreach port [all_inputs] { set n [get_full_name $port]; if {$n ne "clk" && $n ne "clk2x"} { lappend ins $port } }
 set_input_delay 0 -clock clk $ins
@@ -27,7 +30,9 @@ set out $::env(RP_OUT)
 set f [open $out/repair_summary.txt w]
 proc line {f what} { puts $f "$what: wns_ns [sta::format_time [sta::worst_slack_cmd max] 3] cells [llength [get_cells -hierarchical *]] area_um2 [format %.1f [expr {[rsz::design_area] * 1e12}]]"; flush $f }
 line $f synth
-repair_design
+# unplaced, plain repair_design can size but not buffer (1,141 fanout violations left on the decoder, an OA21 driving
+# 1,296 flip-flops timed at 5.2 ns in ASAP7): -pre_placement buffers by gain (logical effort) without locations
+repair_design -pre_placement -buffer_gain 4.0
 line $f repair_design
 write_verilog $out/netlist_rd.v
 if {$::env(RP_TIMING) eq "1"} {

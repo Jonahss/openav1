@@ -57,21 +57,21 @@ case "$lib" in
     libs="$L/nangate45/lib/NangateOpenCellLibrary_typical.lib"
     techlef=$L/nangate45/lef/NangateOpenCellLibrary.tech.lef; sclef=$L/nangate45/lef/NangateOpenCellLibrary.macro.mod.lef; layer=metal1
     nand=NAND2_X1; dontuse="TAPCELL_X1 FILLCELL_X1 AOI211_X1 OAI211_X1"; driver=BUF_X1; load=3.898
-    c2q=0.305; setup=0.050; wlm=5K_hvratio_1_1
+    c2q=0.305; setup=0.050; wlm=5K_hvratio_1_1; clkslew=0.05
     : "${clock:=1000}";;
   asap7)
     libs=; for g in AO OA INVBUF SIMPLE; do libs="$libs $(ls $L/asap7/lib/NLDM/asap7sc7p5t_${g}_RVT_TT_nldm_*.lib.gz)"; done
     libs="$libs $L/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib"
     techlef=$L/asap7/lef/asap7_tech_1x_201209.lef; sclef=$L/asap7/lef/asap7sc7p5t_28_R_1x_220121a.lef; layer=M1
     nand=NAND2x1_ASAP7_75t_R; dontuse="*x1p*_ASAP7* *xp*_ASAP7* SDF* ICG*"; driver=BUFx2_ASAP7_75t_R; load=3.898
-    c2q=0.218; setup=0.050; wlm=
+    c2q=0.218; setup=0.050; wlm=; clkslew=0.02
     : "${clock:=400}";;
   sky130)
     libs="$S/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
     techlef=$S/techlef/sky130_fd_sc_hd__nom.tlef; sclef=$S/lef/sky130_fd_sc_hd.lef; layer=met1
     nand=sky130_fd_sc_hd__nand2_1; dontuse="sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 sky130_fd_sc_hd__lpflow_*"
     driver=sky130_fd_sc_hd__buf_1; load=17.65
-    c2q=0.53; setup=0.103; wlm=
+    c2q=0.53; setup=0.103; wlm=; clkslew=0.15
     : "${clock:=4000}";;
   *) echo "chip_synth.sh: --lib is nangate45, asap7 or sky130, not $lib" >&2; exit 2;;
 esac
@@ -96,6 +96,10 @@ mkdir -p "$out/lib"; ulibs=; clibs=
 for f in $libs; do
   b=$(basename "$f" .gz)
   [ -f "$out/lib/$b" ] || case "$f" in *.gz) zcat "$f" > "$out/lib/$b";; *) cp "$f" "$out/lib/$b";; esac
+  # no default wire load: OpenSTA applies a library's default_wire_load silently, so the "pin loads only" report was
+  # not, and on the decoder its extrapolation to fanout-100 nets gave -1e7 ns slacks (2026-12-05); the wire-load
+  # report names its model explicitly (sta.tcl)
+  sed -i '/^[[:space:]]*default_wire_load[[:space:]]*:/d' "$out/lib/$b"
   ulibs="$ulibs $out/lib/$b"; clibs="$clibs /w/lib/$b"
 done
 cp "$techlef" "$out/lib/tech.lef"; cp "$sclef" "$out/lib/cells.lef"
@@ -182,27 +186,28 @@ if [ "$from" = synth ]; then
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   (cd "$out/run/d" && "$tc/yosys" -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
-  python3 "$root/synth/chip/sram_lib.py" "$out/mems.tsv" "$out/macros.lib" "$c2q" "$setup" "$out/macros.lef" "$layer"
   from=repair
 fi
 if [ "$from" = repair ]; then
+  # the macros' liberty and LEF (cheap, so --from repair remakes them with the current sram_lib.py)
+  SRAM_LIKE=$(echo $ulibs | cut -d" " -f1) python3 "$root/synth/chip/sram_lib.py" "$out/mems.tsv" "$out/macros.lib" "$c2q" "$setup" "$out/macros.lef" "$layer"
   echo "repair (OpenROAD) at $period ns"
   rm -f "$out/netlist_rd.v" "$out/netlist_rt.v"
   dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
-    -e RP_NETLIST=/w/netlist.v -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_DONT_USE="$dontuse" -e RP_OUT=/w -e RP_TIMING=$rtiming \
+    -e RP_NETLIST=/w/netlist.v -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w -e RP_TIMING=$rtiming \
     $image openroad -no_init -exit /s/repair.tcl > "$out/repair.log" 2>&1 \
     || { echo "chip_synth.sh: OpenROAD failed, see $out/repair.log" >&2; exit 1; }
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 echo "sta (OpenSTA) on $nl at $period ns"
-dock -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" \
+dock -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \
   -e STA_WLM="$wlm" -e STA_OUT=/w $image sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
   || { echo "chip_synth.sh: OpenSTA failed, see $out/sta.log" >&2; exit 1; }
 if [ $place = 1 ]; then
   [ "$lib" = nangate45 ] || { echo "chip_synth.sh: --place is for nangate45 only" >&2; exit 2; }
   echo "place (OpenROAD) at $period ns"
   dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
-    -e PL_NETLIST=/w/$nl -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_DONT_USE="$dontuse" -e RP_OUT=/w \
+    -e PL_NETLIST=/w/$nl -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w \
     -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
     || { echo "chip_synth.sh: placement failed, see $out/place.log" >&2; exit 1; }
   cat "$out/place_summary.txt"

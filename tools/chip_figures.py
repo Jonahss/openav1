@@ -90,7 +90,9 @@ def main():
             return memo[m]
         d = mods[m]
         t = {'area': 0.0, 'ff': 0, 'sram': 0, 'rom': 0, 'macros': defaultdict(int)}
-        t['area'] = d.get('area', 0.0)
+        # the module's own cells at their liberty areas: stat -json's "area" of a module with submodules already
+        # includes them (dec_host 6,679,767 um2 there against 89,624 of its own cells in stat.txt)
+        t['area'] = sum(n * area[ct.lstrip('\\')] for ct, n in d['num_cells_by_type'].items() if ct.lstrip('\\') in area)
         for ct, n in d['num_cells_by_type'].items():
             k = '\\' + ct if not ct.startswith('\\') else ct
             if k in mods:
@@ -130,6 +132,9 @@ def main():
 
     if every or a.blocks:
         tt = roll(top)
+        ys = st.get('design', {}).get('area')
+        if ys is not None and abs(ys - tt['area']) > 1e-3 * ys:
+            raise SystemExit(f"area roll-up {tt['area']:.0f} um2 differs from yosys's design total {ys:.0f}: stop")
         print(f"# {cfg['target']} ({cfg['top']}) on {cfg['lib']}, commit {cfg['commit']}, clock target {cfg['clock_ps']} ps, "
               f"async macros {cfg.get('async_macros', 'no')}; NAND2 = {cfg['nand2']} {nand} um2")
         print(f"total: logic {tt['area']:.0f} um2 = {tt['area'] / nand / 1e6:.3f} M NAND2-eq, {tt['ff']} flip-flops, "
