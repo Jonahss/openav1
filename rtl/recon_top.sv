@@ -1565,25 +1565,32 @@ module recon_top
                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
-    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [191:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy;
+    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [191:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [11:0] ip_dc;
     logic ft_sel;
     assign ft_sel = (is_dir(mode) && !((t.plane == 2'd0) && bt.use_fi)) ? ((t.plane == 2'd0) ? ft_y : ft_uv) : 1'b0;
     ipred #(.PW(12), .NL(IP_LANES)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
-                           .start(ip_start), .mode, .use_filter_intra(!ii_run && (t.plane == 2'd0) && bt.use_fi), .filter_intra_mode(bt.fi_mode),
+                           .start(ip_start), .mode, .dc_only(is_cfl), .use_filter_intra(!ii_run && (t.plane == 2'd0) && bt.use_fi), .filter_intra_mode(bt.fi_mode),
                            .angle_delta(ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv), .log2w(l2w), .log2h(l2h), .run_off(t.x[3:2]), .bit_depth(hdr.bit_depth),
                            .have_left(have_l), .have_above(have_a), .filter_type(ft_sel), .edge_filter_en(rh.enable_intra_edge_filter),
-                           .above_px, .left_px, .busy(), .done(ip_done),
+                           .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
                            .out_valid(ip_ov), .out_x(ip_ox), .out_y(ip_oy), .out_pix16(ip_pix16), .out_be16(ip_be16));
     // cfl
-    logic cl_lwe, cl_dwe, cl_start, cl_done, cl_ov; logic [9:0] cl_laddr, cl_daddr; logic [11:0] cl_ldata, cl_ddata, cl_pix; logic [4:0] cl_ox, cl_oy;
+    // The luma under the chroma block is read in aligned runs of 16 samples (the residual add's read) and handed to
+    // the block as it arrives; the DC prediction is the predictor's value (dc_only), not read back (K60-174).
+    logic cl_lwe, cl_start, cl_done, cl_ov; logic [191:0] cl_pix16; logic [15:0] cl_be16; logic [4:0] cl_ox, cl_oy;
+    logic        cq_v, cq2_v, cq_dy, cq2_dy, cl_dy, cl_end;      // a luma run read: issued, a cycle on (two-cycle read)
+    logic [4:0]  cq_i, cq2_i;
+    logic [1:0]  cq_k, cq2_k, cl_k, cl_nrun;
     logic [PXW-1:0] lx0, ly0;
     assign lx0 = PXW'(t.x << sub_x); assign ly0 = PXW'(t.y << sub_y);
     logic [6:0] l_av_w, l_av_h;
     assign l_av_w = 7'(max_luma_w - lx0); assign l_av_h = 7'(max_luma_h - ly0);
-    cfl #(.PW(12)) u_cfl (.clk, .rst, .luma_we(cl_lwe), .luma_addr(cl_laddr), .luma_data(cl_ldata), .dc_we(cl_dwe), .dc_addr(cl_daddr), .dc_data(cl_ddata),
+    assign cl_nrun = (7'(tw_px << sub_x) <= 7'd16) ? 2'd0 : 2'((7'(tw_px << sub_x) >> 4) - 7'd1);   // the region's runs of 16, less one
+    cfl #(.PW(12), .EL(4)) u_cfl (.clk, .rst, .luma_we(cl_lwe), .luma_data16(fb_rdata16), .luma_row(cq2_i), .luma_run(cq2_k), .luma_second(cq2_dy),
+                          .luma_off((7'(tw_px << sub_x) < 7'd16) ? lx0[3:2] : 2'd0),
                           .start(cl_start), .log2w(l2w), .log2h(l2h), .sub_x, .sub_y, .alpha((t.plane == 2'd1) ? bt.cfl_u : bt.cfl_v),
-                          .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .luma_avail_h(l_av_h), .busy(), .done(cl_done),
-                          .out_valid(cl_ov), .out_x(cl_ox), .out_y(cl_oy), .out_pix(cl_pix));
+                          .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
+                          .out_valid(cl_ov), .out_x(cl_ox), .out_y(cl_oy), .out_pix16(cl_pix16), .out_be16(cl_be16));
     // quantizer matrix ROM
     logic [16:0] qm_addr; logic [7:0] qm_data;
     qm_rom u_qm (.clk, .addr(qm_addr), .data(qm_data));
@@ -1705,8 +1712,6 @@ module recon_top
     logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [11:0] ep2_val;   // its issue (2026-10-31)
     logic        px_valid;                                 // generic 1-deep read pipeline
     logic [6:0]  px_i, px_j;
-    logic        px2_valid, px_src, px2_src;               // second stage of the CfL loads (two-cycle read); px_src: 1 = the DC (chroma) read
-    logic [6:0]  px2_i, px2_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
     logic [6:0]  pci, pcj;
     logic        p2_valid; logic [6:0] p2ci;               // the add pipeline's extra stage (two-cycle read)
@@ -1870,14 +1875,32 @@ module recon_top
         add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r;
     end
 
-    logic [PXW-1:0] ip_wx;                                    // the picture x of the predictor's group
+    // the luma row of chroma row ci: the last available row (pair) again below the available luma (the spec's
+    // Min(lumaY, MaxLumaH - (1 << subY)))
+    logic [6:0] cl_ly, cl_ly_lim;
+    always_comb begin
+        cl_ly_lim = l_av_h - (7'd1 << sub_y);
+        cl_ly = 7'(ci << sub_y);
+        if (cl_ly > cl_ly_lim) cl_ly = cl_ly_lim;
+    end
+    logic [PXW-1:0] ip_wx, cl_wx;                             // the picture x of the predictor's group, of CfL's
     assign ip_wx = t.x + PXW'(ip_ox);
+    assign cl_wx = t.x + PXW'(cl_ox);
 `ifndef SYNTHESIS
     // the predictor's group lies in one run of 16: a block narrower than 16 sits at a multiple of its width
     always_ff @(posedge clk)
         if (!rst && rs == R_IP_W && ip_ov && (ip_be16 == 16'd0 || (ip_be16[15] && ip_be16[0] && ip_be16 != 16'hFFFF)
                                               || 32'(ip_wx[3:0]) + 32'($countones(ip_be16)) > 32'd16 || !ip_be16[ip_wx[3:0]]))
             $fatal(1, "recon_top: intra group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", ip_wx, t.x, tw_px, ip_be16);
+`endif
+`ifndef SYNTHESIS
+    // CfL: a group lies in one run of 16, and the luma region starts at a multiple of its width (of 16 if wider)
+    always_ff @(posedge clk) if (!rst) begin
+        if (rs == R_CFL_W && cl_ov && (32'(cl_wx[3:0]) + 32'($countones(cl_be16)) > 32'd16 || !cl_be16[cl_wx[3:0]]))
+            $fatal(1, "recon_top: CfL group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", cl_wx, t.x, tw_px, cl_be16);
+        if (rs == R_CFL_L && ((7'(tw_px << sub_x) >= 7'd16) ? (lx0[3:0] != 4'd0) : (32'(lx0[3:0]) + 32'(tw_px << sub_x) > 32'd16)))
+            $fatal(1, "recon_top: CfL luma region at x %0d, %0d wide, is not in one run of 16 / not aligned", lx0, tw_px << sub_x);
+    end
 `endif
     // ---------------------------------------------------------------- combinational outputs
     always_comb begin
@@ -1898,12 +1921,7 @@ module recon_top
             else edge_data4[l * 12 +: 12] = last_above;
         end
         itx_we = 1'b0; itx_addr = 10'd0; itx_data = '0;
-        cl_lwe = 1'b0; cl_dwe = 1'b0; cl_laddr = 10'd0; cl_ldata = fb_rdata; cl_daddr = 10'd0; cl_ddata = fb_rdata;
-        // CfL loads land two cycles after their read (px2), in R_CFL_L / R_CFL_D / R_CFL_D2 whichever the FSM is in by then
-        if (px2_valid && (rs == R_CFL_L || rs == R_CFL_D || rs == R_CFL_D2)) begin
-            if (!px2_src) begin cl_lwe = 1'b1; cl_laddr = {px2_i[4:0], px2_j[4:0]}; end
-            else begin cl_dwe = 1'b1; cl_daddr = {px2_i[4:0], px2_j[4:0]}; end
-        end
+        cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
         res_addr = 12'({p2ci[5:0], 6'd0}); res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
         q_addr = (10'(sc_ci) << tw_cl2) + 10'(sc_cj);    // registered read in coef_rd: data lands the next cycle
@@ -1931,15 +1949,14 @@ module recon_top
             R_IP_W: if (ip_ov) begin
                 fb16_we = 1'b1; fb16_x = FBX'({ip_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(ip_oy)); fb16_wdata = ip_pix16; fb16_be = ip_be16;
             end
-            R_CFL_L: begin
-                // read luma (plane 0) at (lx0 + cj, ly0 + ci); write the previously read pixel into cfl
-                fb_plane = 2'd0;
-                if (ci < 7'(th_px << sub_y)) begin fb_re = 1'b1; fb_x = FBX'(lx0 + PXW'(cj)); fb_y = FBY'(ly0 + PXW'(ci)); end
+            R_CFL_L: if (!cl_end) begin
+                // the luma (plane 0) under chroma row ci: run cl_k of the region, the upper or the lower row of the pair
+                fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
+                fb_x = FBX'({lx0[PXW-1:4], 4'd0}) + FBX'({cl_k, 4'd0}); fb_y = FBY'(ly0 + PXW'(cl_ly) + PXW'(cl_dy));
             end
-            R_CFL_D: begin
-                if (ci < 7'(th_px)) begin fb_re = 1'b1; fb_x = FBX'(t.x + PXW'(cj)); fb_y = FBY'(t.y + PXW'(ci)); end
+            R_CFL_W: if (cl_ov) begin
+                fb16_we = 1'b1; fb16_x = FBX'({cl_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(cl_oy)); fb16_wdata = cl_pix16; fb16_be = cl_be16;
             end
-            R_CFL_W: if (cl_ov) begin fb2_we = 1'b1; fb2_x = FBX'(t.x + PXW'(cl_ox)); fb2_y = FBY'(t.y + PXW'(cl_oy)); fb2_wdata = cl_pix; end
             // dequant: one coefficient per clock (address (ci, cj) out, the previous position's data in)
             R_DQ, R_DQ_LAST, R_DQ_LAST2, R_ITX_START: if (dq_v3) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
@@ -1983,13 +2000,13 @@ module recon_top
     // way (fixed in B_MC_PL). Fatal, so a twin or the nightly fails on the first collision whatever the pixels do.
     logic [4:0] pc_fb4; logic [1:0] pc_fb2; logic [5:0] pc_fb;
     always_comb begin
-        pc_fb4 = {(rs == R_IP_W) && ip_ov,
+        pc_fb4 = {((rs == R_IP_W) && ip_ov) || ((rs == R_CFL_W) && cl_ov),
                   (rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2 || rs == R_ADD_LAST3 || rs == R_ADD_LAST4) && a_valid,
                   mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l),
                   ob_wr_v, mb_b_v};
-        pc_fb2 = {(rs == R_PAL || rs == R_PAL_LAST) && px_valid, (rs == R_CFL_W) && cl_ov};
+        pc_fb2 = {(rs == R_PAL || rs == R_PAL_LAST) && px_valid, 1'b0};
         pc_fb  = {(rs == R_EDGE) && ((ek < n_above) ? (have_a_r || have_l_r) : (ek <= n_edges && !e_const)),
-                  (rs == R_CFL_L) && (ci < 7'(th_px << sub_y)), (rs == R_CFL_D) && (ci < 7'(th_px)), rs == R_ADD,
+                  (rs == R_CFL_L) && !cl_end, 1'b0, rs == R_ADD,
                   ff_fb_re, ob_rd_v};
     end
     always_ff @(posedge clk) if (!rst) begin
@@ -2028,9 +2045,9 @@ module recon_top
         tx_ack <= 1'b0; itx_start <= 1'b0; ip_start <= 1'b0; cl_start <= 1'b0; mi_tx_we <= 1'b0; ii_done <= 1'b0;
         ep2_valid <= ep_valid && !rst; ep2_const <= ep_const; ep2_grp <= ep_grp; ep2_rep <= ep_rep;   // second stages (two-cycle read)
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
-        px2_valid <= px_valid && !rst; px2_i <= px_i; px2_j <= px_j; px2_src <= px_src;
+        cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
-            rs <= R_IDLE; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0;
+            rs <= R_IDLE; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0;
             bdf_wr <= '0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2046,6 +2063,7 @@ module recon_top
                 end
                 R_SETUP: begin
                     ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0; ek <= 9'd0; ep_valid <= 1'b0;
+                    cl_k <= 2'd0; cl_dy <= 1'b0; cl_end <= 1'b0;
                     n_edges <= 2 * (9'(tw_px) + 9'(th_px));
                     above_lim_r <= above_lim; left_lim_r <= left_lim;
                     if (ii_run) rs <= R_EDGE;                           // inter-intra: the intra prediction of the block
@@ -2086,25 +2104,25 @@ module recon_top
                     else rs <= is_cfl ? R_CFL_L : R_RESID;
                 end
                 // ---- CfL: load the luma region, then the DC prediction, run, write back
+                // (R_CFL_D / R_CFL_D2, the DC prediction read back a sample a clock, are not entered since K60-174; the
+                // names stay because the host reads the state counters by index)
                 R_CFL_L: begin
-                    px_valid <= (ci < 7'(th_px << sub_y)); px_i <= ci; px_j <= cj; px_src <= 1'b0;
-                    if (ci < 7'(th_px << sub_y)) begin
-                        if (cj + 7'd1 < 7'(tw_px << sub_x)) cj <= cj + 7'd1;
-                        else begin cj <= 7'd0; ci <= ci + 7'd1; end
-                    end else begin
-                        ci <= 7'd0; cj <= 7'd0; rs <= R_CFL_D;
+                    cq_v <= !cl_end; cq_i <= ci[4:0]; cq_k <= cl_k; cq_dy <= cl_dy;
+                    if (!cl_end) begin
+                        if (sub_y && !cl_dy) cl_dy <= 1'b1;
+                        else begin
+                            cl_dy <= 1'b0;
+                            if (cl_k != cl_nrun) cl_k <= cl_k + 2'd1;
+                            else begin
+                                cl_k <= 2'd0;
+                                if (ci + 7'd1 < th_px) ci <= ci + 7'd1;
+                                else cl_end <= 1'b1;
+                            end
+                        end
+                    end else if (!cq_v && !cq2_v) begin                  // the last run has been handed over
+                        cl_start <= 1'b1; cl_end <= 1'b0; ci <= 7'd0; rs <= R_CFL_W;
                     end
                 end
-                R_CFL_D: begin
-                    px_valid <= (ci < 7'(th_px)); px_i <= ci; px_j <= cj; px_src <= 1'b1;
-                    if (ci < 7'(th_px)) begin
-                        if (cj + 7'd1 < tw_px) cj <= cj + 7'd1;
-                        else begin cj <= 7'd0; ci <= ci + 7'd1; end
-                    end else begin
-                        rs <= R_CFL_D2;                                   // the last DC read lands in R_CFL_D2 (two-cycle read)
-                    end
-                end
-                R_CFL_D2: begin cl_start <= 1'b1; rs <= R_CFL_W; end
                 R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= R_RESID; end
                 // ---- residual
                 R_RESID: begin                           // itx coefficient array cleared this cycle (itx_clr)

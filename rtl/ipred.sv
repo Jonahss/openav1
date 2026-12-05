@@ -14,6 +14,7 @@
 //      wide (a lane's two above-row reads); 4 for filter-intra (one 4x2 patch per two clocks, as before).
 // R_IP_W of recon_top = 5 + setup + rows * ceil(w / group): start seen, start register, S_SETUP, the pixels,
 // S_DRAIN (done is raised with the last group). setup: DC with an edge 1; a directional mode's edge passes as before.
+// With dc_only (a CfL block's DC) there are no pixels: the value is on dc_out when done is raised.
 //
 // Edge storage: A[] = AboveRow, L[] = LeftCol, indexed -2 .. 257 (index -1 holds the top-left
 // sample of that side, exactly like the spec's two arrays; upsampling may rewrite it).
@@ -36,6 +37,7 @@ module ipred #(
     // ---- parameters (sampled at start) ----
     input  logic          start,
     input  logic [3:0]    mode,             // DC_PRED=0 .. PAETH_PRED=12 (spec order)
+    input  logic          dc_only,          // with DC_PRED: form the DC value (dc_out) and emit no pixels (a CfL block's DC, K60-174)
     input  logic          use_filter_intra,
     input  logic [2:0]    filter_intra_mode,
     input  logic signed [2:0] angle_delta,  // -3..3
@@ -51,6 +53,7 @@ module ipred #(
     input  logic [6:0]    left_px,          // Min(h, maxY - y + 1)
     output logic          busy,
     output logic          done,
+    output logic [PW-1:0] dc_out,           // the DC value of the last DC_PRED block (valid from its done)
 
     // ---- prediction output stream ----
     output logic          out_valid,
@@ -170,7 +173,7 @@ module ipred #(
 
     // ------------------------------------------------------------------ latched parameters
     logic [3:0]  l_mode;
-    logic        l_fi;
+    logic        l_fi, l_dconly;
     logic [2:0]  l_fimode;
     logic [2:0]  l_log2w, l_log2h;
     logic [6:0]  w, h;
@@ -414,6 +417,7 @@ module ipred #(
     end
     logic [19:0]   dc_sum;
     logic [PW-1:0] dc_val;
+    assign dc_out = dc_val;
     // Both edges: (sum + (w+h)/2) / (w+h). With m = min(w, h), w+h = m * {2, 3, 5} (ratios 1:1, 2:1, 4:1), so
     // the division is a shift by log2 m followed by an exact division by 2, 3 or 5, done as a multiply by a
     // scaled reciprocal (exact for all x < 65536; x < 20480 here). The general 20-bit division by one of the
@@ -791,7 +795,7 @@ module ipred #(
                     endcase
                 end
                 if (start_q) begin
-                    l_mode <= mode; l_fi <= use_filter_intra; l_fimode <= filter_intra_mode;
+                    l_mode <= mode; l_fi <= use_filter_intra; l_dconly <= dc_only; l_fimode <= filter_intra_mode;
                     l_log2w <= log2w; l_log2h <= log2h;
                     w <= 7'd1 << log2w; h <= 7'd1 << log2h;
                     wh <= 8'(7'd1 << log2w) + 8'(7'd1 << log2h);
@@ -817,7 +821,7 @@ module ipred #(
                 if (is_dir) begin
                     state <= (l_efe && p_angle != 90 && p_angle != 180) ? S_CORNER : S_PIX;
                 end else if (!l_fi && l_mode == DC_PRED) begin
-                    if (!l_hl && !l_ha) begin dc_val <= PW'(1 << (l_bd - 1)); state <= S_PIX; end
+                    if (!l_hl && !l_ha) begin dc_val <= PW'(1 << (l_bd - 1)); state <= l_dconly ? S_DRAIN : S_PIX; end
                     else state <= S_DC;
                 end else state <= S_PIX;
             end
@@ -905,7 +909,7 @@ module ipred #(
                 if (l_hl && l_ha) dc_val <= dc_both;
                 else if (l_hl)    dc_val <= PW'((dc_sum + 20'(h >> 1)) >> l_log2h);
                 else              dc_val <= PW'((dc_sum + 20'(w >> 1)) >> l_log2w);
-                state <= S_PIX;
+                state <= l_dconly ? S_DRAIN : S_PIX;
             end
             S_PIX: begin
                 if (first_of_patch) begin                           // filter-intra, even row: products this cycle

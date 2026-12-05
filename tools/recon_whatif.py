@@ -63,6 +63,10 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  group loading while the one before is in the engine and the one before that is stored: a group
                  every max(ceil(G / k), 2 + L) clocks after the first (G rows a group), not G + 2 + L + G
   "itx_dc_only": clocks of R_ITX_W for blocks with eob = 1 (a fixed cost; today itx2d + 2)
+  "cfl_el":      K60-174's CfL with this many pixels a clock out (4 or 8): the luma read in runs of 16 and subsampled
+                 as it arrives, R_CFL_L = h * max(1, (w << ssx) / 16) * (1 + ssy) + 3; the DC taken from the
+                 predictor as a value (no R_CFL_D / R_CFL_D2, and the block's R_IP_W has no pixel clocks);
+                 R_CFL_W = h * ceil(w / el) + 5
   K60-135 (docs/itx-fast.md), all optional:
   "itx_pipe":    true: the engine pass with the loader, the engine and the store side by side: a pass of m groups
                  (sizes s_0 .. s_m-1, all but the last 64 / N) costs
@@ -160,7 +164,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fixed", "ip_dc_setup"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fixed", "ip_dc_setup", "cfl_el"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -258,7 +262,7 @@ def itx_block(blk, rules, parts=False):
     return p if parts else sum(p.values())
 
 
-def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules):
+def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules, dc_only=None):
     """R_IP_W of an intra-predicted transform block (arrays or scalars): the rule tb/test_ipred.py holds rtl/ipred.sv to"""
     w = np.asarray(w); h = np.asarray(h); mode = np.asarray(mode); fi = np.asarray(fi); ha = np.asarray(ha); hl = np.asarray(hl)
     pang = np.asarray(pang); ft = np.asarray(ft); apx = np.asarray(apx); lpx = np.asarray(lpx); efe = np.asarray(efe)
@@ -290,7 +294,20 @@ def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules):
         const = (isdc | (isdir & (pang == 180)))
         cpix = h if cpx == "row" else -(-w // int(cpx)) * h
         pix = np.where(const, np.minimum(cpix, pix), pix)
+    if dc_only is not None:                               # a CfL block's DC: the value alone, no pixels (K60-174)
+        pix = np.where(np.asarray(dc_only), 0, pix)
     return rules.get("ip_fixed", 6) + setup + pix
+
+
+def cfl_clocks(w, h, ssx, ssy, rules):
+    """the CfL states of a chroma transform block (arrays or scalars): the rule tb/test_cfl.py holds rtl/cfl.sv to"""
+    w = np.asarray(w); h = np.asarray(h); ssx = np.asarray(ssx); ssy = np.asarray(ssy)
+    el = rules.get("cfl_el")
+    if el is None:                                        # until K60-174: a sample a clock, four passes
+        return {"R_CFL_L": (h << ssy) * (w << ssx) + 1, "R_CFL_D": w * h + 1, "R_CFL_D2": 0 * w + 1, "R_CFL_W": 2 * w * h + 3}
+    lw = w << ssx
+    return {"R_CFL_L": h * np.maximum(1, lw // 16) * (1 + ssy) + 3, "R_CFL_D": 0 * w, "R_CFL_D2": 0 * w,
+            "R_CFL_W": h * -(-w // int(el)) + 5}
 
 
 def block_costs(blk, meta, rules):
@@ -311,12 +328,11 @@ def block_costs(blk, meta, rules):
 
     # ---- ipred
     c["R_IP_W"] = np.where(pred, ip_w_clocks(w, h, blk["mode"], blk["fi"] == 1, blk["ha"] == 1, blk["hl"] == 1, blk["pang"],
-                                             blk["ft"], blk["apx"], blk["lpx"], meta["efe_blk"] == 1, rules), 0).astype(float)
+                                             blk["ft"], blk["apx"], blk["lpx"], meta["efe_blk"] == 1, rules,
+                                             dc_only=cfl if rules.get("cfl_el") is not None else None), 0).astype(float)
     ssx, ssy = meta["ssx_blk"], meta["ssy_blk"]
-    c["R_CFL_L"] = np.where(cfl, (h << ssy) * (w << ssx) + 1, 0).astype(float)
-    c["R_CFL_D"] = np.where(cfl, w * h + 1, 0).astype(float)
-    c["R_CFL_D2"] = cfl.astype(float)
-    c["R_CFL_W"] = np.where(cfl, 2 * w * h + 3, 0).astype(float)
+    for k, v in cfl_clocks(w, h, ssx, ssy, rules).items():
+        c[k] = np.where(cfl, v, 0).astype(float)
     for k in ("R_CFL_L", "R_CFL_D", "R_CFL_W"):          # cfl_scale: a sensitivity, not a design (2026-12-04, task 622)
         c[k] = c[k] * rules.get("cfl_scale", 1.0)
 

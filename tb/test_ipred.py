@@ -49,7 +49,7 @@ async def load_edges(dut, above, left, tl, grp):
     await Timer(1, "ns")
 
 
-async def run_block(dut, w, h, roff):
+async def run_block(dut, w, h, roff, dc_only):
     dut.start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
@@ -71,12 +71,15 @@ async def run_block(dut, w, h, roff):
                 assert got[y][x + l] is None, f"pixel ({x + l},{y}) written twice"
                 got[y][x + l] = (v16 >> ((lo + l) * 12)) & 0xFFF
             n += cnt
+            assert not dc_only, "a pixel group from a dc_only block"
             assert int(dut.done.value) == (n == w * h), "done is raised with the last group and only then"
         if int(dut.done.value):
             break
         await Timer(1, "ns")
         assert cycles < 20000, "no done"
     await Timer(1, "ns")
+    if dc_only:                                     # the value on dc_out stands for the whole block
+        return [[int(dut.dc_out.value)] * w for _ in range(h)], cycles
     assert n == w * h, f"got {n} pixels, expected {w*h}"
     return got, cycles
 
@@ -117,13 +120,14 @@ def gen_case(rng):
         above = [(1 << (bd - 1)) - 1] * (w + h); left = [(1 << (bd - 1)) + 1] * (w + h); tl = 1 << (bd - 1)
     ft = rng.randint(0, 1)
     efe = rng.choice([1, 1, 1, 0])
+    dc_only = int(mode == 0 and not use_fi and rng.random() < 0.3)      # a CfL block's DC: the value alone
     roff = rng.randrange(0, 4, w // 4) if w < 16 else 0     # the block's x in its run of 16: a multiple of its width
     grp = rng.random() < 0.5
     apx = rng.choice([w, w, w, max(4, w - 4 * rng.randint(1, w // 4))])
     lpx = rng.choice([h, h, h, max(4, h - 4 * rng.randint(1, h // 4))])
     return dict(log2w=log2w, log2h=log2h, w=w, h=h, bd=bd, above=above, left=left, tl=tl, use_fi=use_fi,
                 mode=mode, delta=delta, fimode=fimode, have_left=have_left, have_above=have_above,
-                ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, grp=grp)
+                ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, grp=grp, dc_only=dc_only)
 
 
 @cocotb.test()
@@ -150,18 +154,18 @@ async def fuzz_vs_model(dut):
         params = dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"],
                       angle_delta=c["delta"] & 7, log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"],
                       have_left=c["have_left"], have_above=c["have_above"], filter_type=c["ft"],
-                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"])
+                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"])
         for k, v in params.items():                # before the edges: the block sums the DC edges as they are written
             getattr(dut, k).value = v
         await load_edges(dut, c["above"], c["left"], c["tl"], c["grp"])
-        got, cycles = await run_block(dut, c["w"], c["h"], c["roff"])
+        got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         # R_IP_W counts the clock recon_top's start is seen in and the clock done is seen in; the loop above counts
         # from the start register to the done pulse: two fewer
         pang = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) else 0
         rule = int(rw.ip_w_clocks(c["w"], c["h"], c["mode"], bool(c["use_fi"]), bool(c["have_above"]), bool(c["have_left"]), pang,
-                                  c["ft"], c["apx"], c["lpx"], bool(c["efe"]), RULES)[0])
+                                  c["ft"], c["apx"], c["lpx"], bool(c["efe"]), RULES, dc_only=bool(c["dc_only"]))[0])
         clocks += rule
-        tag = "fi%d" % c["fimode"] if c["use_fi"] else ("m%d/%+d" % (c["mode"], c["delta"]) if im.is_directional(c["mode"]) else "m%d" % c["mode"])
+        tag = "dc_only" if c["dc_only"] else "fi%d" % c["fimode"] if c["use_fi"] else ("m%d/%+d" % (c["mode"], c["delta"]) if im.is_directional(c["mode"]) else "m%d" % c["mode"])
         if got != exp:
             bad = [(i, j, got[i][j], exp[i][j]) for i in range(c["h"]) for j in range(c["w"]) if got[i][j] != exp[i][j]]
             raise AssertionError(f"case {it} {tag} {c['w']}x{c['h']} bd{c['bd']} hl{c['have_left']} ha{c['have_above']} "

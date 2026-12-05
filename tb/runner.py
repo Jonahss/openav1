@@ -94,6 +94,8 @@ if top in ("dec_top", "dec_host", "recon_top", "itx2d") and os.environ.get("ITX_
 # IP_LANES=8: the intra predictor with eight pixel lanes (rtl/ipred.sv NL; 4 without it; docs/intra-throughput.md, K60-172)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("IP_LANES"):
     params["IP_LANES"] = int(os.environ["IP_LANES"])
+if top == "cfl" and os.environ.get("CFL_LANES"):                # pixels a clock out of the CfL block (rtl/cfl.sv EL, K60-174)
+    params["EL"] = int(os.environ["CFL_LANES"])
 if top == "ipred" and os.environ.get("IP_LANES"):
     params["NL"] = int(os.environ["IP_LANES"])
 # ITX_TW=N: the transform benches at the decoder's word width (recon_top builds itx2d with TW = 22; the benches read ITX_TW too)
@@ -118,7 +120,7 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
                               + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
-                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else ""))
+                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)
