@@ -1297,9 +1297,7 @@ module recon_top
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
-                    logic [19:0] v;
-                    v = 20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l];
-                    ob_b_pix[l*12 +: 12] <= v[17:6];
+                    ob_b_pix[l*12 +: 12] <= 12'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l]) >> 6);
                 end
             end
         end
