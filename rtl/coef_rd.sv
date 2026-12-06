@@ -68,9 +68,9 @@ module coef_rd
 
     // ---------------------------------------------------------------- state
     typedef enum logic [4:0] {
-        S_IDLE, A_W, B_EOBPT, B_EOBPT_W, B_EXTRA_W, B_XBIT, B_XBIT_W,
+        S_IDLE, A_W, B_EOBPT, B_EOBPT_W, B_EXTRA_W, B_XBIT_W,
         L_SCAN, L_POS, L_POS2, L_CTX, L_BASE_W, L_BR, L_BR_W, L_STORE,
-        P_SCAN, P_POS, P_POS2, P_CHK, P_SIGN_W, P_GLEN, P_GLEN_W, P_GDATA, P_GDATA_W, P_STORE, S_DONE
+        P_SCAN, P_POS, P_POS2, P_CHK, P_SIGN_W, P_GLEN_W, P_GDATA_W, P_STORE, S_DONE
     } st_t;
     st_t st;
     always_ff @(posedge clk)
@@ -95,25 +95,6 @@ module coef_rd
     end
 
     logic [10:0] eob, c;                     // eob 0..1024; c: coefficient index
-`ifndef SYNTHESIS
-    // the kind of symbol requested in this clock (simulation profiling, K60-186: tile_syntax's entropy profile reads it
-    // through the hierarchy): 0 all_zero, 1 eob_pt, 2 eob_extra, 3 eob bit, 4 base (eob coefficient), 5 base, 6 range,
-    // 7 dc_sign, 8 sign, 9 Golomb length bit, 10 Golomb data bit
-    logic [3:0] prof_cls;
-    always_comb begin
-        case (st)
-            B_EOBPT:   prof_cls = 4'd1;
-            B_EOBPT_W: prof_cls = 4'd2;
-            B_XBIT:    prof_cls = 4'd3;
-            L_CTX:     prof_cls = (c == eob - 11'd1) ? 4'd4 : 4'd5;
-            L_BR:      prof_cls = 4'd6;
-            P_CHK:     prof_cls = (c == 11'd0) ? 4'd7 : 4'd8;
-            P_GLEN:    prof_cls = 4'd9;
-            P_GDATA:   prof_cls = 4'd10;
-            default:   prof_cls = 4'd0;
-        endcase
-    end
-`endif
     logic [3:0]  eob_pt;
     logic [3:0]  xbit_i;                     // eob_extra_bit loop index
     logic [9:0]  pos;
@@ -144,9 +125,10 @@ module coef_rd
     //   u_nzl  the read side: the row word of q_addr, with the row-valid bit and q_addr[4:0] registered beside it
     //          and the bit picked behind the memory; q_nz is what the register behind the unregistered read held.
     //          A read of the word being written in that clock takes the OLD word (COLLIDE = 1).
-    //   u_nzm  the set's own row word, read in the clock before P_STORE: pos and w_slot stand from P_CHK on and
-    //          P_STORE never follows P_STORE, so no write falls between that read and the merge (no bypass), and
-    //          with no read in P_STORE itself this copy never reads and writes one word in a clock (COLLIDE = 0).
+    //   u_nzm  the set's own row word, read in the clock before the store (P_STORE, or the clock the sign arrives:
+    //          fin): pos and w_slot stand for a whole visit, a visit is at least two clocks and stores in its last,
+    //          so no write falls between that read and the merge (no bypass), and with no read in the clock of a
+    //          store this copy never reads and writes one word in a clock (COLLIDE = 0).
     logic [31:0] nzl_q;
     logic        q_ok;
     logic [4:0]  q_bit;
@@ -164,19 +146,28 @@ module coef_rd
     // with the coefficient that follows it in the pass (c - 1 in the level pass, c + 1 in the sign pass), so its
     // position is at the ROM output when c is finished and the next coefficient starts without the two lookup
     // cycles. In the level pass every visit takes at least three cycles, so the address is simply c - 1 from the
-    // registered c. In the sign pass a zero coefficient is a single cycle and the address follows c_nx, the
-    // coefficient worked on in the next cycle. Only the first coefficient of each pass goes through L_POS / P_POS
+    // registered c. In the sign pass a zero coefficient is a single cycle and a coefficient without a Golomb part is
+    // finished in the clock its sign arrives (fin), so the address follows c_nx, the coefficient worked on in the next
+    // cycle. Only the first coefficient of each pass goes through L_POS / P_POS
     // (address c) and L_POS2 / P_POS2. sidx_q is the index the ROM output belongs to (the
     // arithmetic Mrow / Mcol scans are computed from it).
     logic        in_l, pz, p_last;
     logic [3:0]  lv;                         // the level at pos, read with it (sign pass: every position there is written)
     logic [10:0] c_nx, sidx, sidx_q;
+    // Sign pass, a coefficient without a Golomb part (level under 15): stored in the clock its sign arrives, with the
+    // sign straight from the sequencer, and the next coefficient's sign requested in that same clock when it has one
+    // (K60-186; until then P_STORE and P_CHK, two clocks more). nx_pz: the coefficient after c is zero. The ROM output
+    // is that coefficient's position from the second clock of c's visit on (the ROM was addressed with c + 1 in the
+    // first) and the sign arrives in the third at the earliest, so the level read through it a clock earlier is the
+    // one; the level map does not change in the sign pass.
+    logic        fin, nx_pz;
     always_comb begin
         in_l   = (st == L_SCAN || st == L_POS || st == L_POS2 || st == L_CTX || st == L_BASE_W || st == L_BR ||
                   st == L_BR_W || st == L_STORE);
         p_last = (c + 11'd1 == eob);
+        fin    = (st == P_SIGN_W) && sq_done && (lv != 4'd15);
         c_nx   = c;
-        if ((st == P_STORE || (st == P_CHK && pz)) && !p_last) c_nx = c + 11'd1;
+        if ((st == P_STORE || fin || (st == P_CHK && pz)) && !p_last) c_nx = c + 11'd1;
         if (st == L_POS || st == P_POS) sidx = c;
         else if (in_l) sidx = (c == 11'd0) ? 11'd0 : c - 11'd1;    // registered c: a level-pass visit is >= 3 cycles
         else sidx = (c_nx + 11'd1 >= eob) ? c_nx : c_nx + 11'd1;
@@ -193,6 +184,27 @@ module coef_rd
         endcase
         if (tx_type == 4'd9) pos_now = scan_data;                                       // IDTX: default scan
     end
+    always_ff @(posedge clk) nx_pz <= (lev[pos_now] == 4'd0);
+`ifndef SYNTHESIS
+    // the kind of symbol requested in this clock (simulation profiling, K60-186: tile_syntax's entropy profile reads it
+    // through the hierarchy): 0 all_zero, 1 eob_pt, 2 eob_extra, 3 eob bit, 4 base (eob coefficient), 5 base, 6 range,
+    // 7 dc_sign, 8 sign, 9 Golomb length bit, 10 Golomb data bit
+    logic [3:0] prof_cls;
+    always_comb begin
+        case (st)
+            B_EOBPT:   prof_cls = 4'd1;
+            B_EOBPT_W: prof_cls = 4'd2;
+            B_EXTRA_W, B_XBIT_W: prof_cls = 4'd3;
+            L_CTX:     prof_cls = (c == eob - 11'd1) ? 4'd4 : 4'd5;
+            L_BR:      prof_cls = 4'd6;
+            P_CHK:     prof_cls = (c == 11'd0) ? 4'd7 : 4'd8;
+            P_SIGN_W:  prof_cls = (lv == 4'd15) ? 4'd9 : 4'd8;
+            P_GLEN_W:  prof_cls = sq_sym[0] ? 4'd10 : 4'd9;
+            P_GDATA_W: prof_cls = 4'd10;
+            default:   prof_cls = 4'd0;
+        endcase
+    end
+`endif
 
     // ---------------------------------------------------------------- context engine (combinational on lev)
     // Sig_Ref_Diff_Offset[cls][0..4] and Mag_Ref_Offset_With_Tx_Class[cls][0..2] (the first 3 sig offsets
@@ -295,12 +307,21 @@ module coef_rd
         case (st)
             S_IDLE:  if (start_a) begin sq_go = 1'b1; sq_addr = a_txb_skip; sq_n = 4'd1; end
             B_EOBPT: begin sq_go = 1'b1; sq_addr = a_eob_pt; sq_n = n_eob_pt; end
-            B_XBIT:  begin sq_go = 1'b1; sq_kind = 2'd2; end
             L_CTX:   begin sq_go = 1'b1; sq_addr = (c == eob - 11'd1) ? a_base_eob : a_base; sq_n = (c == eob - 11'd1) ? 4'd2 : 4'd3; end
             L_BR:    begin sq_go = 1'b1; sq_addr = a_br; sq_n = 4'd3; end
             P_CHK:   if (!pz) begin sq_go = 1'b1; if (c == 11'd0) begin sq_addr = a_dc_sign; sq_n = 4'd1; end else sq_kind = 2'd2; end
-            P_GLEN:  begin sq_go = 1'b1; sq_kind = 2'd2; end
-            P_GDATA: begin sq_go = 1'b1; sq_kind = 2'd2; end
+            default: ;
+        endcase
+        // Equiprobable bits are requested in the clock the symbol before them arrives (K60-186; each had a request
+        // state of its own, one clock more a bit): the eob bits behind eob_extra and behind each other, the first
+        // Golomb length bit behind the sign, the length and data bits behind each other, and the sign of the
+        // coefficient after one finished here (never coefficient 0, so never dc_sign).
+        if (sq_done) case (st)
+            B_EXTRA_W: if (eob_pt - 4'd2 > 4'd1) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            B_XBIT_W:  if (xbit_i + 4'd1 < eob_pt - 4'd2) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            P_SIGN_W:  if (lv == 4'd15 || (!p_last && !nx_pz)) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            P_GLEN_W:  if (sq_sym[0] ? (glen >= 6'd2) : (glen < 6'd32)) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            P_GDATA_W: if (gi != 6'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
             default: ;
         endcase
         // eob_extra: issued from B_EOBPT_W on the response (see FSM); modelled as its own request cycle below
@@ -322,6 +343,8 @@ module coef_rd
     always_comb val20 = (lv == 4'd15) ? 20'(gx + 32'd14) : 20'(lv);
     logic [6:0] cul_sum;
     always_comb cul_sum = 7'(cul) + 7'(val20 > 20'd63 ? 20'd63 : val20);
+    logic sign_w;                            // the sign of the coefficient being stored
+    always_comb sign_w = fin ? sq_sym[0] : sign;
 
     always_ff @(posedge clk) begin
         done_a <= 1'b0; done_b <= 1'b0;
@@ -354,14 +377,13 @@ module coef_rd
                 B_EXTRA_W: if (sq_done) begin
                     if (sq_sym[0]) eob <= eob + (11'd1 << (eob_pt - 4'd3));
                     xbit_i <= 4'd1;
-                    st <= (eob_pt - 4'd2 > 4'd1) ? B_XBIT : L_SCAN;         // bits for i in 1 .. eobPt-3
+                    st <= (eob_pt - 4'd2 > 4'd1) ? B_XBIT_W : L_SCAN;       // bits for i in 1 .. eobPt-3 (the first requested this cycle)
                 end
-                B_XBIT: st <= B_XBIT_W;
                 B_XBIT_W: if (sq_done) begin
                     // eobShift = (eobPt - 2) - 1 - i
                     if (sq_sym[0]) eob <= eob + (11'd1 << (eob_pt - 4'd3 - xbit_i));
                     xbit_i <= xbit_i + 4'd1;
-                    st <= (xbit_i + 4'd1 < eob_pt - 4'd2) ? B_XBIT : L_SCAN;
+                    st <= (xbit_i + 4'd1 < eob_pt - 4'd2) ? B_XBIT_W : L_SCAN;   // the next bit requested this cycle
                 end
                 // ---- level pass, c = eob-1 .. 0  (eob >= 1 here since all_zero == 0)
                 L_SCAN: begin c <= eob - 11'd1; st <= L_POS; end
@@ -403,37 +425,38 @@ module coef_rd
                 end
                 P_SIGN_W: if (sq_done) begin
                     sign <= sq_sym[0];
-                    st <= (lv == 4'd15) ? P_GLEN : P_STORE;
+                    if (lv == 4'd15) begin glen <= 6'd1; st <= P_GLEN_W; end     // the first length bit requested this cycle (glen is 0 here)
+                    else if (p_last) st <= S_DONE;                               // fin: stored below
+                    else begin c <= c + 11'd1; st <= nx_pz ? P_CHK : P_SIGN_W; end   // the next sign requested this cycle
                 end
-                P_GLEN: begin glen <= glen + 6'd1; st <= P_GLEN_W; end
-                P_GLEN_W: if (sq_done) begin
+                P_GLEN_W: if (sq_done) begin                       // glen: the length bits read, this one included
                     if (sq_sym[0]) begin
-                        // length-1 data bits follow (i = length-2 .. 0)
-                        if (glen >= 6'd2) begin gi <= glen - 6'd2; st <= P_GDATA; end
+                        // length-1 data bits follow (i = length-2 .. 0), the first requested this cycle
+                        if (glen >= 6'd2) begin gi <= glen - 6'd2; st <= P_GDATA_W; end
                         else st <= P_STORE;
                     end else if (glen >= 6'd32) begin
                         nonconformant <= 1'b1; st <= P_STORE;
-                    end else st <= P_GLEN;
+                    end else glen <= glen + 6'd1;                  // the next length bit requested this cycle
                 end
-                P_GDATA: st <= P_GDATA_W;
                 P_GDATA_W: if (sq_done) begin
                     gx <= (gx << 1) | 32'(sq_sym[0]);
                     if (gi == 6'd0) st <= P_STORE;
-                    else begin gi <= gi - 6'd1; st <= P_GDATA; end
+                    else gi <= gi - 6'd1;                          // the next data bit requested this cycle
                 end
-                P_STORE: begin
-                    if (lv != 4'd0) begin
-                        quant_mem[{w_slot, pos}] <= sign ? -21'(val20) : 21'(val20);
-                        nz_row_ok[w_slot][pos[9:5]] <= 1'b1;        // the word itself is written through nz_we below
-                        cul <= cul_sum > 7'd63 ? 6'd63 : cul_sum[5:0];
-                        if (pos == 10'd0) dccat <= sign ? 2'd1 : 2'd2;      // from the level before the 20-bit mask (spec 5.11.39): a golomb value of 2^20 wraps to 0 but keeps its category
-                    end
+                P_STORE: begin                                     // a coefficient with a Golomb part: stored below
                     if (p_last) st <= S_DONE;
                     else begin c <= c + 11'd1; st <= P_CHK; end
                 end
                 S_DONE: begin done_b <= 1'b1; st <= S_IDLE; end
                 default: st <= S_IDLE;
             endcase
+            // the coefficient's store: in P_STORE, or in the clock its sign arrives (fin)
+            if ((st == P_STORE || fin) && lv != 4'd0) begin
+                quant_mem[{w_slot, pos}] <= sign_w ? -21'(val20) : 21'(val20);
+                nz_row_ok[w_slot][pos[9:5]] <= 1'b1;        // the word itself is written through nz_we below
+                cul <= cul_sum > 7'd63 ? 6'd63 : cul_sum[5:0];
+                if (pos == 10'd0) dccat <= sign_w ? 2'd1 : 2'd2;      // from the level before the 20-bit mask (spec 5.11.39): a golomb value of 2^20 wraps to 0 but keeps its category
+            end
         end
     end
 
@@ -444,7 +467,7 @@ module coef_rd
     // this block; the values captured during the level pass are never used (P_POS2 captures again before P_CHK).
     always_ff @(posedge clk)
         if (st == L_POS2 || st == P_POS2 || st == L_STORE || (st == L_BASE_W && sq_done && base_lv <= 4'd2) ||
-            ((st == P_STORE || (st == P_CHK && pz)) && !p_last)) begin
+            ((st == P_STORE || fin || (st == P_CHK && pz)) && !p_last)) begin
             pos <= pos_now;
             row <= 5'(pos_now >> bwl);
             col <= 5'(pos_now & ((10'd1 << bwl) - 10'd1));
@@ -456,21 +479,21 @@ module coef_rd
     assign cul_level = cul;
     assign dc_category = dccat;
 
-    // nz row-word write port: mirrors the P_STORE condition above
+    // nz row-word write port: mirrors the store's condition above
     always_comb begin
         nz_wcur  = nzm_q;
-        nz_we    = !rst && (st == P_STORE) && (lv != 4'd0);
+        nz_we    = !rst && (st == P_STORE || fin) && (lv != 4'd0);
         nz_waddr = {w_slot, pos[9:5]};
         nz_wdata = (nz_row_ok[w_slot][pos[9:5]] ? nz_wcur : 32'd0) | (32'd1 << pos[4:0]);
     end
     sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b1)) u_nzl (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(1'b1), .ra({q_slot, q_addr[9:5]}), .rd(nzl_q));
-    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b0)) u_nzm (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(st != P_STORE), .ra(nz_waddr), .rd(nzm_q));
+    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b0)) u_nzm (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(!(st == P_STORE || fin)), .ra(nz_waddr), .rd(nzm_q));
 `ifndef SYNTHESIS
-    // the word merged in P_STORE was read at this address a clock before: w_slot must not move in a block
+    // the word merged at the store was read at this address a clock before: w_slot must not move in a block
     logic [7:0] nzm_ra_q;
     always_ff @(posedge clk) begin
         nzm_ra_q <= nz_waddr;
-        if (nz_we && nzm_ra_q != nz_waddr) $error("coef_rd %m: the nz word's address moved in the clock before P_STORE (%0d to %0d)", nzm_ra_q, nz_waddr);
+        if (nz_we && nzm_ra_q != nz_waddr) $error("coef_rd %m: the nz word's address moved in the clock before the store (%0d to %0d)", nzm_ra_q, nz_waddr);
     end
 `endif
     always_ff @(posedge clk) begin

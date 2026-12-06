@@ -211,7 +211,7 @@ async def reads_beside_writes(dut, ctl, rng):
         we = int(c.nz_we.value)
         pos = int(c.pos.value)
         row_ok = int(c.nz_row_ok[0].value)
-        wa, wd, v, sg = int(c.nz_waddr.value) & 31, int(c.nz_wdata.value), int(c.val20.value), int(c.sign.value)
+        wa, wd, v, sg = int(c.nz_waddr.value) & 31, int(c.nz_wdata.value), int(c.val20.value), int(c.sign_w.value)   # sign_w: the sign of the coefficient stored in this clock
         await Timer(1, "ns")
         if ctl["on"]:
             # the address the coming clock edge takes, with this clock's write (if any) not yet in the shadows
