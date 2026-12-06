@@ -567,7 +567,8 @@ module recon_top
                 if (blk_last_started[p] && pred_done[p] && !(blk_take && (1'(p) == nb_par))) blk_ready_q[p] <= 1'b1;
         end
     end
-    logic [135:0] mb_a_pair;
+    logic [67:0] mb_a_p1;                                    // the A group's second predictions
+    logic signed [17:0] mb_a_d [4];                          // and first - second of each lane, formed with the A register
     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
     logic [3:0]  mb_a_be, mb_b_be;
     logic [47:0] mb_b_pix;
@@ -1372,7 +1373,8 @@ module recon_top
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
             end
             if (mc_out_valid && r_mb_active) begin
-                mb_a_v <= 1'b1; mb_a_pair <= mc_out_pair;
+                mb_a_v <= 1'b1; mb_a_p1 <= mc_out_pair[135:68];
+                for (int l = 0; l < 4; l++) mb_a_d[l] <= 18'(signed'(mc_out_pair[17*l +: 17])) - 18'(signed'(mc_out_pair[68 + 17*l +: 17]));
                 mb_a_x <= {mc_ox[PXW-1:2], 2'b00}; mb_a_y <= r_py + PXW'(mc_out_y); mb_a_be <= mc_out_mask << mc_osh;
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
                 mb_a_dm <= mb_dm;
@@ -1382,11 +1384,13 @@ module recon_top
                 for (int l = 0; l < 4; l++) begin
                     logic [6:0] m;
                     logic signed [23:0] v;
-                    logic signed [16:0] p0, p1;
+                    logic signed [16:0] p1;
                     m = (r_pl == 2'd0 && r_mb_diff) ? mb_a_dm[l] : mb_wm[l];
-                    p0 = signed'(mb_a_pair[17*l +: 17]); p1 = signed'(mb_a_pair[68 + 17*l +: 17]);
-                    // m p0 + (64 - m) p1 as one product: m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum fits)
-                    v = (24'(signed'({1'b0, m})) * (24'(p0) - 24'(p1)) + (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5))) >>> (r_post + 4'd6);
+                    p1 = signed'(mb_a_p1[17*l +: 17]);
+                    // m p0 + (64 - m) p1 as one product: m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum
+                    // fits). The mask value m is the late operand (the mask banks' read data and the 4:2:0 average
+                    // behind it); the difference is formed a clock earlier, with the A register (mb_a_d).
+                    v = (24'(signed'({1'b0, m})) * 24'(mb_a_d[l]) + (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5))) >>> (r_post + 4'd6);
                     mb_b_pix[l*12 +: 12] <= (v < 24'sd0) ? 12'd0 : (v > 24'(pix_max)) ? pix_max : 12'(v);
                 end
             end
