@@ -506,7 +506,8 @@ module recon_top
     logic [5:0]  ob_mlen;                                    // mask length (predH above, predW left)
     logic        ob_rd_v, ob_rd2_v, ob_rd3_v, ob_wr_v;       // read-modify-write pipeline: A (read issued), A2, A3 (data lands: two-cycle read), B (write)
     logic [47:0] ob_a2_pix; logic [PXW-1:0] ob_a2_x, ob_a2_y; logic [3:0] ob_a2_be; logic [6:0] ob_a2_m [4];
-    logic [47:0] ob_a3_pix; logic [PXW-1:0] ob_a3_x, ob_a3_y; logic [3:0] ob_a3_be; logic [6:0] ob_a3_m [4];
+    logic [PXW-1:0] ob_a3_x, ob_a3_y; logic [3:0] ob_a3_be; logic [6:0] ob_a3_m [4];
+    logic [19:0] ob_a3_e [4];                                // (64 - m) a + 32 of the A3 group, formed a clock before the blend
     logic [47:0] ob_a_pix, ob_b_pix;
     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
     logic [3:0]  ob_a_be, ob_b_be;
@@ -1286,16 +1287,17 @@ module recon_top
             ob_rd2_v <= ob_rd_v; ob_a2_pix <= ob_a_pix; ob_a2_x <= ob_a_x; ob_a2_y <= ob_a_y; ob_a2_be <= ob_a_be;
             if (r_ii_active && r_ii_wedge) ob_a2_m <= mb_wm;                                   // the wedge buffer's values for the A group
             else ob_a2_m <= ob_a_m;
-            ob_rd3_v <= ob_rd2_v; ob_a3_pix <= ob_a2_pix; ob_a3_x <= ob_a2_x; ob_a3_y <= ob_a2_y; ob_a3_be <= ob_a2_be; ob_a3_m <= ob_a2_m;
+            ob_rd3_v <= ob_rd2_v; ob_a3_x <= ob_a2_x; ob_a3_y <= ob_a2_y; ob_a3_be <= ob_a2_be; ob_a3_m <= ob_a2_m;
+            // The blend is m f + (64 - m) a + 32 with f the frame memory's read data, which lands late in the A3 clock.
+            // (64 - m) a + 32 needs only the group and its mask, which are registered a clock earlier: it is formed in
+            // the A2 clock (K60-183), and the A3 clock has one product with the late operand and one addition. (It was
+            // both products, their sum and the rounding behind the read data: 2.59 ns in the decoder's Nangate45 run.)
+            for (int l = 0; l < 4; l++) ob_a3_e[l] <= (20'd64 - 20'(ob_a2_m[l])) * 20'(ob_a2_pix[l*12 +: 12]) + 20'd32;
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
-                    // m f + (64 - m) a + 32 as one product and one addition (K60-183): m (f - a) + {a, 32}. It was two
-                    // products, their sum and the rounding in series behind the frame memory's read data.
-                    logic signed [12:0] d;
-                    logic signed [20:0] v;
-                    d = 13'(signed'({1'b0, fb_rdata4[l*12 +: 12]})) - 13'(signed'({1'b0, ob_a3_pix[l*12 +: 12]}));
-                    v = 21'(signed'({1'b0, ob_a3_m[l]})) * 21'(d) + 21'(signed'({1'b0, ob_a3_pix[l*12 +: 12], 6'd32}));
+                    logic [19:0] v;
+                    v = 20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l];
                     ob_b_pix[l*12 +: 12] <= v[17:6];
                 end
             end
