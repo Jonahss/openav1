@@ -50,7 +50,7 @@ F_COMP, F_OBMC, F_LWARP, F_GWARP, F_II, F_MASK, F_CHROMA, F_IBC, F_SKIP, F_CMV, 
 #   skip_y   a run whose vertical phase is 0 fetches and filters h rows, not h + 7
 #   skip_x   a run whose horizontal phase is 0 fetches the unit's own columns: Qh = ceil(ngrp / 4)
 #   hw8      eight patch words a clock (HW8 = 1): Qh = ceil((ngrp + 2) / 8) (with skip_x: ceil(ngrp / 8))
-#   out4     four words a clock out of a direct run
+#   out4     four words a clock out of a direct run of lane A (wide)
 #   hdrain / vdrain   drain clocks of the two passes
 ROW_CLOCKS = 2.45        # clocks a patch row when the fetch, not the writer, is the pace (measured, tb/test_mc_rate.py)
 CANDS = {
@@ -62,6 +62,18 @@ CANDS = {
     "hw8_wxy": dict(hw8=1, skip_y=1, skip_x=1),
     "out4": dict(out4=1),
     "wxy_out4": dict(skip_y=1, skip_x=1, out4=1),
+    # event-model candidates (keys of EV overridden, or rules of frame_events), each on top of what is built (wxy_out4)
+    "built_hw8": dict(skip_y=1, skip_x=1, out4=1, hw8=1),                    # eight patch words a clock (HW8 = 1)
+    "built_ovh": dict(skip_y=1, skip_x=1, out4=1, fix_a=20.0, fix_b=0.0),    # the mode-info writes and set-up states off the block's path
+    "built_nohold": dict(skip_y=1, skip_x=1, out4=1, hold=0),                # lane A's output on a write port of its own: no hold of the vertical side
+    "built_vchase": dict(skip_y=1, skip_x=1, out4=1, vchase=1),              # the vertical pass of a run of one column quad follows its horizontal pass
+    "built_h2": dict(skip_y=1, skip_x=1, out4=1, h2=1),                      # a second fetch engine and horizontal side on lane A (the lists of a compound block overlap)
+    "built_slots3": dict(skip_y=1, skip_x=1, out4=1, slots=3),               # three blocks in flight
+    "built_slots4": dict(skip_y=1, skip_x=1, out4=1, slots=4),
+    "built_slots4_hw8_ovh_nohold": dict(skip_y=1, skip_x=1, out4=1, slots=4, hw8=1, fix_a=20.0, fix_b=0.0, hold=0),
+    # bounds: one term of the chain removed at a time (not designs)
+    "b_nofix": dict(fix_a=0.0, fix_b=0.0, issue=0.0), "b_nosyn": dict(lsyn=0.0), "b_nolat": dict(lat=0.0), "b_pace1": dict(row_clocks=1.0),
+    "b_slots99": dict(slots=99), "b_nohold": dict(hold=0), "b_notail": dict(notail=1), "b_noH": dict(noh=1),                    # the first row of a patch 13 clocks after its request (a bound: memory with no latency)
 }
 
 
@@ -130,9 +142,10 @@ def costs(r, cand):
     # flight, each back ROW_LAT clocks after its address (tb/test_mc_rate.py: 2.45 clocks a row at RING 16, latency 32)
     H = np.ceil(R * np.maximum(Qh, cand.get("row_clocks", ROW_CLOCKS))).astype(np.int64) + cand.get("hdrain", 5)
     V = R * Qv + cand.get("vdrain", 9)
-    per_o = 4 if cand.get("out4") else 2
+    # (out4: lane A's direct runs leave an entry of four words a clock through the 16-sample write; the chroma lane keeps its two streams)
+    per_o = np.where((r["lane"] == 0) & bool(cand.get("out4")), 4, 2)
     o = np.where(r["direct"] == 1, h * ((ngrp + per_o - 1) // per_o), h * ngrp) * r["out"]
-    return dict(rows=R, wr=wr, H=H, V=V, out=o)
+    return dict(rows=R, wr=wr, H=H, V=V, out=o, pace=np.maximum(Qh, cand.get("row_clocks", ROW_CLOCKS)), Qh=Qh, words=h * ngrp * r["out"])
 
 
 def frame_work(a, cand):
@@ -191,6 +204,136 @@ def cmd_whatif(a):
         with open(a.frames_csv, "w") as f:
             f.write("clip,frame,candidate,stage_clocks\n")
             for r in rows:
+                f.write(",".join(str(v) for v in r) + "\n")
+
+
+# ---------------------------------------------------------------- the event model (EVENT MODEL in the header)
+EV = dict(lsyn=60.0, slots=2, lat=45.0, fifo=244.0, issue=4.0, fix_a=54.0, fix_b=2.0, vlead=12.0, ring=16.0, hold=1, sq=4)
+
+
+def frame_events(a, cand, work, p=EV):
+    """The frame's inter blocks through the two lanes, one event per run (EVENT MODEL in the header). work: the
+    transform FSM's working clocks of the frame, spread over the blocks that are not skipped by their area.
+    Returns (clocks from the first block taken to the last block done, dict of sums)."""
+    nb = len(a)
+    if not nb:
+        return 0.0, {}
+    r = runs_of_frame(a); c = costs(r, cand)
+    p = dict(p); p.update({k: v for k, v in cand.items() if k in p})
+    slots = int(p["slots"]); nh = 2 if cand.get("h2") else 1; vch = bool(cand.get("vchase"))
+    # a block's runs in issue order: luma strips (list 0, list 1 of each), then the chroma strips
+    per = {}
+    for i in range(len(r["blk"])):
+        per.setdefault((int(r["blk"][i]), int(r["pl"][i])), []).append(i)
+    blocks = [[] for _ in range(nb)]
+    for (b, pl), idx in sorted(per.items()):
+        for _ in range(int(r["n"][idx[0]])):
+            for i in idx:
+                O = float(c["out"][i]); wd = float(c["words"][i])
+                if cand.get("notail"):
+                    c["V"][i] = 0; O = 0.0
+                if cand.get("noh"):
+                    c["H"][i] = 0; c["pace"][i] = 0
+                blocks[b].append((int(r["lane"][i]), float(c["H"][i]), float(c["V"][i]), O, int(r["out"][i]), float(c["rows"][i]), float(c["pace"][i]),
+                                  p["fifo"] * O / wd if wd else 0.0))
+    bw = np.array(BW)[a[:, 2]]; bh = np.array(BH)[a[:, 2]]
+    wa = np.where((a[:, 3] & F_SKIP) != 0, 0.0, 1.0) * bw * bh
+    tw = work * wa / max(wa.sum(), 1.0)
+    fix = p["fix_a"] + p["fix_b"] * (bh // 4) * np.where(bw > 64, 2, 1)
+    # per lane: the horizontal sides (one; lane A two with h2), each with its fetch engine
+    He = [[0.0] * nh, [0.0]]; Vsp = [0.0, 0.0]; Ve = [0.0, 0.0]; Oe = [0.0, 0.0]; aend = [[0.0] * nh, [0.0]]; cq = []
+    done = [0.0] * (nb + slots)                          # done[n + slots]: block n's transforms written
+    txs_l = txe_l = 0.0; fsm = 0.0
+    S = dict(pred_wait=0.0, hA=0.0, hC=0.0, vA=0.0)
+    for n in range(nb):
+        take = max(fsm, done[n] + (p["lsyn"] if n >= slots else 0.0))   # the block FSM is free, the block `slots` back is done and the record has come
+        t = take + fix[n]; pd = t
+        for (lane, H, V, O, out, R, pace, slack) in blocks[n]:
+            t += p["issue"]
+            e = min(range(len(He[lane])), key=lambda i: aend[lane][i])   # the fetch engine (and its horizontal side) free first
+            if lane == 0:
+                t = max(t, aend[0][e])                   # the fetch engine takes a request when its address side is idle
+            elif len(cq) >= p["sq"]:
+                t = max(t, cq[-int(p["sq"])])            # the chroma lane's strip FIFO has room
+            fs = max(t, aend[lane][e])                   # the request's first row address
+            if lane == 1:
+                cq.append(fs)
+            hs = max(t + 2, He[lane][e], Vsp[lane] if nh == 1 or lane == 1 else 0.0)   # the horizontal side is free and the run before was handed over
+            he = max(hs + H, fs + p["lat"] + R * pace + 5)
+            aend[lane][e] = max(fs + 3, he - 5 - min(R, p["ring"]) * pace - (p["lat"] - 13))
+            He[lane][e] = he
+            vs = max(he + 1, Ve[lane])
+            if vch and V <= R + 9:                       # one column quad: the vertical pass may run 8 rows behind the horizontal one
+                vs = max(hs + 8 * pace, Ve[lane]); V = max(V, he + 10 - vs)
+            if p["hold"] and txs_l <= vs < txe_l:
+                vs = txe_l                               # the vertical side does not take a run while the transform FSM writes
+            if out:
+                oe = max(max(vs + p["vlead"], Oe[lane]) + O, vs + V + 3)
+                ve = max(vs + V, oe - slack)             # the vertical side stalls on a full output FIFO
+                Oe[lane] = oe
+            else:
+                oe = ve = vs + V
+            S["hA" if lane == 0 else "hC"] += he - hs
+            if lane == 0:
+                S["vA"] += ve - vs
+            Vsp[lane] = vs; Ve[lane] = ve
+            pd = max(pd, oe)
+        fsm = t
+        prev = done[n + slots - 1]                       # the block before this one is done
+        txs = max(pd, prev)
+        S["pred_wait"] += max(0.0, pd - max(prev, take))
+        done[n + slots] = txs + tw[n]
+        txs_l, txe_l = txs, done[n + slots]
+    return done[nb + slots - 1], S
+
+
+def cmd_events(a):
+    """the event model against the card, frame by frame: frame clocks = the model's span + the clocks the stage idled
+    waiting for syntax (perf csv rec_idle_cycles) + the transform work of the picture's intra part (taken as the work
+    in proportion to the area the inter blocks do not cover)"""
+    names = a.cand.split(",") if a.cand else ["today"]
+    only = [int(x) for x in a.frames.split(",")] if a.frames else None
+    out_rows = []
+    PE = dict(EV)
+    for kv in (a.set.split(",") if a.set else []):
+        k, v = kv.split("="); PE[k] = float(v)
+    for prefix in a.prefix:
+        J, A = load(prefix); clip = clip_of(prefix)
+        card = card_rows(a, prefix)
+        perf = list(csv.DictReader(open(f"{a.recon_csv_dir}/perf_{clip}_{a.image}.csv")))
+        tot = {n: 0.0 for n in names}; ctot = 0; errs = []; pw = [0, 0]
+        for j in J:
+            x = A[j["first"]:j["first"] + j["n"]]; cd = card[j["frame"]]
+            C = sum(v for k, v in cd.items() if k.startswith("B_"))
+            work = sum(v for k, v in cd.items() if k.startswith("R_") and k != "R_IDLE")
+            syn = int(perf[j["frame"]]["rec_idle_cycles"])
+            ia = float((np.array(BW)[x[:, 2]] * np.array(BH)[x[:, 2]]).sum()) / (j["w"] * j["h"]) if len(x) else 0.0
+            # the transform FSM's idle clocks that are not waits for a prediction (it waits for the syntax decoder): as measured
+            syn = cd["R_IDLE"] - cd["W_tx_waits_prediction"] - cd.get("W_tx_waits_mc_drain", 0)
+            wi = work * ia; rest = syn + (work - wi)
+            if a.max_frames and j["frame"] >= a.max_frames:
+                break
+            for n in names:
+                span, S = frame_events(x, CANDS[n], wi, PE)
+                est = span + rest
+                tot[n] += est
+                out_rows.append((clip, j["frame"], n, int(round(est))))
+                if n == "today":
+                    ctot += C; errs.append((est - C) / C); pw[0] += S.get("pred_wait", 0); pw[1] += cd["W_tx_waits_prediction"] + cd.get("W_tx_waits_mc_drain", 0)
+                    if a.verbose or (only and j["frame"] in only):
+                        print(f"{clip} frame {j['frame']:3d}: card {C:10,d} model {est:12,.0f} ({100 * (est - C) / C:+5.1f} %)  blocks {len(x):5d} inter {100 * ia:3.0f} % work {work:9,d} syn {syn:9,d}"
+                              f"  pred wait model {S.get('pred_wait', 0):10,.0f} card {cd['W_tx_waits_prediction']:10,d}  H busy A model {S.get('hA', 0):10,.0f} card {cd['M_filt_h_busy']:10,d}")
+                elif only and j["frame"] in only:
+                    print(f"{clip} frame {j['frame']:3d}: {n} model {est:12,.0f}")
+        e = np.array(errs); nf = len(e)
+        print(f"{clip}: {nf} frames; today: card {ctot / nf:,.0f} a frame, model {tot['today'] / nf:,.0f} ({100 * (tot['today'] - ctot) / ctot:+.1f} %); per frame: mean {100 * e.mean():+.1f} %, rms {100 * np.sqrt((e ** 2).mean()):.1f} %, worst {100 * np.abs(e).max():.1f} %; "
+              f"pred wait model {pw[0] / nf:,.0f} card {pw[1] / nf:,.0f}")
+        for n in names:
+            print(f"  {n:12s} model {tot[n] / nf:12,.0f} a frame   saved against today {(tot['today'] - tot[n]) / nf:10,.0f} ({100 * (tot['today'] - tot[n]) / tot['today']:.1f} %)")
+    if a.frames_csv:
+        with open(a.frames_csv, "w") as f:
+            f.write("clip,frame,candidate,stage_clocks\n")
+            for r in out_rows:
                 f.write(",".join(str(v) for v in r) + "\n")
 
 
@@ -263,13 +406,14 @@ def cmd_check(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("shares", "check", "whatif")); ap.add_argument("prefix", nargs="+")
+    ap.add_argument("cmd", choices=("shares", "check", "whatif", "events")); ap.add_argument("prefix", nargs="+")
     ap.add_argument("--recon-csv-dir"); ap.add_argument("--image"); ap.add_argument("--frames-csv"); ap.add_argument("--cand")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--eta", type=float, default=1.0, help="frame clocks saved per chain clock cut (measured; see ESTIMATE)")
+    ap.add_argument("--max-frames", type=int, default=0); ap.add_argument("--set", help="events: model constants, k=v,...")
     ap.add_argument("--frames", help="whatif: also print these frames' chain clocks (comma list)")
     a = ap.parse_args()
-    {"shares": cmd_shares, "check": cmd_check, "whatif": cmd_whatif}[a.cmd](a)
+    {"shares": cmd_shares, "check": cmd_check, "whatif": cmd_whatif, "events": cmd_events}[a.cmd](a)
 
 
 if __name__ == "__main__":
