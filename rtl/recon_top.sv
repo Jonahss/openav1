@@ -1383,14 +1383,19 @@ module recon_top
                 mb_b_v <= 1'b1; mb_b_x <= mb_a_x; mb_b_y <= mb_a_y; mb_b_be <= mb_a_be;
                 for (int l = 0; l < 4; l++) begin
                     logic [6:0] m;
-                    logic signed [23:0] v;
+                    logic signed [23:0] v, s;
                     logic signed [16:0] p1;
                     m = (r_pl == 2'd0 && r_mb_diff) ? mb_a_dm[l] : mb_wm[l];
                     p1 = signed'(mb_a_p1[17*l +: 17]);
-                    // m p0 + (64 - m) p1 as one product: m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum
-                    // fits). The mask value m is the late operand (the mask banks' read data and the 4:2:0 average
-                    // behind it); the difference is formed a clock earlier, with the A register (mb_a_d).
-                    v = (24'(signed'({1'b0, m})) * 24'(mb_a_d[l]) + (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5))) >>> (r_post + 4'd6);
+                    // m p0 + (64 - m) p1 is m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum fits). The mask
+                    // value m is the late operand (the mask banks' read data and the 4:2:0 average behind it); the
+                    // difference is formed a clock earlier, with the A register (mb_a_d), and the product is written as
+                    // its seven rows, one for each bit of m, so that they, 64 p1 and the rounding are one carry-save
+                    // sum behind a single AND with the late bit. (The same sum written with `*` measured 0.35 ns
+                    // longer, 2.41 ns against 2.06 for the path alone in Nangate45.)
+                    s = (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5));
+                    for (int k = 0; k < 7; k++) s = s + ((24'(mb_a_d[l]) <<< k) & {24{m[k]}});
+                    v = s >>> (r_post + 4'd6);
                     mb_b_pix[l*12 +: 12] <= (v < 24'sd0) ? 12'd0 : (v > 24'(pix_max)) ? pix_max : 12'(v);
                 end
             end
