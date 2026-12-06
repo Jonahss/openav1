@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ent_profile.py <prof.csv> [--against <base.csv>] [--tag SUBSTR] [--states N]
+"""ent_profile.py <prof.csv> [--against <base.csv>] [--rows] [--tag SUBSTR] [--states N]
 
 A tile engine's entropy profile (K60-186, docs/entropy-floor.md) from tb/test_tile_syntax.py's TS_PROF file: tile_syntax
 alone in simulation, one line per (tile, counter). Per tile and summed over the tiles of each frame:
@@ -9,6 +9,9 @@ alone in simulation, one line per (tile, counter). Per tile and summed over the 
   - the commonest pairs of kinds, and the adaptive symbols that read the row the symbol before adapted;
   - the block FSM's and the coefficient reader's states with the most clocks (--states N, default 12).
 --against: the same file from another build of the RTL; prints the own clocks of both and the difference per kind.
+--rows: what one 64-line superblock row of a tile holds (the stream's content, from the bench's row_* lines): per tile
+  the mean and the largest row, in block records, transform records, transform blocks with coefficients, scan positions
+  (the eob sum) and non-zero coefficients: what an engine would have to keep to run a whole row ahead of reconstruction.
 """
 import argparse
 import collections
@@ -19,6 +22,7 @@ NOT_OWN = ["wait_recon", "cdf_copy", "sb_hold", "tile_end"]
 KINDS = ["all_zero", "eob_pt", "eob_extra", "eob_bit", "base_eob", "base", "range", "dc_sign", "sign", "golomb_len", "golomb_data",
          "blk_adaptive", "blk_bool", "partition", "lr_unit"]
 COEF = KINDS[:11]
+ROWS = ["events", "blk", "tx", "txnz", "eob", "nz"]        # events = block records + transform records
 
 
 def load(path, sub):
@@ -64,9 +68,28 @@ def show(tag, s, nstates):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("csv"); ap.add_argument("--against"); ap.add_argument("--tag", default=""); ap.add_argument("--states", type=int, default=12)
+    ap.add_argument("csv"); ap.add_argument("--against"); ap.add_argument("--rows", action="store_true"); ap.add_argument("--tag", default=""); ap.add_argument("--states", type=int, default=12)
     a = ap.parse_args()
     d = load(a.csv, a.tag)
+    if a.rows:
+        print(f"{'tile':>40} {'rows':>4} | " + " | ".join(f"{n + ' mean / max':>24}" for n in ROWS))
+        allmax = collections.Counter()
+        for tag in sorted(t for t in d if not t.endswith("all tiles")):
+            cells = []
+            for n in ROWS:
+                if n == "events":
+                    keys = sorted({k[1] for k in d[tag] if k[0] == "row_blk"}, key=int)
+                    v = [d[tag].get(("row_blk", k), 0) + d[tag].get(("row_tx", k), 0) for k in keys]
+                else:
+                    v = [x for k, x in d[tag].items() if k[0] == "row_" + n]
+                if not v:
+                    break
+                allmax[n] = max(allmax[n], max(v))
+                cells.append(f"{sum(v) / len(v):>12,.0f} / {max(v):>9,}")
+            else:
+                print(f"{tag[-40:]:>40} {len(v):>4} | " + " | ".join(cells))
+        print(f"{'largest row of any tile':>40} {'':>4} | " + " | ".join(f"{allmax[n]:>24,}" for n in ROWS))
+        return
     if not a.against:
         for tag in sorted(d):
             show(tag, d[tag], a.states)
