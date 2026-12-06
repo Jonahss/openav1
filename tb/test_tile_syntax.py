@@ -32,7 +32,8 @@ ACK_DELAY = int(os.environ.get("TS_ACK_DELAY", "0"))
 # TS_PROF=<file.csv> (K60-186, docs/entropy-floor.md): after every tile of a real stream, the tile's clocks by state of
 # the three syntax FSMs (perf_st, as TS_PERF_SYN of test_dec_host_inter.py writes them: tag, engine, fsm, state, clocks,
 # so tools/syn_engines.py reads the file) and tile_syntax's simulation-only entropy profile (fsm prof_clk, prof_sym,
-# prof_gsum, prof_same, prof_gap "<kind>:<clocks>", prof_pair "<kind before>><kind>"), as deltas over the tile. The
+# prof_gsum, prof_same, prof_gap "<kind>:<clocks>", prof_pair "<kind before>><kind>"), as deltas over the tile, and
+# what each 64-line superblock row of the tile holds in the stream (row_blk, row_tx, row_txnz, row_eob, row_nz). The
 # engine column is the tile's index in its frame. The bench reads every coefficient of a transform block before it
 # acknowledges it, so the clocks waiting for reconstruction here (prof_clk wait_recon) are the bench's, not a decoder's.
 PROF = os.environ.get("TS_PROF", "")
@@ -494,7 +495,19 @@ async def tile_vs_model(dut):
                     raise
                 await ClockCycles(dut.clk, 4)
                 if PROF:
-                    prof_write(f"{label} frame {fi} tile {k}", k, pbase, prof_read(dut))
+                    pcur = prof_read(dut)
+                    # what a 64-line superblock row of the tile holds (the stream's, not the RTL's): block records,
+                    # transform records, those with coefficients, their eob sum and non-zero coefficients
+                    for m in dec.blocks:
+                        pcur[("row_blk", str(m["r"] >> 4))] = pcur.get(("row_blk", str(m["r"] >> 4)), 0) + 1
+                    for m in dec.tx_recs:
+                        sr = str((m["y"] << (dec.h.subsampling_y if m["plane"] else 0)) >> 6)
+                        pcur[("row_tx", sr)] = pcur.get(("row_tx", sr), 0) + 1
+                        if not m["skip"] and m["eob"] > 0:
+                            pcur[("row_txnz", sr)] = pcur.get(("row_txnz", sr), 0) + 1
+                            pcur[("row_eob", sr)] = pcur.get(("row_eob", sr), 0) + m["eob"]
+                            pcur[("row_nz", sr)] = pcur.get(("row_nz", sr), 0) + sum(1 for v in m["quant"] if v)
+                    prof_write(f"{label} frame {fi} tile {k}", k, pbase, pcur)
                 if not th.FrameIsIntra:
                     stats["inter_blocks"] = stats.get("inter_blocks", 0) + sum(1 for b in dec.blocks if b.get("inter"))
                     stats["inter_frames"] = stats.get("inter_frames", 0) + (1 if k == 0 else 0)
