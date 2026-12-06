@@ -206,10 +206,13 @@ module coef_rd
     // The contexts of the coefficient at the ROM output (pos_now), a clock before its base symbol is requested.
     // One earlier coefficient may not be in the level map yet: the one at pos, whose base symbol is in flight
     // or whose level is written at the end of this clock (L_STORE). Its position reads as 0 (lev_ok), so where it is
-    // one of the five neighbours (hit5; one of the first three: hit3) its level is added: the level register in
-    // L_STORE, and otherwise each level a base symbol can end a coefficient with, 0, 1 or 2 (three candidates, the
-    // symbol picks one when it arrives). For a pass's first coefficient (L_POS2) pos is the block before's and no
-    // coefficient is in flight: only candidate 0 is read then, and a match adds 0 to it.
+    // the neighbour to the right or the one below (hit) its level is added: the level register in L_STORE, and
+    // otherwise each level a base symbol can end a coefficient with, 0, 1 or 2 (three candidates, the symbol picks
+    // one when it arrives). The coefficient decoded before this one is the next in scan order, and in every scan
+    // table that is the position to the right, the one below, or no neighbour at all (checked over all 30 tables,
+    // 2026-12-06, docs/entropy-floor.md), so only neighbours 0 and 1 are compared. For a pass's first coefficient
+    // (L_POS2) pos is the block before's and no coefficient is in flight: only candidate 0 is read then, and a
+    // match adds 0 to it.
     // Sig_Ref_Diff_Offset[cls][0..4] and Mag_Ref_Offset_With_Tx_Class[cls][0..2] (the first 3 sig offsets
     // are the mag offsets for every class).
     logic [2:0] d_r [5];
@@ -229,7 +232,7 @@ module coef_rd
     logic       nb_ok [5];
     logic [9:0] nb_a [5];
     logic [3:0] nb_v [5];
-    logic       hit5, hit3;
+    logic       hit;
     logic [4:0] mag3;                        // sum of min(lev,3) over 5 (<= 15)
     logic [6:0] mag15;                       // sum of min(lev,15) over 3 (<= 45)
     logic [2:0] pos_idx;
@@ -239,14 +242,14 @@ module coef_rd
     always_comb begin
         nrow = 5'(pos_now >> bwl);
         ncol = 5'(pos_now & ((10'd1 << bwl) - 10'd1));
-        mag3 = '0; mag15 = '0; hit5 = 1'b0; hit3 = 1'b0;
+        mag3 = '0; mag15 = '0; hit = 1'b0;
         for (int i = 0; i < 5; i++) begin
             nb_r[i]  = 6'(nrow) + 6'(d_r[i]);
             nb_c[i]  = 6'(ncol) + 6'(d_c[i]);
             nb_ok[i] = (nb_r[i] < (6'd1 << hlog)) && (nb_c[i] < (6'd1 << bwl));
             nb_a[i]  = (10'(nb_r[i][4:0]) << bwl) | 10'(nb_c[i][4:0]);
             nb_v[i]  = nb_ok[i] ? levv(nb_a[i]) : 4'd0;
-            if (nb_ok[i] && nb_a[i] == pos) begin hit5 = 1'b1; if (i < 3) hit3 = 1'b1; end
+            if (i < 2 && nb_ok[i] && nb_a[i] == pos) hit = 1'b1;
             mag3 += 5'(nb_v[i] > 4'd3 ? 4'd3 : nb_v[i]);
             if (i < 3) mag15 += 7'(nb_v[i]);
         end
@@ -272,8 +275,8 @@ module coef_rd
     always_comb
         for (int k = 0; k < 3; k++) begin
             fwd[k]   = (st == L_STORE) ? level : 4'(k);
-            m3[k]    = mag3 + (hit5 ? 5'(fwd[k] > 4'd3 ? 4'd3 : fwd[k]) : 5'd0);
-            m15[k]   = mag15 + (hit3 ? 7'(fwd[k]) : 7'd0);
+            m3[k]    = mag3 + (hit ? 5'(fwd[k] > 4'd3 ? 4'd3 : fwd[k]) : 5'd0);
+            m15[k]   = mag15 + (hit ? 7'(fwd[k]) : 7'd0);
             ctx_m[k] = 3'((5'(m3[k] + 5'd1) >> 1) > 5'd4 ? 5'd4 : (5'(m3[k] + 5'd1) >> 1));
             ctx_base_c[k] = pos_dc ? 6'd0 : 6'(ctx_m[k]) + pos_off;
             ctx_b[k] = 3'((7'(m15[k] + 7'd1) >> 1) > 7'd6 ? 7'd6 : (7'(m15[k] + 7'd1) >> 1));
