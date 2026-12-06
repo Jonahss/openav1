@@ -55,8 +55,8 @@ GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); 
 [ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 / part from fpga/u200/build.tcl" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
-BLD=$($(dirname "$0")/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
-gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $(dirname "$0")/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of 6 shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
+BLD=$($BIN/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
+gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $BIN/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of 6 shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
 trap gate_close EXIT
 # the synth directory and the recorded shards belong to ONE commit (2026-11-09: a relaunch after a fix kept the killed
 # synth of the previous commit and waited on it forever, and reused two of its recordings)
