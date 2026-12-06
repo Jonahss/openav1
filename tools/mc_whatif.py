@@ -8,7 +8,12 @@ per-block census of the stream (tools/mc_census.py) (K60-175, docs/mc-floor.md).
   mc_whatif.py whatif <prefix>... [--eta F] [--frames-csv FILE] [--cand NAME,...] [--frames LIST]
                       each candidate's chain clocks (see ESTIMATE below) per frame of the clip, and its saving
                       against today; --frames-csv: clip, frame, candidate, stage_clocks rows for
-                      tools/chip_buffer.py --stage (stage_clocks = eta x chain clocks)
+                      tools/chip_buffer.py --stage (stage_clocks = eta x chain clocks). Superseded by `events`:
+                      the chain sum over-predicted the one change that was measured (HW8) by 2.5 times
+  mc_whatif.py events <prefix>... --recon-csv-dir DIR --image TAG [--cand NAME,...] [--set k=v,...] [--frames-csv FILE]
+                      the event model (EVENT MODEL below) of every frame: today's design against the card's frame
+                      clocks (the validation), then each candidate; --frames-csv: clip, frame, candidate,
+                      stage_clocks (= the model's frame clocks) for tools/chip_buffer.py --stage
 
 <prefix> ends in the clip name: the card csv is recon_<clip>_<image>.csv.
 
@@ -38,6 +43,22 @@ blocks overlap (one block ahead), and the transform side has its own time. A can
 taken as eta x (chain clocks today - chain clocks of the candidate); eta is measured, by simulating the same frame
 with and without the change (docs/mc-floor.md section 5 gives the frames and the spread), and a figure made with
 it is the model's, not a measurement.
+
+EVENT MODEL (`events`; frame_events). One event per run, the blocks of a frame in coding order:
+  take     a block is taken when the block FSM is free and the block `slots` (2) before it is done, and not before
+           lsyn (60) clocks after the block before it was taken (the syntax decoder's pace; the one fitted constant)
+  fixed    fix_a + fix_b x bh4 (54 + 2 bh4, x 2 when wider than 64) clocks of the block FSM before its first run
+  issue    4 clocks a run; a lane A run waits for the fetch engine's address side, the chroma lane queues 4 strips
+  H        starts when the horizontal side is free and the run before it was handed to the vertical side; ends at
+           max(start + H, fetch start + lat (45) + rows x pace + 5): the fetch latency and the writer's pace
+  V        starts when the vertical side is free, and is held while the transform FSM writes (hold);
+           output ends at max(V start + 12, output free) + out; V ends no earlier than the FIFO (244 words) allows
+  tx       the transform FSM's working clocks of the frame (the card's R_ states), spread over the blocks that are
+           not skipped by area, serial, each after its block's prediction
+  frame    the span from the first take to the last block done + the transform FSM's idle clocks that are not waits
+           for a prediction (as measured on the card) + the working clocks of the intra part
+Checked against the card on every frame of two clips (docs/mc-floor.md section 3): the totals within 1.6 % and 3.3 %,
+a frame within 4.0 % and 4.5 % rms. A candidate's figure is this model's prediction, not a measurement.
 """
 import argparse, csv, json, sys
 import numpy as np
