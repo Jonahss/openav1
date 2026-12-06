@@ -173,4 +173,4 @@ async def mv_mem_vs_model(dut):
             "clear starts while a fill runs", "clear ends on the row the waiting fill resumes on", "reset in a fill", "reset in a clear"]
     for k in need:
         assert m.ev.get(k, 0) > 0, f"the stimulus never produced: {k}"
-    dut._log.info(f"mv_mem seed {seed}: OK {seen} clocks compared, " + ", ".join(f"{k}: {m.ev.get(k, 0)}" for k in ["blocks"] + need))
+    dut._log.info(f"OK: mv_mem seed {seed}: {seen} clocks compared, " + ", ".join(f"{k}: {m.ev.get(k, 0)}" for k in ["blocks"] + need))
