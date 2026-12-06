@@ -29,6 +29,56 @@ import seq_model as sm          # noqa: E402
 import tile_model as tm         # noqa: E402
 
 ACK_DELAY = int(os.environ.get("TS_ACK_DELAY", "0"))
+# TS_PROF=<file.csv> (K60-186, docs/entropy-floor.md): after every tile of a real stream, the tile's clocks by state of
+# the three syntax FSMs (perf_st, as TS_PERF_SYN of test_dec_host_inter.py writes them: tag, engine, fsm, state, clocks,
+# so tools/syn_engines.py reads the file) and tile_syntax's simulation-only entropy profile (fsm prof_clk, prof_sym,
+# prof_gsum, prof_same, prof_gap "<kind>:<clocks>", prof_pair "<kind before>><kind>"), as deltas over the tile. The
+# engine column is the tile's index in its frame. The bench reads every coefficient of a transform block before it
+# acknowledges it, so the clocks waiting for reconstruction here (prof_clk wait_recon) are the bench's, not a decoder's.
+PROF = os.environ.get("TS_PROF", "")
+PROF_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"))
+PROF_CLK = ["wait_recon", "cdf_copy", "sb_hold", "symbol", "stage2_next_read", "stage2_no_read", "req_waits_msac", "row_read_coef",
+            "row_read_ctl", "tile_end", "coef_no_symbol", "ctl_no_symbol"]
+PROF_KIND = ["all_zero", "eob_pt", "eob_extra", "eob_bit", "base_eob", "base", "range", "dc_sign", "sign", "golomb_len", "golomb_data",
+             "blk_adaptive", "blk_bool", "partition", "lr_unit", "none"]
+_prof_names = {}
+
+
+def prof_enum(fname, tname):
+    if (fname, tname) not in _prof_names:
+        import re as _re
+        src = (HERE.parent / "rtl" / fname).read_text()
+        m = _re.search(r"typedef enum[^{]*\{([^}]*)\}\s*" + tname + r"\s*;", src, _re.S)
+        _prof_names[(fname, tname)] = [x.strip() for x in _re.sub(r"//[^\n]*", "", m.group(1)).replace("\n", " ").split(",") if x.strip()]
+    return _prof_names[(fname, tname)]
+
+
+def prof_read(dut):
+    out = {}
+    for fsm, fname, tname in PROF_FSMS:
+        inst = dut if fsm == "tile" else (dut.u_blk if fsm == "blk" else dut.u_coef)
+        for i, n_ in enumerate(prof_enum(fname, tname)):
+            out[(fsm, n_)] = int(inst.perf_st[i].value)
+    for i, n_ in enumerate(PROF_CLK):
+        out[("prof_clk", n_)] = int(dut.prof_clk[i].value)
+    for i, n_ in enumerate(PROF_KIND):
+        out[("prof_sym", n_)] = int(dut.prof_sym[i].value)
+        out[("prof_gsum", n_)] = int(dut.prof_gsum[i].value)
+        out[("prof_same", n_)] = int(dut.prof_same[i].value)
+        for j in range(16):
+            out[("prof_gap", f"{n_}:{j}")] = int(dut.prof_gap[16 * i + j].value)
+            out[("prof_pair", f"{PROF_KIND[j]}>{n_}")] = int(dut.prof_pair[16 * j + i].value)
+    return out
+
+
+def prof_write(tag, k, base, cur):
+    new = not os.path.exists(PROF)
+    with open(PROF, "a") as fh:
+        if new:
+            fh.write("tag,engine,fsm,state,clocks\n")
+        for (fsm, n_), v in sorted(cur.items()):
+            if v - base.get((fsm, n_), 0):
+                fh.write(f"{tag},{k},{fsm},{n_},{v - base.get((fsm, n_), 0)}\n")
 DBG_TX = int(os.environ["TS_DBG_TX"]) if os.environ.get("TS_DBG_TX") else None
 # coordinate widths: must match syn_pkg::MIW / SBW / PXW (4x4-unit, 64x64-superblock and pixel positions / counts)
 from host_regs import MIW, SBW, PXW, HDR_FIELDS, IHDR_FIELDS, pack, unpack, hdr_vals, ihdr_vals   # noqa: E402,F401  (cocotb-free: the board driver shares them)
@@ -430,6 +480,7 @@ async def tile_vs_model(dut):
                 dut.def_we.value = 0
                 symlog.clear()
                 nblog.clear()
+                pbase = prof_read(dut) if PROF else None
                 dut.tile_start.value = 1
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
@@ -442,6 +493,8 @@ async def tile_vs_model(dut):
                     dump(dec)
                     raise
                 await ClockCycles(dut.clk, 4)
+                if PROF:
+                    prof_write(f"{label} frame {fi} tile {k}", k, pbase, prof_read(dut))
                 if not th.FrameIsIntra:
                     stats["inter_blocks"] = stats.get("inter_blocks", 0) + sum(1 for b in dec.blocks if b.get("inter"))
                     stats["inter_frames"] = stats.get("inter_frames", 0) + (1 if k == 0 else 0)

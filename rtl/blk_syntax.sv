@@ -153,6 +153,12 @@ module blk_syntax
         if (rst) perf_st <= '{default: 32'd0};
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
+`ifndef SYNTHESIS
+    // the block waits for reconstruction (a transform record not yet taken, a palette block held): simulation
+    // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
+    logic prof_wait;
+    assign prof_wait = (st == S_TX_EMIT) || (st == S_HOLD);
+`endif
 
     // ---------------------------------------------------------------- block registers
     logic [MIW-1:0] br, bc;

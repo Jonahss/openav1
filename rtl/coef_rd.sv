@@ -95,6 +95,25 @@ module coef_rd
     end
 
     logic [10:0] eob, c;                     // eob 0..1024; c: coefficient index
+`ifndef SYNTHESIS
+    // the kind of symbol requested in this clock (simulation profiling, K60-186: tile_syntax's entropy profile reads it
+    // through the hierarchy): 0 all_zero, 1 eob_pt, 2 eob_extra, 3 eob bit, 4 base (eob coefficient), 5 base, 6 range,
+    // 7 dc_sign, 8 sign, 9 Golomb length bit, 10 Golomb data bit
+    logic [3:0] prof_cls;
+    always_comb begin
+        case (st)
+            B_EOBPT:   prof_cls = 4'd1;
+            B_EOBPT_W: prof_cls = 4'd2;
+            B_XBIT:    prof_cls = 4'd3;
+            L_CTX:     prof_cls = (c == eob - 11'd1) ? 4'd4 : 4'd5;
+            L_BR:      prof_cls = 4'd6;
+            P_CHK:     prof_cls = (c == 11'd0) ? 4'd7 : 4'd8;
+            P_GLEN:    prof_cls = 4'd9;
+            P_GDATA:   prof_cls = 4'd10;
+            default:   prof_cls = 4'd0;
+        endcase
+    end
+`endif
     logic [3:0]  eob_pt;
     logic [3:0]  xbit_i;                     // eob_extra_bit loop index
     logic [9:0]  pos;
