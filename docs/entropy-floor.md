@@ -17,12 +17,13 @@ simulation on the RTL; **model** means computed from the stream by `tools/ent_ce
 ## 1. Headline
 
 - **No tile is the long pole, and the frame is the sum of the four.** On frame 1 the four engines' own clocks are
-  4.52 / 4.10 / 4.78 / 5.13 M (24 / 22 / 26 / 28 %), on frame 18 4.05 / 3.50 / 4.38 / 4.89 M. Their sums, 18.53 M and
-  16.82 M, are 99 % of the frames' clocks on the card (18.70 M and 17.04 M): the engines take turns (docs/batch8-ranking.md
-  section 2), so on these frames a clock taken out of any engine is a clock taken out of the frame, and what would
-  help most is not in the entropy loop at all (section 4, D).
-- **A symbol was decoded in 21.8 % of an engine's own clocks** (frame 1; 20.5 % on frame 18): 4.59 clocks a symbol
-  against a floor of 2. Coefficients are 81 % of the own clocks of frame 1 (75 % of frame 18), block syntax the rest.
+  4.52 / 4.10 / 4.78 / 5.13 M (24 / 22 / 26 / 28 %), on frame 18 4.05 / 3.50 / 4.38 / 4.89 M, on frame 52 3.94 / 3.65 /
+  4.22 / 4.55 M. Their sums, 18.53 M, 16.82 M and 16.35 M, are 99 %, 99 % and 98 % of the frames' clocks on the card
+  (18.70 M, 17.04 M, 16.68 M): the engines take turns (docs/batch8-ranking.md section 2), so on these frames the
+  syntax side is the sum of the four engines, and what would help most is not in the entropy loop at all (section 4,
+  D).
+- **A symbol was decoded in 21.8 % of an engine's own clocks** (frame 1; 20.5 % on frame 18, 19.3 % on frame 52): 4.59 clocks a symbol
+  against a floor of 2. Coefficients are 81 % of the own clocks of frame 1 (75 % of frame 18, 69 % of frame 52), block syntax the rest.
   Nothing waits: stream supply 16 clocks a frame, no clock lost to the CDF memory, the coefficient memory or a
   neighbour's state beyond what the FSMs' own states spend.
 - **What sets the floor** is three recurrences that each close in exactly two clocks (section 3): the range and
@@ -33,15 +34,19 @@ simulation on the RTL; **model** means computed from the stream by `tools/ent_ce
   coefficient, a range symbol, an eob bit and a Golomb bit now take 2 clocks (were 3); a sign 2 when the coefficient
   before it had one (were 4), and its coefficient is stored in the clock the sign arrives. Measured in simulation
   (tile_syntax alone, whole tiles): frame 1 18,529,525 -> 14,769,179 own clocks (**-20.3 %**), frame 18 16,815,916 ->
-  13,709,177 (**-18.5 %**); 4.59 -> 3.66 and 4.88 -> 3.98 clocks a symbol. Block level, Nangate45: `coef_rd` 124.6 ->
+  13,709,177 (**-18.5 %**), frame 52 16,349,089 -> 13,701,401 (**-16.2 %**); 4.59 -> 3.66, 4.88 -> 3.98 and 5.17 -> 4.34
+  clocks a symbol. Block level, Nangate45: `coef_rd` 124.6 ->
   116.3 thousand NAND2 equivalents and 527 -> 624 MHz; inside the tile engine no endpoint got worse than the
   engine's worst (2.629 ns, in `u_lr`, unchanged) and the CDF memory's address path went from 2.624 to 2.316 ns.
-  The whole-decoder runs of frame 1 (base and branch, card form) were still running when this was written: see section 6.
+- **In the whole decoder, frame 1 goes from 18,640,018 to 15,053,764 clocks (-3,586,254, -19.2 %), measured**
+  (`bin/whatif_frame.sh`, the card's memory model, both runs bit-exact against the model; the base run reproduces the
+  card's 18,700,776 to 0.997). That is 95 % of the 3,760,346 clocks the engines lose alone: the rest went to
+  reconstruction, which now has work waiting a little more often. Frames 18 and 52 were not run in the whole decoder.
 - **Next, in this order** (section 4): (C) a sign pass that visits only the non-zero coefficients: 2.27 M more clocks
   of frame 1 by the model (15 % of what is left), about one small memory an engine; (F) the per-block and
   per-transform-block clocks of block syntax, 3.5 M on frame 1 with 1.0 M in the wait for the MV stack alone;
   and before either, a decision on (D) the engines side by side, which is worth more than everything else here
-  together on these frames and needs an engine to hold about 1,500 records and 33,000 coefficients of a superblock
+  together on these frames and needs an engine to hold up to 1,800 records and 33,000 coefficients of a superblock
   row.
 - **Not worth it now:** two adaptive symbols a clock, or one symbol a clock (section 4, E). All three recurrences
   would have to be cut at once; it is bounded by 20 % of what is left, costs about a second `msac` an engine and
@@ -70,8 +75,10 @@ simulation of frame 1 (`~/openav1-wt-rank/logs/whatif-rank-t1-syntax.csv`, busy 
 | frame 1, k60-ent | 3,643,715 (24.7 %) | 3,272,797 (22.2 %) | 3,804,466 (25.8 %) | 4,048,201 (27.4 %) | 14,769,179 | |
 | frame 18, base | 4,045,520 (24.1 %) | 3,499,699 (20.8 %) | 4,380,002 (26.0 %) | 4,890,695 (29.1 %) | 16,815,916 | 17,044,821 |
 | frame 18, k60-ent | 3,370,527 (24.6 %) | 2,890,625 (21.1 %) | 3,560,317 (26.0 %) | 3,887,708 (28.4 %) | 13,709,177 | |
+| frame 52, base | 3,937,833 (24.1 %) | 3,646,553 (22.3 %) | 4,217,558 (25.8 %) | 4,547,145 (27.8 %) | 16,349,089 | 16,679,086 |
+| frame 52, k60-ent | 3,376,880 (24.6 %) | 3,062,965 (22.4 %) | 3,523,882 (25.7 %) | 3,737,674 (27.3 %) | 13,701,401 | |
 
-The largest tile is 1.11 and 1.16 times the mean: balancing the tiles would not help, and one engine alone is a
+The largest tile is 1.11, 1.16 and 1.11 times the mean: balancing the tiles would not help, and one engine alone is a
 quarter of the frame.
 
 ### By kind of clock (measured; own clocks of the four tiles)
@@ -129,8 +136,11 @@ block symbol 5.9 %, eob bit after eob bit 2.1 %, range after base 2.1 %. Literal
 symbols (21 %); the sign's 6.44 clocks were one clock for each zero coefficient passed on the way and four for the
 coefficient itself.
 
-Frame 18 reads like frame 1 with more inter blocks (block syntax 25 % of its own clocks against 19 %). Frame 52 was
-not simulated; by the model's census it is like them (table in section 5).
+Frames 18 and 52 read like frame 1 with more block syntax (25 % and 31 % of the base's own clocks against 19 %).
+Frame 52, the same counters in short: 3,159,848 symbols, 5.17 clocks a symbol in the base and 4.34 on k60-ent;
+coefficients 2,693,066 symbols and 11,312,951 -> 8,670,515 clocks (`base` 3.07 -> 2.13 clocks a symbol, `sign`
+5.80 -> 4.27, `range` and the literal bits 3.00 -> 2.00); block syntax 466,782 symbols and 5,036,121 -> 5,030,869
+clocks (`all_zero` 15.07 clocks a symbol, `blk_adaptive` 10.06, `partition` 26.62); stream supply 7 -> 340 clocks.
 
 ## 3. The floor
 
@@ -183,12 +193,12 @@ decoder has four). "Block clock" is `coef_rd` or `msac` as its own top.
 | B | level pass: the next base symbol requested in the clock this one arrives (its context prepared a clock ahead, the level in flight added in the request's clock); range symbols back to back | 2,524,470 (before base and range symbols; 52,158 more before the symbols that follow a block) | measured | | | **built** |
 | A + B | | **3,760,346 (20.3 %)** | measured (model: 3,761,012) | -8.3 k (124.6 -> 116.3 k) | 527 -> 624 MHz, measured | **built** |
 | C | sign pass over the non-zero coefficients only (a stack of their positions pushed by the level pass) | 2,270,330 (15.4 % of what is left) | model | about +1 k logic and a 1024 x 10 bit memory, estimate | no new path, estimate | next |
-| F1 | the wait for the MV stack (`S_MVS_W`, 65 clocks an inter block on frame 1, 115 on frame 18) | at most 1,017,408 (1,541,995 on frame 18) | measured, the whole state | not studied | not studied | study next |
+| F1 | the wait for the MV stack (`S_MVS_W`, 65 clocks an inter block on frame 1, 115 on frame 18, 110 on frame 52) | at most 1,017,408 (1,541,995 on frame 18, 1,727,168 on frame 52) | measured, the whole state | not studied | not studied | study next |
 | F2 | per-transform-block clocks around `all_zero` (context fetch `S_TX_CTX_W` 5 clocks, `S_TX_A_W`, `S_RES_TX`, `S_RES_NEXT`, `S_TX_UPD`: 14.7 clocks for one symbol) | at most about 900,000 | measured states, the saving an estimate | small, estimate | not studied | after C |
 | F3 | the level pass's three start clocks of a coded block (`L_SCAN`, `L_POS`, `L_POS2`; the sign pass's are inside C) | about 104,000 of 156,708 | measured states, the saving an estimate | none | none | with C |
 | G | two literal bits a clock: sign pairs (needs C: the next non-zero coefficient known), eob bits, Golomb bits | at most 714,000 for signs, 150,000 for the rest | model, upper bounds | about +2 to 3 k in `msac`, estimate | in `msac`'s loop, the tile engine's second slowest block: unknown | later, small |
 | E | under two clocks for adaptive symbols: one-clock `msac` with speculative rows, or two symbols a clock on the commonest pair (base after base) | at most 3,039,202 (the symbols at the floor) | model, upper bound | at least +29 k (a second `msac`), three CDF rows read a clock, estimate | stage 1 + stage 2 in one clock: about 2 x 1.47 ns at block level against 2.5 ns in place today, estimate | **no** |
-| D | the four engines side by side (each runs a superblock row ahead of reconstruction) | the frame's syntax time towards the largest tile, 5.13 M of 18.53 M (4.05 of 14.77 M on k60-ent), if reconstruction keeps up | measured sums, the outcome not simulated | a buffer an engine: about 1,500 records and 33,000 coefficients (below) | none in the entropy loop | decide first |
+| D | the four engines side by side (each runs a superblock row ahead of reconstruction) | the frame's syntax time towards the largest tile, 5.13 M of 18.53 M (4.05 of 14.77 M on k60-ent), if reconstruction keeps up | measured sums, the outcome not simulated | a buffer an engine: up to 1,800 records and 33,000 coefficients of a row (below) | none in the entropy loop | decide first |
 
 ### C: no zero visits (model, design)
 
@@ -263,16 +273,17 @@ row holds (the stream's content, `tools/ent_profile.py --rows`; mean over the 34
 | tile 2 | 739 / 1,510 | 156 / 304 | 583 / 1,206 | 384 / 869 | 19,371 / 33,408 | 5,789 / 11,010 |
 | tile 3 | 752 / 1,461 | 160 / 293 | 592 / 1,190 | 320 / 633 | 21,624 / 30,649 | 6,321 / 8,843 |
 | frame 18, largest row of any tile | 1,450 | 304 | 1,197 | 681 | 32,185 | 12,524 |
+| frame 52, largest row of any tile | 1,806 | 365 | 1,451 | 889 | 26,766 | 11,019 |
 
-So: about 1,500 events where there are 32, and the coefficients of up to 869 transform blocks where there are 8
+So: 1,500 to 1,800 events where there are 32, and the coefficients of up to 889 transform blocks where there are 8
 slots. Slots of 1024 coefficients each cannot be multiplied by a hundred; the store would have to be compact, either
 every scan position up to the eob (about 33,000 x 21 bit = 0.7 Mbit an engine for the largest row seen) or the
 non-zero ones with their positions (about 12,500 x 31 bit = 0.4 Mbit), against 172 kbit an engine today
-(8 x 1024 x 21). Those are two frames of one clip; a design needs the largest row a level allows, or a buffer that
+(8 x 1024 x 21). Those are three frames of one clip; a design needs the largest row a level allows, or a buffer that
 may fill (then the engine waits as today). Whether reconstruction keeps up when the syntax arrives four times as
 fast was not simulated here: on frame 1 the card's reconstruction has nothing offered in 12.7 M of 18.7 M clocks
 (`W_nothing_offered`), which is the room. This is the item of docs/batch8-ranking.md ("Needs a sizing of the
-per-engine buffer before it is a design"); the table is that sizing for these two frames.
+per-engine buffer before it is a design"); the table is that sizing for these three frames.
 
 ## 5. What is built
 
@@ -303,19 +314,55 @@ Branch `k60-ent`, on `next` 9a5a3ff. Only `rtl/coef_rd.sv` changes the design; `
 |---|---:|---:|---:|---:|
 | frame 1, own clocks of the four tiles | 18,529,525 | 14,769,179 | 3,760,346 (20.29 %) | 3,761,012 |
 | frame 18 | 16,815,916 | 13,709,177 | 3,106,739 (18.47 %) | 3,107,193 |
+| frame 52 | 16,349,089 | 13,701,401 | 2,647,688 (16.19 %) | 2,648,021 |
 | frame 1, tile 0, the bench's cycle count (waits included) | 4,540,076 | 3,667,782 | 872,294 | 872,436 |
 | inter_10bit.ivf (8 small frames), own clocks | 174,505 | 160,095 | 14,410 | 14,412 |
 
 The model is `tools/ent_census.py`: it decodes the stream with the syntax model and counts, per tile, the events
 the change shortens. It differs from the RTL by the clocks a request waits for stream bits (682 - 16 on frame 1).
-The frame-1 and frame-18 runs are of commit 54a0896; the last RTL commit (f40ed19, the context over two clocks)
+The frame-1 and frame-18 runs are of commit 54a0896, the frame-52 run of f40ed19; the last RTL commit (f40ed19, the context over two clocks)
 changes no clock: the unit bench and the small stream end at the same simulated time and the same own clocks
 ("inter_10bit.ivf frame 0 all tiles 43,101 43,101 0"), and the whole-decoder run below is of f40ed19.
 
 Every tile measured takes fewer clocks than before; the change removes states and adds none.
 
-**Whole decoder, frame 1 (card form, `bin/whatif_frame.sh --card 4thTTlsnjFo 1`):** runs `k186-wf-new` (f40ed19) and
-`k186-wf-base` (766a1b7) were started 2026-12-06 11:54 and 15:03 UTC and had not ended when this was written.
+### The whole decoder, frame 1 (measured)
+
+`bin/whatif_frame.sh --card 4thTTlsnjFo 1` (the whole decoder against the card's memory model, the frame compared
+with the model) on the base (766a1b7, the profile counters only) and on k60-ent (f40ed19). Both end
+`TESTS=1 PASS=1 FAIL=0` and `whatif_frame: simulation rc=0`.
+
+| | base | k60-ent | saved |
+|---|---|---|---|
+| frame clocks (sum of `B_`) | 18,640,018 | 15,053,764 | 3,586,254 (19.24 %) |
+| the same on the card (u200-b8c90-fdc1b33) | 18,700,776 | | |
+| ratio to the card (the script's line) | 0.997, "total within" | 0.805, "total OFF" | |
+| `R_IDLE` (reconstruction has nothing to do) | 11,504,352 | 7,918,098 | 3,586,254 |
+| `W_nothing_offered` | 12,741,595 | 8,808,440 | 3,933,155 |
+| `W_no_block_record` | 5,520,491 | 5,828,170 | -307,679 |
+| `W_tx_waits_prediction` | 254,856 | 323,350 | -68,494 |
+| `W_block_waits_tx_parity` | 66,555 | 85,804 | -19,249 |
+| `R_IP_W`, `R_ITX_W`, `R_DQ` (reconstruction's own work) | 781,480 / 1,708,726 / 2,600,377 | the same | 0 |
+
+The base run reproduces the card's frame to 0.3 %, so the pair is a fair before and after. "total OFF" on the
+branch's line is the script comparing the branch with the card's image of the old RTL, which is the point. The
+frame loses 3,586,254 clocks where the four engines alone lose 3,760,346: 95 % arrives, and all of it comes out of
+the clocks reconstruction sat idle; reconstruction's own work is unchanged to the clock. The 5 % that does not
+arrive is reconstruction's side being the one waited for a little more often (the three `W_` rows that grew).
+
+The saving grows steadily down the frame (clock at which a superblock row's first superblock is handed over):
+
+| superblock row | base | k60-ent | saved | % |
+|---|---|---|---|---|
+| 3 | 1,315,309 | 1,115,019 | 200,290 | 15.2 |
+| 9 | 4,401,156 | 3,662,878 | 738,278 | 16.8 |
+| 15 | 8,756,837 | 7,194,344 | 1,562,493 | 17.8 |
+| 21 | 11,995,394 | 9,832,384 | 2,163,010 | 18.0 |
+| 27 | 15,324,310 | 12,423,847 | 2,900,463 | 18.9 |
+| 33 | 18,309,412 | 14,781,455 | 3,527,957 | 19.3 |
+
+The engines still take turns after the change (`tools/syn_busysum.py`: the four busy shares sum to 98.6 to 100 % in
+the branch's last full windows), so D's argument stands as it was.
 
 The model over the clip's worst frames (card clocks from the card's file; "saves" is what the syntax side's own
 clocks lose, which reaches the frame only while reconstruction waits for syntax):
@@ -330,8 +377,7 @@ clocks lose, which reaches the frame only while reconstruction waits for syntax)
 | 65 | 15,303,197 | 9,045,852 | 2,798,676 | 1,410,135 | 516,801 | 2,294,023 | 15.0 | 1,244,071 | 8.1 |
 | all 256 | 1,118,606,038 | | 125,242,120 | | | 83,029,786 | 7.4 | 53,529,911 | 4.8 |
 
-Frame 52 has the same make-up as frames 1 and 18 (3.16 M symbols, 1.60 M scan positions of which 0.61 M non-zero);
-it was not run on the RTL. Restated as the chip clock the clip needs (`tools/chip_buffer.py`'s rule, 240 pictures
+Restated as the chip clock the clip needs (`tools/chip_buffer.py`'s rule, 240 pictures
 shown), under the assumption that every frame loses its model clocks but never more than the clocks in which
 reconstruction had nothing offered. That is a bound, not a measurement: it is exact only for a frame whose
 reconstruction never limits it.
@@ -412,11 +458,10 @@ unit bench only). One passes both and is equivalent: `glen` (the Golomb length c
 
 ## 6. Not proven
 
-- **The frame's clocks with the whole decoder.** Everything measured above is `tile_syntax` alone (and three small
-  `dec_top` suites). That frame 1 loses what its engines lose rests on the engines' clocks adding up to the frame;
-  the two whole-decoder runs of frame 1 that would show it had not ended when this was written.
-- Frame 52 was not run on the RTL; its row in the table of section 5 is the model's. Frames 1 and 18 are one clip.
-  The other 4K clip (taras-YGehldC-PA) was not looked at.
+- Only frame 1 was run in the whole decoder (measured, above). For frames 18 and 52 the engines alone are measured
+  and the frame's figure is not; that 95 % of the engines' saving reached frame 1 is one frame's reading.
+- Frames 1, 18 and 52 are one clip; frames 35, 0 and 65 have the model's figures only. The other 4K clip
+  (taras-YGehldC-PA) was not looked at.
 - The whole-clip effect and the chip clock it gives (`tools/chip_buffer.py`) are bounds under a stated assumption,
   not measurements: which frames are syntax-bound, and by how much, is known only from the card's
   `W_nothing_offered`.
@@ -428,12 +473,12 @@ unit bench only). One passes both and is equivalent: `glen` (the Golomb length c
 - No gate-level replay (the Vivado netlist rule) was run for the changed `coef_rd`.
 - C, F, G, E and D are not built. C's clocks are a model whose terms were measured; F2's, G's and E's are upper
   bounds; every gate and clock figure for them is an estimate. D's outcome (does reconstruction keep up, what the
-  frame then costs) was not simulated, and the row sizes are from two frames.
+  frame then costs) was not simulated, and the row sizes are from three frames.
 - One mutant survives and is equivalent by construction (see Tests). The nightly's other suites were not run.
 
 ## 7. Where the evidence is
 
-atium: `~/logs/k186/` (profiles `prof-{base,new}-f{1,18}.csv` and `.txt`, the benches' logs, `census_4thTTlsnjFo.csv`,
+atium: `~/logs/k186/` (the whole-decoder runs of frame 1 in `wf/`: `whatif-k186-wf-{base,new}.log` and their csv; profiles `prof-{base,new}-f{1,18,52}.csv` and `.txt`, the benches' logs, `census_4thTTlsnjFo.csv`,
 `mutants.txt`, lint, the scripts); `~/openav1-wt-ent/logs/nightly-k186-d.txt` (suites);
 `~/openav1-wt-ent/logs/whatif-k186-wf-new*`, `~/openav1-wt-ent-base/logs/whatif-k186-wf-base*` (whole-decoder runs);
 `~/chip/k186-*` (synthesis). In `prof-base-f18.csv` the coefficient reader's state NAMES are wrong (the bench read the
