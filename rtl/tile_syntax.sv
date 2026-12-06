@@ -236,69 +236,6 @@ module tile_syntax
         if (rst) perf_st <= '{default: 32'd0};
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
-`ifndef SYNTHESIS
-    // Entropy profile (simulation only, K60-186, docs/entropy-floor.md; read through the hierarchy by
-    // tb/test_tile_syntax.py with TS_PROF). Nothing here is read by the design.
-    //   prof_clk   every clock of a tile in one class: 0 the block waits for reconstruction (S_TX_EMIT, S_HOLD), 1 the
-    //              CDF copy at the tile's start, 2 a superblock start held (sb_hold), 3 msac takes a request (a symbol
-    //              is decoded), 4 msac's second stage with the next symbol's row read in the same clock (back to back),
-    //              5 msac's second stage and no new row read, 6 a request waits for msac (stream bits), 7 / 8 a row read
-    //              for coef_rd / for the control side with msac idle, 9 the tile's last clocks (T_DONE), 10 / 11 no
-    //              sequencer or msac activity, coef_rd working / not
-    //   prof_sym   symbols by kind: 0-10 coef_rd's (coef_rd.prof_cls), 11 block syntax adaptive, 12 block syntax
-    //              bool / literal, 13 partition, 14 loop-restoration unit
-    //   prof_gsum  the engine's own clocks (classes 3-8, 10, 11) from the symbol before to this one, summed by kind;
-    //   prof_gap   the same as a histogram, [kind * 16 + min(clocks, 15)];  prof_pair [kind before * 16 + kind];
-    //   prof_same  adaptive symbols whose CDF row is the row the symbol before adapted
-    logic [31:0] prof_clk [0:15], prof_sym [0:15], prof_gsum [0:15], prof_same [0:15];
-    logic [31:0] prof_gap [0:255], prof_pair [0:255];
-    logic [3:0]  pcls_c, pcls_k, pcls_prev, pcls_now, pclk;
-    logic [CDF_AW-1:0] paddr_c, paddr_k, paddr_prev, paddr_now;
-    logic        padp_c, padp_k, padp_prev, padp_now, p_acc, p_own;
-    logic [31:0] pgap, pgap_now;
-    always_comb begin
-        p_acc     = req_valid && req_ready;
-        pcls_now  = k_req_valid ? pcls_k : pcls_c;
-        paddr_now = k_req_valid ? paddr_k : paddr_c;
-        padp_now  = k_req_valid ? padp_k : padp_c;
-        if (st == T_INIT) pclk = 4'd1;
-        else if (st == T_DONE) pclk = 4'd9;
-        else if (st == T_SB && sb_hold) pclk = 4'd2;
-        else if (u_blk.prof_wait) pclk = 4'd0;
-        else if (p_acc) pclk = 4'd3;
-        else if (u_msac.s1_v) pclk = (u_sq_c.accept_go || u_sq_k.accept_go) ? 4'd4 : 4'd5;
-        else if (req_valid) pclk = 4'd6;
-        else if (u_sq_c.accept_go) pclk = 4'd7;
-        else if (u_sq_k.accept_go) pclk = 4'd8;
-        else if (u_coef.st != 5'd0) pclk = 4'd10;
-        else pclk = 4'd11;
-        p_own = (st != T_IDLE) && (pclk >= 4'd3) && (pclk != 4'd9);
-        pgap_now = pgap + 32'd1;
-    end
-    always_ff @(posedge clk) begin
-        if (rst) begin
-            prof_clk <= '{default: 32'd0}; prof_sym <= '{default: 32'd0}; prof_gsum <= '{default: 32'd0};
-            prof_same <= '{default: 32'd0}; prof_gap <= '{default: 32'd0}; prof_pair <= '{default: 32'd0};
-            pgap <= 32'd0; pcls_prev <= 4'd15; padp_prev <= 1'b0;
-        end else begin
-            if (st != T_IDLE) prof_clk[pclk] <= prof_clk[pclk] + 32'd1;
-            if (u_sq_c.accept_go) begin pcls_c <= u_coef.prof_cls; paddr_c <= c_addr; padp_c <= (c_kind == 2'd0); end
-            if (u_sq_k.accept_go) begin
-                pcls_k <= blk_active ? (bq_kind == 2'd0 ? 4'd11 : 4'd12) : lr_active ? 4'd14 : 4'd13;
-                paddr_k <= k_addr; padp_k <= (k_kind == 2'd0);
-            end
-            if (p_acc) begin
-                prof_sym[pcls_now]  <= prof_sym[pcls_now] + 32'd1;
-                prof_gsum[pcls_now] <= prof_gsum[pcls_now] + pgap_now;
-                prof_gap[{pcls_now, (pgap_now > 32'd15) ? 4'd15 : pgap_now[3:0]}] <= prof_gap[{pcls_now, (pgap_now > 32'd15) ? 4'd15 : pgap_now[3:0]}] + 32'd1;
-                prof_pair[{pcls_prev, pcls_now}] <= prof_pair[{pcls_prev, pcls_now}] + 32'd1;
-                if (padp_now && padp_prev && paddr_now == paddr_prev) prof_same[pcls_now] <= prof_same[pcls_now] + 32'd1;
-                pcls_prev <= pcls_now; paddr_prev <= paddr_now; padp_prev <= padp_now;
-                pgap <= 32'd0;
-            end else if (p_own) pgap <= pgap_now;
-        end
-    end
-`endif
     assign sb4 = hdr.sb128 ? 6'd32 : 6'd16;
     logic [5:0] half4, quarter4;
     logic [4:0] sub_size, split_size;
@@ -513,4 +450,68 @@ module tile_syntax
             default: st <= T_IDLE;
         endcase
     end
+
+`ifndef SYNTHESIS
+    // Entropy profile (simulation only, K60-186, docs/entropy-floor.md; read through the hierarchy by
+    // tb/test_tile_syntax.py with TS_PROF). Nothing here is read by the design.
+    //   prof_clk   every clock of a tile in one class: 0 the block waits for reconstruction (S_TX_EMIT, S_HOLD), 1 the
+    //              CDF copy at the tile's start, 2 a superblock start held (sb_hold), 3 msac takes a request (a symbol
+    //              is decoded), 4 msac's second stage with the next symbol's row read in the same clock (back to back),
+    //              5 msac's second stage and no new row read, 6 a request waits for msac (stream bits), 7 / 8 a row read
+    //              for coef_rd / for the control side with msac idle, 9 the tile's last clocks (T_DONE), 10 / 11 no
+    //              sequencer or msac activity, coef_rd working / not
+    //   prof_sym   symbols by kind: 0-10 coef_rd's (coef_rd.prof_cls), 11 block syntax adaptive, 12 block syntax
+    //              bool / literal, 13 partition, 14 loop-restoration unit
+    //   prof_gsum  the engine's own clocks (classes 3-8, 10, 11) from the symbol before to this one, summed by kind;
+    //   prof_gap   the same as a histogram, [kind * 16 + min(clocks, 15)];  prof_pair [kind before * 16 + kind];
+    //   prof_same  adaptive symbols whose CDF row is the row the symbol before adapted
+    logic [31:0] prof_clk [0:15], prof_sym [0:15], prof_gsum [0:15], prof_same [0:15];
+    logic [31:0] prof_gap [0:255], prof_pair [0:255];
+    logic [3:0]  pcls_c, pcls_k, pcls_prev, pcls_now, pclk;
+    logic [CDF_AW-1:0] paddr_c, paddr_k, paddr_prev, paddr_now;
+    logic        padp_c, padp_k, padp_prev, padp_now, p_acc, p_own;
+    logic [31:0] pgap, pgap_now;
+    always_comb begin
+        p_acc     = req_valid && req_ready;
+        pcls_now  = k_req_valid ? pcls_k : pcls_c;
+        paddr_now = k_req_valid ? paddr_k : paddr_c;
+        padp_now  = k_req_valid ? padp_k : padp_c;
+        if (st == T_INIT) pclk = 4'd1;
+        else if (st == T_DONE) pclk = 4'd9;
+        else if (st == T_SB && sb_hold) pclk = 4'd2;
+        else if (u_blk.prof_wait) pclk = 4'd0;
+        else if (p_acc) pclk = 4'd3;
+        else if (u_msac.s1_v) pclk = (u_sq_c.accept_go || u_sq_k.accept_go) ? 4'd4 : 4'd5;
+        else if (req_valid) pclk = 4'd6;
+        else if (u_sq_c.accept_go) pclk = 4'd7;
+        else if (u_sq_k.accept_go) pclk = 4'd8;
+        else if (u_coef.st != 5'd0) pclk = 4'd10;
+        else pclk = 4'd11;
+        p_own = (st != T_IDLE) && (pclk >= 4'd3) && (pclk != 4'd9);
+        pgap_now = pgap + 32'd1;
+    end
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            prof_clk <= '{default: 32'd0}; prof_sym <= '{default: 32'd0}; prof_gsum <= '{default: 32'd0};
+            prof_same <= '{default: 32'd0}; prof_gap <= '{default: 32'd0}; prof_pair <= '{default: 32'd0};
+            pgap <= 32'd0; pcls_prev <= 4'd15; padp_prev <= 1'b0;
+        end else begin
+            if (st != T_IDLE) prof_clk[pclk] <= prof_clk[pclk] + 32'd1;
+            if (u_sq_c.accept_go) begin pcls_c <= u_coef.prof_cls; paddr_c <= c_addr; padp_c <= (c_kind == 2'd0); end
+            if (u_sq_k.accept_go) begin
+                pcls_k <= blk_active ? (bq_kind == 2'd0 ? 4'd11 : 4'd12) : lr_active ? 4'd14 : 4'd13;
+                paddr_k <= k_addr; padp_k <= (k_kind == 2'd0);
+            end
+            if (p_acc) begin
+                prof_sym[pcls_now]  <= prof_sym[pcls_now] + 32'd1;
+                prof_gsum[pcls_now] <= prof_gsum[pcls_now] + pgap_now;
+                prof_gap[{pcls_now, (pgap_now > 32'd15) ? 4'd15 : pgap_now[3:0]}] <= prof_gap[{pcls_now, (pgap_now > 32'd15) ? 4'd15 : pgap_now[3:0]}] + 32'd1;
+                prof_pair[{pcls_prev, pcls_now}] <= prof_pair[{pcls_prev, pcls_now}] + 32'd1;
+                if (padp_now && padp_prev && paddr_now == paddr_prev) prof_same[pcls_now] <= prof_same[pcls_now] + 32'd1;
+                pcls_prev <= pcls_now; paddr_prev <= paddr_now; padp_prev <= padp_now;
+                pgap <= 32'd0;
+            end else if (p_own) pgap <= pgap_now;
+        end
+    end
+`endif
 endmodule
