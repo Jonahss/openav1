@@ -230,6 +230,7 @@ module mc_lane #(
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq));
+    logic unused_wide; logic [1:0] unused_n; logic [16*PW-1:0] unused_pix16;   // the wide output is for recon_top's own lane (K60-175)
     mc_filt #(.PW(PW), .HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase, .h_seq,
@@ -239,7 +240,8 @@ module mc_lane #(
         .bit_depth, .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(buf_busy), .done(mc_done), .done_tag(mc_done_tag),
         .v_active, .perf_flags(mc_pf), .v_hold,
         .out_wait(1'b0), .out_valid(mc_out_valid), .out_tag(mc_out_tag), .out_x(mc_out_x), .out_y(mc_out_y), .out_pix4(mc_out_pix4), .out_mask(mc_out_mask), .out_pair(unused_pair),
-        .direct(1'b1), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b));
+        .direct(1'b1), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b),
+        .wide(1'b0), .out_wide(unused_wide), .out_n(unused_n), .out_pix16(unused_pix16));   // two 4-wide write streams: two words a cycle
 
     // ---------------------------------------------------------------- the writer
     // 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2 within its 4-group is lane-shifted

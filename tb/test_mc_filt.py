@@ -26,7 +26,7 @@ from port_trace import PortTrace
 SIZES = [2, 4, 8, 16, 32, 64]
 NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (mc_filt HW8)
 OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h_chase", "h_seq", "h_buf_busy",
-             "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b"]
+             "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b", "out_wide", "out_n", "out_pix16"]
 
 
 def port_trace(dut):
@@ -210,7 +210,7 @@ async def mc_filt_vs_model(dut):
     rng = random.Random(seed)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
     dut.rst.value = 1
-    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0
+    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
@@ -347,7 +347,7 @@ async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode,
         dut.w_gamma.value = shear[2] & 0xFFFF; dut.w_delta.value = shear[3] & 0xFFFF
         dut.w_sx4.value = sx4; dut.w_sy4.value = sy4
     dut.bit_depth.value = bd; dut.mode.value = mode; dut.wt0.value = wt0; dut.wt1.value = wt1
-    dut.rbuf.value = rbuf; dut.run_tag.value = tag; dut.direct.value = direct
+    dut.rbuf.value = rbuf; dut.run_tag.value = tag; dut.direct.value = int(direct > 0); dut.wide.value = int(direct > 1)
     dut.start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
@@ -363,6 +363,7 @@ class RunCollector:
         self.buckets = {0: [], 1: [], 2: [], 3: []}        # four run tags (recon_top's four run records)
         self.dones = 0
         self.two_word_cycles = 0
+        self.wide_cycles = 0
         self.failures = []
         self.overlap_cycles = 0                # cycles with both sides busy
         self.busy_cycles = 0
@@ -375,7 +376,15 @@ class RunCollector:
             if int(dut.out_valid.value):
                 self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value), int(dut.out_y.value), int(dut.out_pix4.value),
                                                             int(dut.out_pair.value), int(dut.out_mask.value)))
-                if int(dut.out_valid_b.value):         # a direct run's second word of the cycle: the next group, all lanes
+                if int(dut.out_wide.value):            # a wide run's entry: the next out_n groups with it, all lanes
+                    self.wide_cycles += 1
+                    p16 = int(dut.out_pix16.value)
+                    if p16 & 0xFFFFFFFFFFFF != int(dut.out_pix4.value) or int(dut.out_valid_b.value):
+                        self.failures.append("a wide entry whose word 0 is not out_pix4, or with out_valid_b")
+                    for j in range(1, int(dut.out_n.value) + 1):
+                        self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value) + 4 * j, int(dut.out_y.value),
+                                                                    (p16 >> (48 * j)) & 0xFFFFFFFFFFFF, 0, 0xF))
+                elif int(dut.out_valid_b.value):       # a direct run's second word of the cycle: the next group, all lanes
                     self.two_word_cycles += 1
                     self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value) + 4, int(dut.out_y.value),
                                                                 int(dut.out_pix4_b.value), 0, 0xF))
@@ -432,7 +441,7 @@ async def mc_filt_overlap(dut):
     rng = random.Random(seed)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
     dut.rst.value = 1
-    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.patch_buf.value = 0; dut.rbuf.value = 0; dut.run_tag.value = 0
+    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0; dut.patch_buf.value = 0; dut.rbuf.value = 0; dut.run_tag.value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
@@ -532,7 +541,7 @@ async def mc_filt_overlap(dut):
             tag = runs & 3
             col.pending.append(dict(tag=tag, label=label, w=w, h=h, mode=r["mode"], exp=exp if k == len(plan) - 1 else None))
             await start_when_ready(dut, r["lst"], w, h, r["interp_x"], r["interp_y"], r["fx"], r["fy"], bd, r["mode"], r["wt0"], r["wt1"],
-                                   xs, ys, r["warp"], pb, tag, direct=int(rng.random() < 0.6), trim=r["trim"])
+                                   xs, ys, r["warp"], pb, tag, direct=rng.choice([0, 0, 1, 2, 2]), trim=r["trim"])   # 2: direct and wide
             runs += 1
             assert not col.failures, col.failures[0]
         stats[kind] += 1
@@ -547,8 +556,9 @@ async def mc_filt_overlap(dut):
     await Timer(1, "ns")
     assert not col.failures, col.failures[0]
     assert col.overlap_cycles > 0, "the two sides never overlapped"
+    assert col.wide_cycles > 0 and col.two_word_cycles > 0, f"wide entries {col.wide_cycles}, two-word cycles {col.two_word_cycles}: one kind never left"
     dut._log.info(f"OK: {runs} runs back to back, {stats}; both sides busy in {col.overlap_cycles} of {col.busy_cycles} busy cycles "
-                  f"({100 * col.overlap_cycles // max(col.busy_cycles, 1)}%){trace_line(tr)}")
+                  f"({100 * col.overlap_cycles // max(col.busy_cycles, 1)}%); {col.wide_cycles} wide entries, {col.two_word_cycles} two-word cycles{trace_line(tr)}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -595,7 +605,7 @@ async def mc_filt_chase(dut):
     rng = random.Random(int(os.environ.get("MC_SEED", "1")) + 77)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
     dut.rst.value = 1
-    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.run_tag.value = 0
+    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0; dut.run_tag.value = 0
     dut.chase.value = 0; dut.run_seq.value = 0; dut.patch_seq.value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)

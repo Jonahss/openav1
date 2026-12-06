@@ -389,6 +389,10 @@ module recon_top
     logic        mc_start, mc_busy, mc_done, mc_v_active, mc_out_valid;
     logic        mc_direct;                                  // the run being started writes its words straight to the frame memory (no OBMC, inter-intra or mask)
     logic        mc_out_valid_b; logic [47:0] mc_out_pix4_b; // its second word of a cycle (the group at mc_out_x + 4)
+    // A direct run whose FIFO entries each lie in one aligned run of 16 samples is wide (K60-175, docs/mc-floor.md):
+    // its entries (up to four words) leave whole, one a clock, through the 16-sample write fb16 instead of two words a
+    // clock through fb4 / fb4b. The entry of groups g .. g + n (g a multiple of 4) starts at the strip's x + 4 g.
+    logic        mc_wide, mc_out_wide; logic [1:0] mc_out_n; logic [191:0] mc_out_pix16;
     logic [1:0]  mc_done_tag;
     logic        mc_h_ready;                                 // mc_filt can take the next run (its horizontal side is free)
     logic [3:0]  mc_pf; logic [5:0] rf_pf;                   // mc_filt's and ref_fetch's flags for the counters (perf_mc)
@@ -710,7 +714,8 @@ module recon_top
         .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_sx4(st_wsx), .w_sy4(st_wsy),
         .bit_depth(hdr.bit_depth), .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(mc_buf_busy), .done(mc_done), .done_tag(mc_done_tag), .v_active(mc_v_active), .perf_flags(mc_pf), .v_hold((rs != R_IDLE) && !tx_quiet),
         .out_wait(!out_drained), .out_valid(mc_out_valid), .out_tag(mc_out_tag), .out_x(mc_out_x), .out_y(mc_out_y), .out_pix4(mc_out_pix4), .out_mask(mc_out_mask), .out_pair(mc_out_pair),
-        .direct(mc_direct), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b));
+        .direct(mc_direct), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b),
+        .wide(mc_wide), .out_wide(mc_out_wide), .out_n(mc_out_n), .out_pix16(mc_out_pix16));
     end else begin : g_nointer
         assign rf_req_ready = 1'b1; assign rf_done = 1'b0; assign rf_err = 1'b0;
         assign ff_req_ready = 1'b1; assign ff_done = 1'b0; assign ff_fb_re = 1'b0; assign ff_fb_plane = 2'd0; assign ff_fb_x = '0; assign ff_fb_y = '0;
@@ -722,7 +727,7 @@ module recon_top
         assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_par = 1'b0; assign lb_done = 1'b0; assign lb_done_par = 1'b0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
         assign lb_pend = '0; assign lb_mc_pf = '0; assign lb_rf_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
         assign fb4d_we = 1'b0; assign fb4d_x = '0; assign fb4d_wdata = '0;
-        assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_pix4_b = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
+        assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_pix4_b = '0; assign mc_out_wide = 1'b0; assign mc_out_n = '0; assign mc_out_pix16 = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
         assign mc_out_pix4 = '0; assign mc_out_mask = '0; assign mc_out_pair = '0; assign mc_pf = '0; assign rf_pf = '0;
     end endgenerate
 
@@ -825,6 +830,10 @@ module recon_top
             // mc_start next cycle, the output path reads the record rq_*[srun] (as before)
             mc_start <= 1'b1; run_v <= 1'b1; mc_tag <= srun; srun <= srun + 2'd1;
             mc_direct <= !pq_ob_active[pq_h[0]] && !pq_ii_active[pq_h[0]] && !pq_mb_active[pq_h[0]]; run_buf <= pq_buf[pq_h[0]];
+            // wide: the strip starts on a group and its widest entry (four words, or all of a strip under 16 wide) ends
+            // inside the aligned run of 16 it starts in
+            mc_wide <= (pq_px[pq_h[0]][1:0] == 2'd0)
+                       && ((pq_sw[pq_h[0]] >= 7'd13) ? (pq_px[pq_h[0]][3:2] == 2'd0) : (3'(pq_px[pq_h[0]][3:2]) + 3'((pq_sw[pq_h[0]] + 7'd3) >> 2) <= 3'd4));
             st_chase <= pq_chase[pq_h[0]]; st_seq <= pq_seq[pq_h[0]]; st_trim <= pq_trim[pq_h[0]];
             st_l <= pq_l[pq_h[0]]; st_warp <= pq_warp[pq_h[0]]; st_sw <= pq_sw[pq_h[0]]; st_sh <= pq_sh[pq_h[0]];
             st_i0 <= pq_i0[pq_h[0]]; st_i1 <= pq_i1[pq_h[0]]; st_xf0 <= pq_xf0[pq_h[0]]; st_yf0 <= pq_yf0[pq_h[0]]; st_xs <= pq_xs[pq_h[0]]; st_ys <= pq_ys[pq_h[0]];
@@ -2020,7 +2029,12 @@ module recon_top
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
         mc_osh = mc_ox[1:0];
-        if (mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l)) begin
+        if (mc_out_valid && mc_out_wide) begin
+            // a wide run's entry: its words in the aligned run of 16 they start in (pc_fb4 below: never with another write of port 0)
+            fb16_we = 1'b1; fb16_plane = r_pl; fb16_x = FBX'({mc_ox[PXW-1:4], 4'd0}); fb16_y = FBY'(r_py + PXW'(mc_out_y));
+            fb16_wdata = 192'(mc_out_pix16) << (48 * mc_ox[3:2]);
+            fb16_be = 16'((mc_out_n == 2'd3) ? 16'hFFFF : (mc_out_n == 2'd2) ? 16'h0FFF : (mc_out_n == 2'd1) ? 16'h00FF : 16'h000F) << (4 * mc_ox[3:2]);
+        end else if (mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l)) begin
             fb4_we = 1'b1; fb4_plane = r_pl;
             fb4_x = FBX'({mc_ox[PXW-1:2], 2'b00}); fb4_y = FBY'(r_py + PXW'(mc_out_y));
             fb4_wdata = mc_out_pix4 << (12 * mc_osh); fb4_be = mc_out_mask << mc_osh;
@@ -2039,6 +2053,10 @@ module recon_top
     always_ff @(posedge clk)
         if (!rst && mc_out_valid_b && !(mc_out_valid && !r_ob_active && !r_ii_active && !r_mb_active && mc_osh == 2'd0))
             $fatal(1, "recon_top: a second motion-compensation word without a direct, aligned first one");
+    // a wide entry belongs to a direct run and ends inside its aligned run of 16
+    always_ff @(posedge clk)
+        if (!rst && mc_out_valid && mc_out_wide && (r_ob_active || r_ii_active || r_mb_active || mc_osh != 2'd0 || (3'(mc_ox[3:2]) + 3'(mc_out_n) > 3'd3)))
+            $fatal(1, "recon_top: a wide motion-compensation entry that is not direct or leaves its run of 16 (x %0d, %0d words)", mc_ox, mc_out_n + 1);
 `endif
 `ifndef SYNTHESIS
     // Shared-port claims (simulation only). The frame-memory ports fb4 / fb2 (writes) and fb (reads) are driven from

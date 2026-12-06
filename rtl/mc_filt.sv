@@ -70,12 +70,14 @@
 // run must agree; recon_top asks for both from the motion vector's low bits.
 // The outputs go through a FIFO (OUT_FIFO entries of one to four words) and leave one word a cycle, or two for a run
 // whose words go straight to the frame memory (direct: its second write port takes the word at out_x + 4), in the order (group g, row i) .. (group g + 3, row i), (g, i + 1), ...;
+// a wide run (wide, with direct; K60-175) gives a whole entry in one cycle: the words of groups g .. g + out_n of the row
+// (out_wide, out_pix16), for the frame memory's 16-sample port;
 // the vertical side stalls while the FIFO is nearly full. done is an entry of the FIFO as well: it pulses after the
 // run's last output word has left (a parked run: when its marker reaches the head), and busy / v_active stay up
 // until the FIFO is empty.
 // Cycles, unscaled: R ceil((ngrp + 2) / 4) + 5 horizontal + R ceil(ngrp / 4) + 9 vertical, R = h + 7 rows (trimmed:
 // R = h with trim[1], ceil(ngrp / 4) reads a row in the horizontal pass with trim[0]), and ngrp h output
-// words at one a cycle (two of a direct run): a 64 x 64 unit is 360 + 293 cycles of filtering and 1,024 of output, the passes and the
+// words at one a cycle (two of a direct run, an entry of four of a wide one): a 64 x 64 unit is 360 + 293 cycles of filtering and 1,024 of output (512 direct, 256 wide), the passes and the
 // output of consecutive runs overlapping. Scaled: 16 (position table) + nrow (words + ngrp)
 // + ngrp h 8 + ~12: a 32 x 32 unit with 2:1 steps is ~5,400.
 module mc_filt
@@ -143,7 +145,15 @@ module mc_filt
     // a second word in the same cycle (direct runs, 2026-11-23, K60-92): the next group of the same row, at out_x + 4,
     // all four lanes; only with out_valid
     output logic          out_valid_b,
-    output logic [4*PW-1:0] out_pix4_b
+    output logic [4*PW-1:0] out_pix4_b,
+    // a wide run (K60-175): the run's FIFO entries leave whole, one a cycle. With out_valid and out_wide the cycle
+    // carries the groups out_x / 4 .. out_x / 4 + out_n of row out_y in out_pix16 (word j at [j*4*PW +: 4*PW]), all
+    // lanes; out_pix4 is word 0 and out_valid_b stays 0. The user must have room for the entry in one 16-sample write:
+    // recon_top asks for wide only when the strip's words of an entry lie in one aligned run of 16.
+    input  logic          wide,
+    output logic          out_wide,
+    output logic [1:0]    out_n,
+    output logic [16*PW-1:0] out_pix16
 );
     localparam int PATCH_WPR = 18;                        // words per patch row
     localparam int PATCH_ROWS = 72;
@@ -226,6 +236,7 @@ module mc_filt
     logic [3:0]  p_bd;
     logic [2:0]  p_mode;
     logic        p_direct, q_direct, v_direct;           // two output words a cycle (direct, not a pair run, not 2 wide)
+    logic        p_wide, q_wide, v_wide;                 // ... and its entries whole (wide)
     logic [4:0]  p_wt0, p_wt1;
     logic [3:0]  p_r0, p_r1, p_post;
     logic [3:0]  p_mask;
@@ -302,13 +313,16 @@ module mc_filt
     end
 `endif
 `ifndef SYNTHESIS
-    // runs started by trim (none, x, y, both): simulation only, printed when the simulation ends and read by the benches
-    int trim_runs [4];
+    // runs started by trim (none, x, y, both) and wide runs: simulation only, printed when the simulation ends
+    int trim_runs [4]; int wide_runs;
     always_ff @(posedge clk) begin
-        if (rst) trim_runs <= '{default: 0};
-        else if (start) trim_runs[trim] <= trim_runs[trim] + 1;
+        if (rst) begin trim_runs <= '{default: 0}; wide_runs <= 0; end
+        else if (start) begin
+            trim_runs[trim] <= trim_runs[trim] + 1;
+            if (wide && direct && (mode != 3'd4) && !(w == 7'd2 && !warp)) wide_runs <= wide_runs + 1;
+        end
     end
-    final $display("[mc_filt %m] runs by trim: none %0d, x %0d, y %0d, both %0d", trim_runs[0], trim_runs[1], trim_runs[2], trim_runs[3]);
+    final $display("[mc_filt %m] runs by trim: none %0d, x %0d, y %0d, both %0d; wide runs %0d", trim_runs[0], trim_runs[1], trim_runs[2], trim_runs[3], wide_runs);
 `endif
     logic [6:0] hr;                                      // horizontal: patch row
     logic [4:0] hk;                                      // horizontal: next word of the row to read (H_RUN4: next quad; HW8: next octet)
@@ -325,6 +339,7 @@ module mc_filt
     typedef struct packed {
         logic [1:0]   nw;                                // words - 1: groups g .. g + nw of row y
         logic         two;                               // the words may leave two a cycle
+        logic         four;                              // the entry leaves whole (a wide run)
         logic         fin;                               // the run's done marker (no words)
         logic [1:0]   tag;
         logic [3:0]   mask;
@@ -536,7 +551,7 @@ module mc_filt
     always_ff @(posedge clk) begin
         done <= 1'b0;
         sw_we <= '0; pk_we <= 4'b0000;
-        out_valid <= 1'b0; out_valid_b <= 1'b0; f_we <= 1'b0;
+        out_valid <= 1'b0; out_valid_b <= 1'b0; out_wide <= 1'b0; f_we <= 1'b0;
         h0_v <= 1'b0; h0_q <= 1'b0; h0_gv <= '0; v0_v <= 1'b0; v0_q <= 1'b0; v0_gv <= 4'b0000;
         if (f_we) fifo_ram[f_wp] <= f_d;
         if (rst) begin
@@ -565,7 +580,8 @@ module mc_filt
                     p_warp <= warp; p_wa <= w_alpha; p_wb <= w_beta; p_wg <= w_gamma; p_wd <= w_delta; p_wsx <= w_sx4; p_wsy <= w_sy4;
                     p_ngrp <= warp ? 5'd2 : 5'((w + 7'd3) >> 2); p_h <= warp ? 7'd8 : h;
                     p_nrow <= warp ? 7'd15 : trim[1] ? h + 7'd3 : 7'(nrow_calc[18:10] + 9'd8);   // the row after the last one (trimmed in y: rows 3 .. h + 2)
-                    p_bd <= bit_depth; p_mode <= mode; p_direct <= direct && (mode != 3'd4) && !(w == 7'd2 && !warp); p_wt0 <= wt0; p_wt1 <= wt1;
+                    p_bd <= bit_depth; p_mode <= mode; p_direct <= direct && (mode != 3'd4) && !(w == 7'd2 && !warp);
+                    p_wide <= wide && direct && (mode != 3'd4) && !(w == 7'd2 && !warp); p_wt0 <= wt0; p_wt1 <= wt1;
                     p_r0 <= (bit_depth == 4'd12) ? 4'd5 : 4'd3;
                     p_r1 <= (mode != 3'd0) ? 4'd7 : (bit_depth == 4'd12) ? 4'd9 : 4'd11;
                     p_post <= 4'd14 - ((bit_depth == 4'd12) ? 4'd5 : 4'd3)
@@ -629,7 +645,7 @@ module mc_filt
                     pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
                     q_ty <= p_ty;
                     q_scaled <= p_scaled; q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wsy;
-                    q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wt0 <= p_wt0; q_wt1 <= p_wt1;
+                    q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0; q_wt1 <= p_wt1;
                     q_r1 <= p_r1; q_post <= p_post; q_mask <= p_mask; q_fidy <= p_fidy; q_yf0 <= p_yf0; q_ys <= p_ys;
                     for (int t = 0; t < 8; t++) qty[t] <= ty[t];
                     hst <= H_IDLE;
@@ -646,7 +662,7 @@ module mc_filt
                     pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
                     v_ty <= q_ty;
                     v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy;
-                    v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wt0 <= q_wt0; v_wt1 <= q_wt1;
+                    v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0; v_wt1 <= q_wt1;
                     v_r1 <= q_r1; v_post <= q_post; v_mask <= q_mask; v_fidy <= q_fidy; v_yf0 <= q_yf0; v_ys <= q_ys;
                     for (int t = 0; t < 8; t++) vty[t] <= qty[t];
                     vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
@@ -795,7 +811,7 @@ module mc_filt
                 end else begin
                     f_we <= 1'b1;
                     f_d.nw <= !v4_q ? 2'd0 : v4_gv[3] ? 2'd3 : v4_gv[2] ? 2'd2 : v4_gv[1] ? 2'd1 : 2'd0;
-                    f_d.fin <= 1'b0; f_d.tag <= v_tag; f_d.mask <= v_mask; f_d.two <= v_direct;
+                    f_d.fin <= 1'b0; f_d.tag <= v_tag; f_d.mask <= v_mask; f_d.two <= v_direct; f_d.four <= v_wide;
                     f_d.y <= v4_i; f_d.g <= v4_g;
                     for (int j = 0; j < 4; j++) begin
                         f_d.pix[j*4*PW +: 4*PW] <= blend4({vs[j][3], vs[j][2], vs[j][1], vs[j][0]}, v4_pred[j], v_mode, v_wt0, v_wt1, v_post, pix_max);
@@ -820,7 +836,9 @@ module mc_filt
                         out_valid <= 1'b1; out_tag <= f_cur.tag; out_y <= f_cur.y; out_mask <= f_cur.mask;
                         out_x <= {f_cur.g, 2'b00} + {3'd0, f_sel, 2'b00};
                         out_pix4 <= f_cur.pix[32'(f_sel)*4*PW +: 4*PW]; out_pair <= f_cur.pair[32'(f_sel)*136 +: 136];
-                        if (f_cur.two && f_sel != f_cur.nw) begin                      // the next word of the entry with it
+                        out_n <= f_cur.nw; out_pix16 <= f_cur.pix;
+                        if (f_cur.four) begin out_wide <= 1'b1; fin = 1'b1; end         // the whole entry
+                        else if (f_cur.two && f_sel != f_cur.nw) begin                 // the next word of the entry with it
                             out_valid_b <= 1'b1; out_pix4_b <= f_cur.pix[(32'(f_sel) + 1)*4*PW +: 4*PW];
                             if (f_sel + 2'd1 == f_cur.nw) fin = 1'b1; else f_sel <= f_sel + 2'd2;
                         end else if (f_sel == f_cur.nw) fin = 1'b1; else f_sel <= f_sel + 2'd1;
