@@ -25,7 +25,7 @@ from axi_mem import AxiMem
 import intra_model as im
 import av1_tables as T
 from port_trace import PortTrace
-from test_mc_filt import model_pred, model_warp, warp_position, random_warp_params
+from test_mc_filt import model_pred, model_warp, warp_position, random_warp_params, unscaled_phases
 
 SIZES = [2, 4, 8, 16, 32, 64]
 OUT_PORTS = ["req_acc", "start", "start_par", "done", "done_par", "pend", "v_active", "err", "mc_pf", "rf_pf",
@@ -110,7 +110,7 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
             preds.append(model_warp(pic, W, H, params, wx, wy, bd, compound))
         else:
             if xs == 1024 and ys == 1024:
-                fx, fy = (rng.randint(0, 15) << 6) | 32, (rng.randint(0, 15) << 6) | 32
+                fx, fy = unscaled_phases(rng)
                 rw, rh = w, h
             else:
                 fx, fy = rng.randint(0, 1023), rng.randint(0, 1023)
@@ -134,13 +134,22 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
     return strips, kind, (xs, ys) != (1024, 1024), use_warp
 
 
+TRIM_STRIPS = [0, 0, 0, 0]
+
+
 def drive_strip(dut, s, fmt16, base, stride, W, H):
     dut.req_pk10.value = int(fmt16 == 2)                     # 2: a packed 10-bit plane (load_picture)
     dut.req_lst.value = s["lst"]; dut.req_fmt16.value = int(bool(fmt16)); dut.req_base.value = base; dut.req_stride.value = stride
     dut.req_lastx.value = W - 1; dut.req_lasty.value = H - 1
     dut.req_x0.value = s["x0"]; dut.req_y0.value = s["y0"]; dut.req_w.value = s["rw"]; dut.req_h.value = s["rh"]
-    dut.req_r_lo.value = 0; dut.req_r_hi.value = 0
     unscaled = s["xs"] == 1024 and s["ys"] == 1024
+    # as recon_top sets them (B_MC_STRIP): a whole-sample vector part of an unscaled strip has no margin in that direction
+    trim = 0
+    if unscaled and s["warp"] is None and not os.environ.get("MC_NOTRIM"):
+        trim = int((s["fx"] >> 6) == 0) | (int((s["fy"] >> 6) == 0) << 1)
+    TRIM_STRIPS[trim] += 1
+    dut.q_trim.value = trim
+    dut.req_r_lo.value = 3 if trim & 2 else 0; dut.req_r_hi.value = s["rh"] + 3 if trim & 2 else 0
     dut.q_chase.value = int(s["warp"] is not None or unscaled)       # as recon_top sets it
     dut.q_warp.value = int(s["warp"] is not None)
     dut.q_sw.value = s["w"]; dut.q_sh.value = s["h"]; dut.q_i0.value = s["interp_y"]; dut.q_i1.value = s["interp_x"]
@@ -273,4 +282,5 @@ async def mc_lane_vs_model(dut):
     assert not col.failures, col.failures[0]
     stats["strips"] = issued
     assert col.two_word_cycles > 0, "the second write stream was never used"
-    dut._log.info(f"OK: {stats}, {col.two_word_cycles} clocks with two words{'; ' + tr.line() if tr else ''}")
+    assert os.environ.get("MC_NOTRIM") or all(TRIM_STRIPS), f"a kind of trim never ran: {TRIM_STRIPS}"
+    dut._log.info(f"OK: {stats}, strips by trim (none, x, y, both) {TRIM_STRIPS}, {col.two_word_cycles} clocks with two words{'; ' + tr.line() if tr else ''}")

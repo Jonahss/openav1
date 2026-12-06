@@ -2,6 +2,10 @@
 // DDR (the DMA flush layout: one byte per sample, or 16-bit little-endian samples) through an AXI4 read master, and
 // writes it into mc_filt's patch buffer.
 //
+// A request without the filter's margins (2026-12-05, K60-175, docs/mc-floor.md): a pass of mc_filt whose phase is 0
+// copies its centre sample, so with req_trim_x the columns are [x0, x0 + 4 ngrp) (ngrp words a row, not ngrp + 2),
+// and the row range [3, h + 3) is the unit's own rows. Clamping is the same: the region is clamped lane by lane.
+//
 // Request: list, plane geometry (base, stride, last column / row index of the plane), the unit's integer position
 // (x0, y0: may lie outside the picture) and size (w, h <= 64). The region is rows [y0 - 3, y0 + h + 4) and columns
 // [x0 - 3, x0 - 3 + 4 (ngrp + 2)), ngrp = ceil(w / 4) (mc_filt reads whole 4-sample words up to word ngrp + 1), with
@@ -87,6 +91,7 @@ module ref_fetch #(
     input  logic [6:0]    req_h,
     input  logic [6:0]    req_r_lo,             // patch rows [r_lo, r_hi) to produce; r_hi = 0: all h + 7 rows
     input  logic [6:0]    req_r_hi,
+    input  logic          req_trim_x,           // the region starts at column x0 and is ngrp words wide (mc_filt trim[0]); else x0 - 3 and ngrp + 2
     input  logic          req_buf,              // the patch buffer the rows go to (named with every patch write)
     input  logic [2:0]    req_seq,              // the request's sequence number (returned with its rows: patch_seq)
     input  logic          chase_v,              // mc_filt's horizontal side is on a chasing run of request chase_seq: that request's rows
@@ -137,7 +142,7 @@ module ref_fetch #(
     logic [39:0] q_base;
     logic [31:0] q_stride;
     logic [15:0] q_lasty;
-    logic [4:0]  q_nw;                                    // patch words per row = ngrp + 2
+    logic [4:0]  q_nw;                                    // patch words per row = ngrp + 2 (req_trim_x: ngrp)
     logic [6:0]  q_nrow;                                  // last row + 1
     logic [15:0] cx_lo, cx_hi;                            // clamped column range of the region
     logic [15:0] nsamp;                                   // cx_hi - cx_lo + 1: samples per row
@@ -193,6 +198,9 @@ module ref_fetch #(
     logic [4:0]  w_nw;
     logic [6:0]  w_row;                                   // patch row being written
 
+    // the request's first column + 3 (the lanes below count from x0 - 3)
+    logic signed [16:0] req_xe;
+    assign req_xe = req_x0 + (req_trim_x ? 17'sd3 : 17'sd0);
     function automatic logic [15:0] clip_col(input logic signed [17:0] c, input logic [15:0] last);
         if (c < 18'sd0) return 16'd0;
         if (c > 18'(signed'({2'b0, last}))) return last;
@@ -272,7 +280,7 @@ module ref_fetch #(
         logic [7:0]  w_cxlo; logic [15:0] w_lastx;
         logic signed [16:0] w_x0;
         always_ff @(posedge clk) begin
-            if (!rst && accept) begin q_lastx <= req_lastx; q_x0 <= req_x0; end
+            if (!rst && accept) begin q_lastx <= req_lastx; q_x0 <= req_xe; end
             if (!rst && alloc) begin s_cxlo[slot_ar] <= cx_lo[7:0]; s_x0[slot_ar] <= q_x0; s_lastx[slot_ar] <= q_lastx; end
             if (!rst && wr_take) begin w_x0 <= s_x0[slot_tk]; w_lastx <= s_lastx[slot_tk]; w_cxlo <= s_cxlo[slot_tk]; end
         end
@@ -302,7 +310,7 @@ module ref_fetch #(
         logic [5:0] tk_lead;                              // samples before the first wanted one in the row being taken (w_lead's next value)
         assign tk_lead = (s_fmt16[slot_tk] && !s_pk[slot_tk]) ? {1'b0, row_lead[slot_tk][5:1]} : row_lead[slot_tk];
         always_ff @(posedge clk) begin
-            if (!rst && accept) q_nl <= (req_x0 >= 17'sd3) ? 7'd0 : (req_x0 < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_x0);
+            if (!rst && accept) q_nl <= (req_xe >= 17'sd3) ? 7'd0 : (req_xe < -17'sd124) ? 7'd127 : 7'(17'sd3 - req_xe);
             if (!rst && alloc) begin s_nl[slot_ar] <= q_nl; s_ns1[slot_ar] <= 7'(nsamp - 16'd1); end
             if (!rst && wr_take) begin
                 w_shb <= 8'(tk_lead) + 8'd32 - 8'(s_nl[slot_tk]);
@@ -393,15 +401,15 @@ module ref_fetch #(
                 logic [4:0] nw;
                 logic [6:0] nrow;
                 logic signed [17:0] yy;
-                nw = 5'((req_w + 7'd3) >> 2) + 5'd2;
+                nw = 5'((req_w + 7'd3) >> 2) + (req_trim_x ? 5'd0 : 5'd2);
                 nrow = (req_r_hi == 7'd0) ? req_h + 7'd7 : req_r_hi;
                 yy = 18'(req_y0) - 18'sd3 + 18'(signed'({11'd0, req_r_lo}));
                 q_pk <= (PK10 != 0) && req_pk10 && req_fmt16;
                 q_lst <= req_lst; q_fmt16 <= req_fmt16; q_buf <= req_buf; q_seq <= req_seq; q_base <= req_base; q_stride <= req_stride;
                 q_lasty <= req_lasty;
                 q_nw <= nw; q_nrow <= nrow;
-                cx_lo <= clip_col(18'(req_x0) - 18'sd3, req_lastx);
-                cx_hi <= clip_col(18'(req_x0) - 18'sd3 + 18'(signed'({13'd0, nw})) * 18'sd4 - 18'sd1, req_lastx);
+                cx_lo <= clip_col(18'(req_xe) - 18'sd3, req_lastx);
+                cx_hi <= clip_col(18'(req_xe) - 18'sd3 + 18'(signed'({13'd0, nw})) * 18'sd4 - 18'sd1, req_lastx);
                 r_ar <= req_r_lo; yy_cur <= yy; src_y <= clip_col(yy, req_lasty);
                 if (req_r_lo < nrow) ast <= A_PREP;                           // else: nothing to produce, done pulses
             end

@@ -42,6 +42,7 @@ module mc_lane #(
     input  logic [6:0]    req_r_lo,
     input  logic [6:0]    req_r_hi,
     input  logic          q_chase,                           // the run may start with its request (unscaled and warp runs)
+    input  logic [1:0]    q_trim,                            // the strip is fetched and filtered without margins: [0] in x, [1] in y (mc_filt trim; the request's row range and req_trim_x agree)
     input  logic          q_warp,
     input  logic [6:0]    q_sw,
     input  logic [6:0]    q_sh,
@@ -117,7 +118,7 @@ module mc_lane #(
     logic [1:0]  pq_h, pq_t, pq_n;
     logic        pq_empty, pq_full, qh_ready, run_go, rec_held;
     logic [2:0]  qh_d;
-    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_par [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1];
+    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_par [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1]; logic [1:0] pq_trim [0:1], st_trim;
     logic [6:0]  pq_sw [0:1], pq_sh [0:1];
     logic [1:0]  pq_i0 [0:1], pq_i1 [0:1], pq_pl [0:1];
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
@@ -146,7 +147,7 @@ module mc_lane #(
     typedef struct packed {
         logic lst, fmt16, pk10; logic [39:0] base; logic [31:0] stride; logic [15:0] lastx, lasty; logic signed [16:0] x0, y0;
         logic [6:0] w, h, r_lo, r_hi;
-        logic chase, warp; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
+        logic chase, warp; logic [1:0] trim; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
         logic signed [15:0] wa, wb, wg, wd; logic [15:0] wsx, wsy; logic [2:0] mode; logic [4:0] wt0, wt1;
         logic [PXW-1:0] px, py; logic [1:0] pl; logic par;
     } strip_t;
@@ -178,7 +179,7 @@ module mc_lane #(
         else begin
             if (req_acc) begin
                 sq[sq_t] <= '{lst: req_lst, fmt16: req_fmt16, pk10: (PK10 != 0) && req_pk10, base: req_base, stride: req_stride, lastx: req_lastx, lasty: req_lasty, x0: req_x0, y0: req_y0,
-                              w: req_w, h: req_h, r_lo: req_r_lo, r_hi: req_r_hi, chase: q_chase, warp: q_warp, sw: q_sw, sh: q_sh, i0: q_i0, i1: q_i1,
+                              w: req_w, h: req_h, r_lo: req_r_lo, r_hi: req_r_hi, chase: q_chase, warp: q_warp, trim: q_trim, sw: q_sw, sh: q_sh, i0: q_i0, i1: q_i1,
                               xf0: q_xf0, yf0: q_yf0, xs: q_xs, ys: q_ys, wa: q_wa, wb: q_wb, wg: q_wg, wd: q_wd, wsx: q_wsx, wsy: q_wsy,
                               mode: q_mode, wt0: q_wt0, wt1: q_wt1, px: q_px, py: q_py, pl: q_pl, par: q_par};
                 sq_t <= sq_t + 1'b1;
@@ -197,7 +198,7 @@ module mc_lane #(
         if (run_go) begin
             // the run thread: mc_filt samples st_* with mc_start next cycle, the writer reads the record rq_*[srun]
             mc_start <= 1'b1; run_v <= 1'b1; mc_tag <= srun; srun <= srun + 2'd1;
-            run_buf <= pq_buf[pq_h[0]]; st_chase <= pq_chase[pq_h[0]]; st_seq <= pq_seq[pq_h[0]];
+            run_buf <= pq_buf[pq_h[0]]; st_chase <= pq_chase[pq_h[0]]; st_seq <= pq_seq[pq_h[0]]; st_trim <= pq_trim[pq_h[0]];
             st_l <= pq_l[pq_h[0]]; st_warp <= pq_warp[pq_h[0]]; st_sw <= pq_sw[pq_h[0]]; st_sh <= pq_sh[pq_h[0]];
             st_i0 <= pq_i0[pq_h[0]]; st_i1 <= pq_i1[pq_h[0]]; st_xf0 <= pq_xf0[pq_h[0]]; st_yf0 <= pq_yf0[pq_h[0]]; st_xs <= pq_xs[pq_h[0]]; st_ys <= pq_ys[pq_h[0]];
             st_wa <= pq_wa[pq_h[0]]; st_wb <= pq_wb[pq_h[0]]; st_wg <= pq_wg[pq_h[0]]; st_wd <= pq_wd[pq_h[0]]; st_wsx <= pq_wsx[pq_h[0]]; st_wsy <= pq_wsy[pq_h[0]];
@@ -208,7 +209,7 @@ module mc_lane #(
         if (s_acc) begin
             // the request is with the fetch engine: its run joins the queue
             acc_cnt <= acc_cnt + 3'd1; pbuf <= !pbuf;
-            pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_par[pq_t[0]] <= sh_.par; pq_chase[pq_t[0]] <= sh_.chase;
+            pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_par[pq_t[0]] <= sh_.par; pq_chase[pq_t[0]] <= sh_.chase; pq_trim[pq_t[0]] <= sh_.trim;
             pq_l[pq_t[0]] <= sh_.lst; pq_warp[pq_t[0]] <= sh_.warp; pq_sw[pq_t[0]] <= sh_.sw; pq_sh[pq_t[0]] <= sh_.sh;
             pq_i0[pq_t[0]] <= sh_.i0; pq_i1[pq_t[0]] <= sh_.i1; pq_xf0[pq_t[0]] <= sh_.xf0; pq_yf0[pq_t[0]] <= sh_.yf0; pq_xs[pq_t[0]] <= sh_.xs; pq_ys[pq_t[0]] <= sh_.ys;
             pq_wa[pq_t[0]] <= sh_.wa; pq_wb[pq_t[0]] <= sh_.wb; pq_wg[pq_t[0]] <= sh_.wg; pq_wd[pq_t[0]] <= sh_.wd; pq_wsx[pq_t[0]] <= sh_.wsx; pq_wsy[pq_t[0]] <= sh_.wsy;
@@ -224,14 +225,14 @@ module mc_lane #(
 
     ref_fetch #(.PW(PW), .RING(RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
         .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_pk10(sh_.pk10), .req_base(sh_.base), .req_stride(sh_.stride),
-        .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
+        .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_trim_x(sh_.trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
         .buf_busy, .done(rf_done), .err, .perf_flags(rf_pf),
         .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq));
     mc_filt #(.PW(PW), .HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
-        .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .h_chase, .h_seq,
+        .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase, .h_seq,
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
         .x_frac0(st_xf0), .y_frac0(st_yf0), .x_step(st_xs), .y_step(st_ys),
         .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_sx4(st_wsx), .w_sy4(st_wsy),

@@ -93,19 +93,44 @@ def patch_extent(w, h, xs, ys):
     return rows, words
 
 
-async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024):
+def unscaled_phases(rng):
+    """(fx, fy) of an unscaled vector: each phase is 0 (a whole-sample part) four times in ten, else any of the 16."""
+    ph = lambda: 0 if rng.random() < 0.4 else rng.randint(0, 15)  # noqa: E731
+    return (ph() << 6) | 32, (ph() << 6) | 32
+
+
+def pick_trim(rng, fx, fy):
+    """mc_filt's trim for an unscaled run: bit 0 (x) / bit 1 (y) may be set where the phase is 0 (recon_top sets both
+    whenever it can; a run with phase 0 and the full patch must work as well). MC_NOTRIM=1: never."""
+    if os.environ.get("MC_NOTRIM"):
+        return 0
+    t = 0
+    if (fx >> 6) == 0 and rng.random() < 0.8:
+        t |= 1
+    if (fy >> 6) == 0 and rng.random() < 0.8:
+        t |= 2
+    return t
+
+
+TRIM_RUNS = [0, 0, 0, 0]
+
+
+async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024, trim=0):
     """The clamped patch, the way the two writers deliver it: up to four words a cycle from a word that is a multiple
     of 4 (ref_fetch: patch_n + 1 words on patch_dq) or single words (the block-copy loader), chosen per row; the lanes
     of patch_dq beyond the words written carry noise. With HW8 a row of several-word writes is, half the time, written
     up to eight words a cycle from a word that is a multiple of 8 (a write cut short is followed by single words to
     the next multiple of 4, then a quad)."""
     rows, words = patch_extent(w, h, xs, ys)
+    xb = x0 - 3
+    if trim & 1:                                          # no margin in x: ngrp words from column x0
+        words, xb = (w + 3) >> 2, x0
     def word(srow, w4):
         v = 0
         for l in range(4):
-            v |= srow[im.clip3(0, refW - 1, x0 - 3 + 4 * w4 + l)] << (12 * l)
+            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (12 * l)
         return v
-    for r in range(rows):
+    for r in (range(3, h + 3) if trim & 2 else range(rows)):   # no margin in y: the unit's own rows
         srow = ref[im.clip3(0, refH - 1, y0 - 3 + r)]
         quads = random.random() < 0.7
         octets = NWC == 8 and random.random() < 0.5
@@ -129,8 +154,9 @@ async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024)
     await Timer(1, "ns")
 
 
-async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs=1024, ys=1024, warp=None):
-    dut.lst.value = lst; dut.w.value = w; dut.h.value = h
+async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs=1024, ys=1024, warp=None, trim=0):
+    dut.lst.value = lst; dut.w.value = w; dut.h.value = h; dut.trim.value = trim
+    TRIM_RUNS[trim] += 1
     dut.interp_x.value = interp_x; dut.interp_y.value = interp_y
     dut.x_frac0.value = xf; dut.y_frac0.value = yf; dut.x_step.value = xs; dut.y_step.value = ys
     if warp is None:
@@ -225,8 +251,10 @@ async def mc_filt_vs_model(dut):
             y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
             if x0 - 3 < 0 or x0 + w + 4 > refW or y0 - 3 < 0 or y0 + h + 4 > refH:
                 stats["clamped"] += 1
+            trim = 0
             if xs == 1024 and ys == 1024:
-                fx, fy = (rng.randint(0, 15) << 6) | 32, (rng.randint(0, 15) << 6) | 32   # the phases of an unscaled MV
+                fx, fy = unscaled_phases(rng)                                             # the phases of an unscaled MV
+                trim = 0 if use_warp else pick_trim(rng, fx, fy)
             else:
                 fx, fy = rng.randint(0, 1023), rng.randint(0, 1023)
             interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
@@ -245,7 +273,7 @@ async def mc_filt_vs_model(dut):
                 await write_patch(dut, lst, ref, refW, refH, x0, y0, 8, 8)
                 preds.append(model_warp(ref, refW, refH, params, px, py, bd, compound))
             else:
-                await write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs, ys)
+                await write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs, ys, trim)
                 preds.append(model_pred(ref, refW, refH, x0, y0, fx, fy, xs, ys, w, h, interp_x, interp_y, bd, compound))
             if compound and lst == 0:
                 mode, wt0, wt1 = 1, 0, 0
@@ -259,7 +287,7 @@ async def mc_filt_vs_model(dut):
                 mode, wt0, wt1 = 4, 0, 0
             else:
                 mode, wt0, wt1 = 0, 0, 0
-            got, n, cycles = await run(dut, lst, w, h, interp_x, interp_y, fx, fy, bd, mode, wt0, wt1, xs, ys, warp)
+            got, n, cycles = await run(dut, lst, w, h, interp_x, interp_y, fx, fy, bd, mode, wt0, wt1, xs, ys, warp, trim)
         # expected (predict_inter's blend lines)
         clip1 = lambda v: 0 if v < 0 else mx if v > mx else v  # noqa: E731
         if kind == "single":
@@ -281,7 +309,7 @@ async def mc_filt_vs_model(dut):
         stats["scaled"] += (xs, ys) != (1024, 1024)
         stats["warp"] += use_warp
         stats["samples"] += w * h
-    dut._log.info(f"OK: {stats}{trace_line(tr)}")
+    dut._log.info(f"OK: {stats}; runs by trim (none, x, y, both) {TRIM_RUNS}{trace_line(tr)}")
 
 
 # ---------------------------------------------------------------- overlapped runs (2026-11-08)
@@ -290,12 +318,12 @@ async def mc_filt_vs_model(dut):
 # does: the next run's patch goes into the other patch buffer while a run is in flight, start comes as soon as h_ready,
 # and every output word is sorted by its tag and checked against the model when that run's done arrives.
 
-async def write_patch_buf(dut, pb, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024):
+async def write_patch_buf(dut, pb, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024, trim=0):
     dut.patch_buf.value = pb
-    await write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs, ys)
+    await write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs, ys, trim)
 
 
-async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs, ys, warp, rbuf, tag, direct=0):
+async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs, ys, warp, rbuf, tag, direct=0, trim=0):
     """Wait for h_ready, then one start pulse with the run's parameters (the registered handshake recon_top uses)."""
     waited = 0
     while True:
@@ -306,7 +334,8 @@ async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode,
         waited += 1
         assert waited < 40000, "h_ready never came"
     await Timer(1, "ns")
-    dut.lst.value = lst; dut.w.value = w; dut.h.value = h
+    dut.lst.value = lst; dut.w.value = w; dut.h.value = h; dut.trim.value = trim
+    TRIM_RUNS[trim] += 1
     dut.interp_x.value = interp_x; dut.interp_y.value = interp_y
     dut.x_frac0.value = xf; dut.y_frac0.value = yf; dut.x_step.value = xs; dut.y_step.value = ys
     if warp is None:
@@ -444,8 +473,10 @@ async def mc_filt_overlap(dut):
             ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
             x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
             y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
+            trim = 0
             if xs == 1024 and ys == 1024:
-                fx, fy = (rng.randint(0, 15) << 6) | 32, (rng.randint(0, 15) << 6) | 32
+                fx, fy = unscaled_phases(rng)
+                trim = 0 if use_warp else pick_trim(rng, fx, fy)
             else:
                 fx, fy = rng.randint(0, 1023), rng.randint(0, 1023)
             interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
@@ -476,7 +507,7 @@ async def mc_filt_overlap(dut):
             else:
                 mode, wt0, wt1 = 0, 0, 0
             plan.append(dict(lst=lst, ref=ref, x0=x0, y0=y0, fx=fx, fy=fy, interp_x=interp_x, interp_y=interp_y,
-                             mode=mode, wt0=wt0, wt1=wt1, warp=warp))
+                             mode=mode, wt0=wt0, wt1=wt1, warp=warp, trim=trim))
         clip1 = lambda v: 0 if v < 0 else mx if v > mx else v  # noqa: E731
         if kind == "single":
             exp = [[clip1(preds[0][i][j]) for j in range(w)] for i in range(h)]
@@ -497,11 +528,11 @@ async def mc_filt_overlap(dut):
             if use_warp:
                 await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], 8, 8)
             else:
-                await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], w, h, xs, ys)
+                await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], w, h, xs, ys, r["trim"])
             tag = runs & 3
             col.pending.append(dict(tag=tag, label=label, w=w, h=h, mode=r["mode"], exp=exp if k == len(plan) - 1 else None))
             await start_when_ready(dut, r["lst"], w, h, r["interp_x"], r["interp_y"], r["fx"], r["fy"], bd, r["mode"], r["wt0"], r["wt1"],
-                                   xs, ys, r["warp"], pb, tag, direct=int(rng.random() < 0.6))
+                                   xs, ys, r["warp"], pb, tag, direct=int(rng.random() < 0.6), trim=r["trim"])
             runs += 1
             assert not col.failures, col.failures[0]
         stats[kind] += 1
@@ -527,17 +558,20 @@ async def mc_filt_overlap(dut):
 # the request number counting; the outputs are the model's whichever of the two leads. With HW8 the writer delivers whole
 # octets. A share MC_WARP of the runs are warp runs (one 8 x 8 from a 15-row patch of four words: K60-153, the chase of
 # a warp run had no unit test).
-async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap):
+async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap, trim=0):
     rows, words = patch_extent(w, h, 1024, 1024)
+    xb = x0 - 3
+    if trim & 1:
+        words, xb = (w + 3) >> 2, x0
     def word(srow, w4):
         v = 0
         for l in range(4):
-            v |= srow[im.clip3(0, refW - 1, x0 - 3 + 4 * w4 + l)] << (12 * l)
+            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (12 * l)
         return v
     for _ in range(lead):
         await RisingEdge(dut.clk)
     await Timer(1, "ns")
-    for r in range(rows):
+    for r in (range(3, h + 3) if trim & 2 else range(rows)):
         srow = ref[im.clip3(0, refH - 1, y0 - 3 + r)]
         for w4 in range(0, words, NWC):
             while rng.random() < gap:                     # the writer waits for a row (its data, the ring)
@@ -580,10 +614,12 @@ async def mc_filt_chase(dut):
         ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
         x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
         y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
-        fx, fy = (rng.randint(0, 15) << 6) | 32, (rng.randint(0, 15) << 6) | 32
+        fx, fy = unscaled_phases(rng)
         interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
         warp = None
+        trim = pick_trim(rng, fx, fy)
         if rng.random() < warp_share:
+            trim = 0
             w, h = 8, 8
             params, shear = random_warp_params(rng)
             px, py = rng.randint(0, 64), rng.randint(0, 64)
@@ -602,21 +638,22 @@ async def mc_filt_chase(dut):
         lead = rng.randint(1, 40) if run_first else 0
         wait = 0 if run_first else rng.choice([0, 1, 2, 3, rng.randint(4, 500)])
         gap = rng.choice([0.0, 0.0, 0.2, 0.6])
-        wtask = cocotb.start_soon(write_patch_chased(dut, pb, 0, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap))
+        wtask = cocotb.start_soon(write_patch_chased(dut, pb, 0, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap, trim))
         for _ in range(wait):
             await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.rbuf.value = pb; dut.chase.value = 1; dut.run_seq.value = seq
-        got, n, cycles = await run(dut, 0, w, h, interp_x, interp_y, fx, fy, bd, 0, 0, 0, warp=warp)
+        got, n, cycles = await run(dut, 0, w, h, interp_x, interp_y, fx, fy, bd, 0, 0, 0, warp=warp, trim=trim)
         await wtask
         clip1 = lambda v: 0 if v < 0 else mx if v > mx else v  # noqa: E731
         assert n == w * h, f"chase iter {it}: got {n} samples, expected {w * h} ({w}x{h})"
         for i in range(h):
             for j in range(w):
-                assert got[i][j] == clip1(exp[i][j]), (f"chase iter {it}: {w}x{h} bd {bd} warp {warp is not None} run_first {run_first} lead {lead} wait {wait} gap {gap} "
+                assert got[i][j] == clip1(exp[i][j]), (f"chase iter {it}: {w}x{h} bd {bd} warp {warp is not None} trim {trim} run_first {run_first} lead {lead} wait {wait} gap {gap} "
                                                        f"seq {seq} buf {pb}: ({j},{i}) rtl {got[i][j]} model {clip1(exp[i][j])}")
         stats["runs"] += 1; stats["run_first"] += run_first; stats["writer_first"] += not run_first; stats["samples"] += w * h
         stats["warp"] += warp is not None
         seq = (seq + 1) & 7; pb ^= 1
     dut.chase.value = 0
-    dut._log.info(f"OK chase: {stats}{trace_line(tr)}")
+    assert os.environ.get("MC_NOTRIM") or all(TRIM_RUNS), f"a kind of trim never ran: {TRIM_RUNS}"
+    dut._log.info(f"OK chase: {stats}; runs by trim (none, x, y, both) so far {TRIM_RUNS}{trace_line(tr)}")

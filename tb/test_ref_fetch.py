@@ -44,17 +44,21 @@ def trace_line(tr):
     return f"; {tr.line()}" if tr else ""
 
 
-def check_write_shape(what, w, w4, nw):
+def check_write_shape(what, w, w4, nw, trim=0):
     """The writer's full rate: every write starts at a multiple of the words a cycle and carries all the row has left
     up to that number."""
-    words = ((w + 3) >> 2) + 2
+    words = ((w + 3) >> 2) + (0 if trim & 1 else 2)
     assert w4 % NWC == 0 and nw == min(NWC, words - w4), f"{what}: write of {nw} words at word {w4} of a {words}-word row ({NWC} words a cycle)"
 
 
-def expected_words(pic, W, H, x0, y0, w, h, lst):
+def expected_words(pic, W, H, x0, y0, w, h, lst, trim=0):
+    """trim (K60-175): bit 0, no margin in x (req_trim_x: ngrp words from column x0); bit 1, no margin in y (the row
+    range [3, h + 3))."""
     ngrp = (w + 3) >> 2
     exp = {}
-    for r in range(h + 7):
+    if trim & 1:
+        x0 += 3; ngrp -= 2
+    for r in (range(3, h + 3) if trim & 2 else range(h + 7)):
         srow = pic[im.clip3(0, H - 1, y0 - 3 + r)]
         for w4 in range(ngrp + 2):
             v = 0
@@ -116,11 +120,12 @@ def random_unit(rng, W, H):
     return w, h, x0, y0
 
 
-def drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf):
+def drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf, trim=0):
     dut.req_lst.value = lst; dut.req_fmt16.value = int(bool(fmt16)); dut.req_pk10.value = int(fmt16 == 2); dut.req_base.value = base; dut.req_stride.value = stride
     dut.req_lastx.value = W - 1; dut.req_lasty.value = H - 1
     dut.req_x0.value = x0; dut.req_y0.value = y0; dut.req_w.value = w; dut.req_h.value = h
-    dut.req_r_lo.value = 0; dut.req_r_hi.value = 0
+    dut.req_r_lo.value = 3 if trim & 2 else 0; dut.req_r_hi.value = h + 3 if trim & 2 else 0
+    dut.req_trim_x.value = trim & 1
     dut.req_buf.value = buf
 
 
@@ -131,6 +136,7 @@ async def reset(dut):
     dut.buf_busy.value = 0
     dut.req_r_lo.value = 0
     dut.req_r_hi.value = 0
+    dut.req_trim_x.value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
@@ -146,7 +152,7 @@ async def ref_fetch_regions(dut):
     mem = AxiMem(dut, dut.clk, seed=seed, stall=0.3)
     cocotb.start_soon(mem.run_read())
     await reset(dut)
-    stats = {"units": 0, "words": 0, "clamped": 0, "fmt16": 0, "pk10": 0, "pk10_beats": {}}
+    stats = {"units": 0, "words": 0, "clamped": 0, "fmt16": 0, "pk10": 0, "pk10_beats": {}, "trim": [0, 0, 0, 0]}
     tr = port_trace(dut)
     for it in range(iters):
         fmt16 = pick_format(rng)
@@ -154,13 +160,15 @@ async def ref_fetch_regions(dut):
         w, h, x0, y0 = random_unit(rng, W, H)
         lst = rng.randint(0, 1)
         buf = rng.randint(0, 1)
+        trim = rng.choice([0, 0, 1, 2, 3])                   # a request without the filter's margins in x / in y
+        stats["trim"][trim] += 1
         ngrp = (w + 3) >> 2
         if x0 - 3 < 0 or x0 - 3 + 4 * (ngrp + 2) > W or y0 - 3 < 0 or y0 + h + 4 > H:
             stats["clamped"] += 1
         stats["fmt16"] += int(bool(fmt16)); stats["pk10"] += int(fmt16 == 2)
         beats0 = mem.read_beats
         # request
-        drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf)
+        drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf, trim)
         dut.req_valid.value = 1
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
@@ -175,7 +183,7 @@ async def ref_fetch_regions(dut):
                 assert int(dut.patch_buf.value) == buf, f"iter {it}: patch write names buffer {int(dut.patch_buf.value)}, request said {buf}"
                 key = (int(dut.patch_list.value), int(dut.patch_row.value), int(dut.patch_w4.value))
                 nw = int(dut.patch_n.value) + 1              # up to four words a cycle (2026-11-23; HW8: eight)
-                check_write_shape(f"iter {it}", w, key[2], nw)
+                check_write_shape(f"iter {it}", w, key[2], nw, trim)
                 dq = int(dut.patch_dq.value)
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
@@ -188,7 +196,7 @@ async def ref_fetch_regions(dut):
         await Timer(1, "ns")
         assert not mem.errors, f"iter {it}: AXI errors {mem.errors[:3]}"
         assert int(dut.err.value) == 0, f"iter {it}: err set"
-        exp = expected_words(pic, W, H, x0, y0, w, h, lst)
+        exp = expected_words(pic, W, H, x0, y0, w, h, lst, trim)
         missing = [k for k in exp if k not in got]
         extra = [k for k in got if k not in exp]
         assert not missing and not extra, f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H}: missing {missing[:4]} extra {extra[:4]}"
@@ -196,14 +204,17 @@ async def ref_fetch_regions(dut):
             if got[k] != exp[k]:
                 gl = [(got[k] >> (12 * l)) & 0xFFF for l in range(4)]
                 el = [(exp[k] >> (12 * l)) & 0xFFF for l in range(4)]
-                raise AssertionError(f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16} stride {stride}: word {k} rtl {gl} exp {el}")
+                raise AssertionError(f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16} stride {stride} trim {trim}: word {k} rtl {gl} exp {el}")
         stats["units"] += 1
         stats["words"] += len(exp)
         if fmt16 == 2:
             # the packed read pattern: each row is the beats floor(cx_lo / 51) .. floor(cx_hi / 51) of its picture row
-            cx_lo = im.clip3(0, W - 1, x0 - 3); cx_hi = im.clip3(0, W - 1, x0 - 3 + 4 * (ngrp + 2) - 1)
+            # (a request without margins: columns x0 .. x0 + 4 ngrp - 1, the unit's h rows)
+            xl = x0 if trim & 1 else x0 - 3
+            cx_lo = im.clip3(0, W - 1, xl); cx_hi = im.clip3(0, W - 1, xl + 4 * (ngrp + (0 if trim & 1 else 2)) - 1)
             nb = cx_hi // 51 - cx_lo // 51 + 1
-            assert mem.read_beats - beats0 == (h + 7) * nb, f"iter {it}: {mem.read_beats - beats0} beats read, the packed layout has {(h + 7) * nb} ({nb} a row)"
+            nr = h if trim & 2 else h + 7
+            assert mem.read_beats - beats0 == nr * nb, f"iter {it}: {mem.read_beats - beats0} beats read, the packed layout has {nr * nb} ({nb} a row)"
             stats["pk10_beats"][nb] = stats["pk10_beats"].get(nb, 0) + 1
     assert not PK10 or (stats["pk10"] > 0 and len(stats["pk10_beats"]) >= 2), f"PK10: packed rows of one length only: {stats}"
     dut._log.info(f"OK: {stats} read bursts {getattr(mem, 'read_bursts', 0)} beats {getattr(mem, 'read_beats', 0)}{trace_line(tr)}")
@@ -231,13 +242,13 @@ async def ref_fetch_pipelined(dut):
             w, h, x0, y0 = random_unit(rng, W, H)
             lst = rng.randint(0, 1)
             buf = (k + i) & 1 if rng.random() < 0.8 else rng.randint(0, 1)
-            reqs.append((w, h, x0, y0, lst, buf))
+            reqs.append((w, h, x0, y0, lst, buf, rng.choice([0, 0, 1, 2, 3])))
         # the issuer: present the next request the cycle after the previous one was accepted
         state = {"accepted": 0, "dones": 0}
 
         async def issuer():
-            for (w, h, x0, y0, lst, buf) in reqs:
-                drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf)
+            for (w, h, x0, y0, lst, buf, trim) in reqs:
+                drive_request(dut, fmt16, base, stride, W, H, x0, y0, w, h, lst, buf, trim)
                 dut.req_valid.value = 1
                 while True:
                     await RisingEdge(dut.clk)
@@ -289,7 +300,7 @@ async def ref_fetch_pipelined(dut):
                 assert pb == reqs[dones][5], f"group {stats['groups']} request {dones}: buffer {pb}, request said {reqs[dones][5]}"
                 key = (int(dut.patch_list.value), int(dut.patch_row.value), int(dut.patch_w4.value))
                 nw = int(dut.patch_n.value) + 1
-                check_write_shape(f"group {stats['groups']} request {dones}", reqs[dones][0], key[2], nw)
+                check_write_shape(f"group {stats['groups']} request {dones}", reqs[dones][0], key[2], nw, reqs[dones][6])
                 dq = int(dut.patch_dq.value)
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
@@ -303,8 +314,8 @@ async def ref_fetch_pipelined(dut):
         assert state["accepted"] == n, f"group {stats['groups']}: {state['accepted']} of {n} requests accepted"
         assert not mem.errors, f"group {stats['groups']}: AXI errors {mem.errors[:3]}"
         assert int(dut.err.value) == 0, f"group {stats['groups']}: err set"
-        for i, (w, h, x0, y0, lst, buf) in enumerate(reqs):
-            exp = expected_words(pic, W, H, x0, y0, w, h, lst)
+        for i, (w, h, x0, y0, lst, buf, trim) in enumerate(reqs):
+            exp = expected_words(pic, W, H, x0, y0, w, h, lst, trim)
             missing = [kk for kk in exp if kk not in got[i]]
             extra = [kk for kk in got[i] if kk not in exp]
             assert not missing and not extra, (f"group {stats['groups']} request {i}: {w}x{h} at ({x0},{y0}) in {W}x{H} buf {buf}: "
