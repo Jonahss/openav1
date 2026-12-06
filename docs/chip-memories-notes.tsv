@@ -1,0 +1,28 @@
+# module	array	kind	class	status   (read by tools/chip_memories.py --notes; array * = the module's other arrays)
+mv_mem	written	row bitmap (64 rows x 1024 flags), read-modify-write + lookup	a: both reads known a clock early; one bypass stage	CONVERTED: two 1024 x 64 memories
+lf_cbuf	mem	column buffer of a filter stage (192-bit blocks by row)	a: read captured by registers in the same clock / address a clock ahead	CONVERTED in cdef_stream (192 x 64 x 6 a plane) and lf_stream (192 x 32 x 5 a plane); the 30 x 32 strength buffers stay flip-flops (960 bits)
+lf_feed	top_e	line buffer (one entry a block column, carried band to band)	a: read issued with the block request	CONVERTED: 46 x 1024 memory
+lf_feed	left_e	register file (one entry a block row)	c: 1,472 bits	stays flip-flops
+recon_top	mask_bank	compound mask store, eight banks of 2048 x 7, registered reads	a: already synchronous; the front end misread a two-dimensional array	CONVERTED: one array a bank
+recon_top	bdf_m	bitmap of filled rows, read-modify-write	c/a: 4,352 bits, two reads	stays flip-flops; decision 6
+recon_top	*	performance counters and small register files	c: under 2 kbit	stays flip-flops
+itx2d	g_bank[*].mem	transpose memory: 64 banks of 64 x 22, row or column access	a in structure (rd_r <= rotated read), timing unknown	NEEDS A DECISION (1)
+pal_syntax	cmap_y	palette colour-index map, registered read behind a multiplexer	a: one array, plane in the address	CONVERTED: with cmap_uv one 3 x 8192 memory
+pal_syntax	cmap_uv	palette colour-index map	a	CONVERTED (see cmap_y)
+coef_rd	nz_mem	bitmap of non-zero coefficients (rows of 32), read-modify-write + lookup	a: address known a clock before the store	CONVERTED: two 32 x 256 memories
+coef_rd	lev	level map of the block, six neighbours read in one clock	b: six read ports	NEEDS A DECISION (2)
+cfl	*	luma region store (replaced on the head by two 120 x 64 arrays H0 / H1)	not classified: changed since the measured commit	NEEDS A DECISION (3)
+blk_ctx	seg_prev	line buffer of segment ids (48-bit words), two words read in one clock	a with two copies; 3,072 bits an engine	NEEDS A DECISION (4)
+cdef_stream	win	the 4 x 4 block window, every entry read every clock	c: registers, not a memory (depth 4)	stays flip-flops
+cdef_stream	ctxw	carried rows of four window columns	c: depth 4	stays flip-flops
+mi_store	g_cdb[*].mem	CDEF index store, 256 x 4	c: 1,024 bits each	stays flip-flops; decision 6
+ipred	fi_buf	filter-intra patch store, four neighbours read in one clock	b: four read ports	NEEDS A DECISION (5)
+ipred	*	pipeline register pair	c: depth 2	stays flip-flops
+sr_stream	*	pipeline registers (depth 2)	c: depth 2	stays flip-flops
+mc_filt	*	filter pipeline registers and windows (depth 2 to 4)	c: depth 2-4	stays flip-flops
+mc_lane	*	four-entry queue	c: 1,500 bits, depth 4	stays flip-flops
+cdef_dir	*	pipeline registers (depth 2 to 8)	c: depth 2-8	stays flip-flops
+cdef_row	*	pipeline registers (depth 2)	c: depth 2	stays flip-flops
+lr_stream	*	pipeline registers (depth 2 to 8)	c: depth 2-8	stays flip-flops
+itx_unr	*	stage registers of the unrolled transform (88 x 16 ... 22 x 64, up to 13 reads)	c: 1,408 bits each, several read ports	stays flip-flops
+dec_host	ih_w	host register file, 64 x 32	c: 2,048 bits, register interface	stays flip-flops
