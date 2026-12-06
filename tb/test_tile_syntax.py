@@ -446,6 +446,8 @@ async def tile_vs_model(dut):
         seq = sm.SequenceState()
         hdr_iter = iter(getattr(d, "frame_headers", []))
         for fi, tl in enumerate(frames):
+            if frames_sel and fi > max(frames_sel):
+                break                       # nothing after the last frame asked for is needed (the model alone took hours on a 240-frame clip)
             h = None
             for h in hdr_iter:
                 if h.show_existing_frame:
