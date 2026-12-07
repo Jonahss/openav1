@@ -259,7 +259,7 @@ Read from titles (and the description for K60-64, 130, 180, 182, 189). Not chang
 - tools/timing_census.py + tools/timing_census.tcl: replaced by tools/timing/near_crit.tcl + nc_families.py.
 - tools/frame_sim.sh: replaced by `bin/whatif_frame.sh --card`.
 
-The first draft of this census (commit 1fdbcff) marked eight more tools dead from "no user in the repository". Read
+The first draft of this census (commit 1fdbcff) marked nine more rows dead from "no user in the repository". Read
 again before deleting, they still work and still have a purpose, so they are listed instead (6.2): a tool nobody
 calls is not the same as a tool nobody needs.
 

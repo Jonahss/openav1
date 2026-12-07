@@ -5,7 +5,11 @@
 #
 #   batch.sh status                    what is on next beyond main, the batch nightly's count, the batch's image lines
 #   batch.sh add <ref> [<ref> ...]     put branches or commits on next: fast-forward when next is an ancestor of the ref,
-#                                      otherwise cherry-pick main..ref in order; refuses while next's worktree is dirty
+#                                      otherwise cherry-pick main..ref in order; refuses while next's worktree is dirty.
+#                                      Then the chip check of each ref starts by itself (tools/chip_check.py, K60-189:
+#                                      every RTL module the ref changes synthesised in Nangate45 before and after, the
+#                                      slower ones named; detached, through ramq; verdict in ~/chip/check/<sha>.txt,
+#                                      listed in ~/logs/chip-checks.log, shown by 'batch.sh status')
 #   batch.sh nightly [CHG-n,CHG-m]     the batch's nightly on next's commit (bin/nightly_run.sh: its ticket on the Builds
 #                                      board, linked to the changes named); refuses while a nightly of next is running
 #   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
@@ -34,7 +38,11 @@ case "$verb" in
       echo "nightly next-$(h): $(grep -c ^PASS "$(nlog)") PASS, $(grep -c ^FAIL "$(nlog)") FAIL, $(grep ^DONE "$(nlog)" | tail -1 || true)$(running && echo ' (running)')"
       grep ^FAIL "$(nlog)" | cut -c1-160
     else echo "nightly next-$(h): none yet$(running && echo ' (a nightly of an earlier commit of next is running)')"; fi
-    grep -- "-$(h) rc=" ~/logs/u200-builds.log 2>/dev/null | cut -c27-200 || true;;
+    grep -- "-$(h) rc=" ~/logs/u200-builds.log 2>/dev/null | cut -c27-200 || true
+    # the chip checks of the last refs added (tools/chip_check.py): the verdict line, or that it is still running
+    tail -5 ~/logs/chip-checks.log 2>/dev/null | while read -r _ ref sha f; do
+      v=$(grep -E "^CHIP_CHECK" "$f" 2>/dev/null | tail -1); echo "chip check $ref ($sha): ${v:-running or not started (log ~/logs/chip-check-$sha.out)}"
+    done;;
   add)
     [ $# -ge 1 ] || { echo "usage: batch.sh add <ref> [<ref> ...]" >&2; exit 2; }
     [ -z "$(git -C "$N" status --short | grep -v '^??')" ] || { echo "batch.sh: $N has uncommitted changes" >&2; exit 1; }
@@ -49,6 +57,10 @@ case "$verb" in
         done
         echo "next has $ref by cherry-pick ($(h))"
       fi
+      sha=$(git -C "$N" rev-parse --short=7 "$ref")
+      ( setsid nohup python3 "$here/../tools/chip_check.py" "$ref" --out "$HOME/chip/check/$sha.txt" > "$HOME/logs/chip-check-$sha.out" 2>&1 & )
+      echo "$(date -u +%FT%TZ) $ref $sha $HOME/chip/check/$sha.txt" >> ~/logs/chip-checks.log
+      echo "chip check of $ref ($sha) started: verdict in ~/chip/check/$sha.txt (last line CHIP_CHECK or CHIP_CHECK_ABORT)"
     done;;
   nightly)
     running && { echo "batch.sh: a nightly of next is already running (batch.sh stop-nightly to restart a batch that grew)" >&2; exit 1; }
