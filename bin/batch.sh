@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # batch.sh: the batch workflow on atium (WF-37; Jonah 2026-11-30: more tickets and commits into each nightly and image).
 # Changes land on the integration branch `next` (worktree ~/openav1-wt-next) after their fast checks; one nightly and
-# one image pair cover the whole batch; main moves to `next` when that nightly has passed. No per-change nightlies.
+# one image cover the whole batch; main moves to `next` when that nightly has passed. No per-change nightlies.
 #
 #   batch.sh status                    what is on next beyond main, the batch nightly's count, the batch's image lines
 #   batch.sh add <ref> [<ref> ...]     put branches or commits on next: fast-forward when next is an ancestor of the ref,
@@ -14,8 +14,12 @@
 #                                      board, linked to the changes named); refuses while a nightly of next is running
 #   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
 #                                      batch that grew; the reason goes on the ticket)
-#   batch.sh images <tag> [CHG-n,..]   the image pair u200-<tag>80-<commit> / u200-<tag>90-<commit> with the standing
-#                                      image's options (STANDING below), through bin/image.sh; not held for the nightly
+#   batch.sh images <tag> [CHG-n,..] [--mhz N]
+#                                      the image u200-<tag>90-<commit> with the standing image's options (STANDING
+#                                      below), through bin/image.sh; not held for the nightly. One image, at 90 MHz:
+#                                      the card is the test bench and the figure read from it is clocks per frame,
+#                                      which does not depend on its clock (WF-50; the 80 + 90 pair until 2026-12-07).
+#                                      --mhz 80 builds the other one, for a commit whose 90 MHz image did not meet
 #   batch.sh standing                  print the standing image's build.sh options (STANDING below; bin/gate.sh reads them)
 #   batch.sh land                      main := next (fast-forward; the push is the Pi's), only when the nightly of next's commit reads
 #                                      DONE rc=0 with no FAIL line
@@ -61,7 +65,9 @@ case "$verb" in
       ( setsid nohup python3 "$here/../tools/chip_check.py" "$ref" --out "$HOME/chip/check/$sha.txt" > "$HOME/logs/chip-check-$sha.out" 2>&1 & )
       echo "$(date -u +%FT%TZ) $ref $sha $HOME/chip/check/$sha.txt" >> ~/logs/chip-checks.log
       echo "chip check of $ref ($sha) started: verdict in ~/chip/check/$sha.txt (last line CHIP_CHECK or CHIP_CHECK_ABORT)"
-    done;;
+    done
+    # the two-second check a branch should have had (2026-12-07: bf7096d went on next without it and cost a nightly)
+    ( cd "$N" && python3 tools/check_decl_order.py rtl/*.sv ) || { echo "batch.sh: next ($(h)) FAILS tools/check_decl_order.py: fix it before 'batch.sh nightly'" >&2; exit 1; };;
   nightly)
     running && { echo "batch.sh: a nightly of next is already running (batch.sh stop-nightly to restart a batch that grew)" >&2; exit 1; }
     tag=next-$(h)
@@ -87,12 +93,16 @@ case "$verb" in
     if [ -n "$b" ]; then "$here/vk" build-close "$b" Void "stopped at ${p:-0} PASS ${f:-0} FAIL: $why" && echo "$b closed as Void"
     else echo "batch.sh: could not find the build ticket 'nightly $tag': close it as Void by hand ($why)"; fi;;
   images)
-    tag=${1:?image tag, e.g. k4wf}; chg=${2:-}
-    for mhz in 80 90; do
-      ( CHG="$chg" setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz > ~/logs/image-launch-$tag$mhz.out 2>&1 & )
-      sleep 20
-    done
-    echo "launched u200-${tag}80-$(h) and u200-${tag}90-$(h) ($STANDING); lines will be in ~/logs/u200-builds.log"
+    tag=${1:?image tag, e.g. k4wf}; shift; chg=; mhz=90
+    while [ $# -gt 0 ]; do case $1 in
+      --mhz) mhz=${2:?--mhz N}; shift 2;;
+      -*) echo "batch.sh images: unknown option $1" >&2; exit 2;;
+      *) chg=$1; shift;;
+    esac; done
+    case $mhz in 80|90) ;; *) echo "batch.sh images: --mhz is 90 (the default) or 80, not $mhz" >&2; exit 2;; esac
+    ( CHG="$chg" setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz > ~/logs/image-launch-$tag$mhz.out 2>&1 & )
+    sleep 20
+    echo "launched u200-${tag}${mhz}-$(h) ($STANDING --mhz $mhz); its line will be in ~/logs/u200-builds.log"
     bash -lc "ramq ps" | grep -- "-$(h)" | cut -c1-100;;
   standing) echo "$STANDING";;
   land)
