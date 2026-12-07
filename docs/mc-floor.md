@@ -240,6 +240,23 @@ Chip clock by pictures of head start, model (k = 0, 2, 4, 8, average):
 prediction's changes move them by under 1 % at k = 4 until blocks in flight change. That frame is the next thing to
 look at for this clip, and it is not an inter-prediction question.
 
+**The no-hold row is wrong: measured 2026-12-07 (K60-194), it is worth 0.4 % of a frame, not 4 %.** Built on
+branch `k60-nohold` (98adec2: a transform block of a whole-predicted block is taken while the vertical sides run and
+meets them only at its residual add; bit-exact on `dec_host_inter` 8-bit + OBMC and 10-bit, `recon_top` 372 -> 372 MHz
+and 3,934 -> 3,935 thousand NAND2 equivalents as its own top). Whole 4K frames in the card's form against `next`
+5475f34, both sides "TESTS=1 PASS=1 FAIL=0": 4thTTlsnjFo frame 3 3,264,556 -> 3,251,087 clocks (-13,469), taras-YGehldC-PA
+frame 6 3,207,851 -> 3,196,399 (-11,452). The model gave 172,324 and 175,501 a frame. What the counters say: runs
+waited between the filter's sides (`M_filt_run_between_sides`) for 100,808 and 106,526 clocks in the base, held or
+not, so the hold could never have cost 170 thousand; with the change 83,871 and 87,775. The transform side's wait
+for a prediction did not move (`W_tx_waits_prediction` 1,870,661 -> 1,870,642 and 1,682,138 -> 1,688,254): on
+these frames it waits for the chain of the block's own prediction, not for a held vertical side. The event model's
+hold term (`tools/mc_whatif.py`, "V ... is held while the transform FSM writes") delays a run by the whole
+transform interval whenever its start falls inside one, and the model spreads the frame's transform work evenly over
+the blocks; neither is what the RTL does. The rows of this table that come from the same model without a
+simulation behind them (per-block overhead, three and four blocks in flight) are to be read with that in mind:
+a candidate here is priced only when a whole-frame simulation has confirmed it. Not merged: 0.4 % does not pay for
+a second handshake between the transform FSM and the filters.
+
 Notes on the rows.
 
 **Copy path for whole-sample vectors.** Built as the trim rather than as a separate path: a whole part's filter row

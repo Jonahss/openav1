@@ -82,9 +82,9 @@ So there are two different things to shorten:
 | lever | what it shortens | state |
 |---|---|---|
 | sign pass over the non-zero coefficients (K60-195) | syntax: 4thTT frame 1 15.05 M -> 12.98 M clocks in the whole decoder, simulation, bit-exact | on `next`, not yet on the card |
-| the vertical sides not held while the transform side works (K60-194) | prediction waits: 172 k / 176 k clocks a frame by the model of `docs/mc-floor.md` | being built |
-| per-block overhead off the block's path (K60-194, second part) | prediction waits: 100 k / 59 k a frame, model | design |
-| three or four blocks in flight | prediction waits: 252 k to 308 k a frame, model | priced, a redesign of the block and transform FSMs |
+| the vertical sides not held while the transform side works (K60-194) | prediction waits: the model said 172 k / 176 k clocks a frame; measured 13 k / 11 k (0.4 %) on two whole frames | built on a branch, not merged: not worth it |
+| per-block overhead off the block's path | prediction waits: 100 k / 59 k a frame by the same model, unconfirmed | needs a whole-frame simulation before it is believed |
+| three or four blocks in flight | prediction waits: 252 k to 308 k a frame by the same model, unconfirmed | a redesign of the block and transform FSMs; needs a measured bound first |
 | the filter chain's pace: luma CDEF, 11.5 clocks an 8x8 block as built (K60-31, K60-120) | the 1.50 M floor: the need of light streams, 15 to 18 frames of the two heavy clips | measured, no design |
 | engines side by side (K60-176) | syntax on the heavy frames: the four engines take turns today | sized (`docs/entropy-floor.md`, D), not designed |
 | block syntax: the MV stack wait, the clocks around `all_zero` (entropy-floor F) | syntax | measured states, no design |
