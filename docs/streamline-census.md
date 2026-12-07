@@ -50,7 +50,7 @@ Nothing here has been changed; section 6 is the list for step E.
 
 | file | mark | users (git grep) | note |
 |---|---|---|---|
-| argon_index.py | dead | none | 2026-10-10 Argon index; one-off |
+| argon_index.py | verify | none | an index of the Argon set's headers (2026-10-10); no caller, a standalone tool |
 | bisect_twin.sh | verify | none | bisects the dec_host twin over commits; a debugging tool with no caller, keep |
 | blk_census.py | chip | none | inter blocks by width (K60-153); **its docstring calls itself `mv_census.py` and describes the K60-145 census**, not what the file name and the commit say: one of the two is wrong |
 | check_decl_order.py | verify | gate.sh, nightly, docs | |
@@ -65,7 +65,7 @@ Nothing here has been changed; section 6 is the list for step E.
 | chip_figures.py | chip | chip_synth, chip docs, sta.tcl | reach, gates, memories |
 | chip_memories.py | chip | chip-memories | |
 | cmp_dump_refout.py | verify | test_dec_top, demo.sh | |
-| cmp_stages.py | dead | none (model_stages.py names it in a comment) | 2026-09-27 stage-by-stage dump compare of the frame-buffer flow |
+| cmp_stages.py | verify | none (model_stages.py names it in a comment) | compares TS_DUMP frame dumps stage by stage; test_dec_top.py still writes TS_DUMP |
 | congest_paths.py | proxy | none | U200 congestion classes (WF-34) |
 | dav1d_trace_patch.py | verify | NOTICE, README, bootstrap, tile_model, trace.sh | |
 | decode.py | verify | fuzz_streams.sh, README | the standalone Python intra decoder (fuzz reference) |
@@ -74,7 +74,7 @@ Nothing here has been changed; section 6 is the list for step E.
 | equiv_rtl.sh | chip | chip-clock, chip-memories, rtl | yosys equivalence for chip-clock restructures |
 | fetch_census.py | chip | crop_clip, reference-prefetch, blk_census, mc_census | reference traffic per frame from the model (DRAM bandwidth does not scale with the chip clock, so this stays) |
 | footprint.py, footprint_mem.py | proxy | footprint.sh, footprint.md | U200 LUT census (K60-146) |
-| frame_sim.sh | dead | none | one 1080p frame with FBX 11 and **two** tile engines (the card geometry of 2026-11-19); whatif_frame.sh replaced it |
+| frame_sim.sh | dead (removed, step E) | none | one 1080p frame with FBX 11 and **two** tile engines (the card geometry of 2026-11-19); `bin/whatif_frame.sh --card` does the same on the card's configuration and clips |
 | fuzz_streams.sh | verify | README | |
 | gate_block.sh | verify | blk_gate, code-tour, gate models README | |
 | gate_in_list.txt | verify | gate.sh, packed-ref | |
@@ -85,11 +85,11 @@ Nothing here has been changed; section 6 is the list for step E.
 | gen_y4m_motion.py | verify | nightly.sh | |
 | gen_y4m_warp.py | dead | none | made `streams/inter/inter_warp_8bit.ivf` once (its commit); keep only if that stream is ever remade |
 | host/build_hostlib.sh, host/hostlib.c, host/hostlib.py, host/xdma.py, host/decode.py, host/fbshow.py | verify | card_measure, clips4k, dec.sh, host_regs, ... | the card's host driver (bench) |
-| host/peek_state.py | dead | none | reads a saved motion field off the card (debug, 2026-11-20) |
+| host/peek_state.py | verify | none | reads a saved motion field off the card (bench debug, 2026-11-20); no caller |
 | host/perf_budget.py | chip | batch8-ranking, chip-figures, chip_buffer, recon_whatif | per-frame clocks as a partition (the B_ sum is the frame clocks) |
 | host/perf_classes.py | chip + proxy | README, clips4k, checkpoints README, blk_census, perf_budget, perf_worst | the class table: clocks (chip) and fps at the card clock (proxy columns) |
 | host/perf_worst.py | chip | batch8-ranking | worst frames by clocks |
-| host/show_stream.py | dead | none | what a stream's headers say; no caller (a standalone helper, cheap to keep) |
+| host/show_stream.py | verify | none | what a stream's headers say; no caller (a standalone helper) |
 | ila_diff.py | verify | test_dec_host_inter | |
 | itx_breakdown.py, itx_sparse_levels.py | chip | itx-fast | clocks of the transform |
 | lint_all.sh | verify | chip-clock, entropy-floor | |
@@ -105,13 +105,13 @@ Nothing here has been changed; section 6 is the list for step E.
 | ram_by_table.py | proxy | 4k60-budget, segment-map-band | U200 BRAM / URAM by table |
 | readch_census.py | chip | packed-ref, reference-prefetch, memtwin | reference read traffic (bandwidth) |
 | recon_whatif.py | chip | many | reconstruction clocks for candidates |
-| ref_fetch_lanes.py | dead | none | the HW8 writer's lane rule by enumeration (K60-153); HW8 is off in the image and in the chip build |
+| ref_fetch_lanes.py | verify | none | the HW8 writer's lane rule by enumeration (K60-153); goes when HW8 goes (off in the image and the chip build) |
 | regress.sh | verify | README, bootstrap, nightly, ... | |
 | scan_next_neighbour.py | chip | entropy-floor, coef_rd.sv | |
-| stream_sim.sh | dead | none | whole stream through dec_top at FBX 12 (2026-11-19); no caller |
+| stream_sim.sh | chip | none | a whole stream through dec_top alone at FBX 12, compared with dav1d (2026-11-19); no caller, but the one tool for a whole 4K stream in simulation |
 | syn_busysum.py, syn_engines.py | chip | batch8-ranking, entropy-floor, tb | syntax-engine busy share in clocks |
 | timing/near_crit.tcl, timing/nc_families.py | proxy | near-critical.md | U200 near-critical census (K60-163); chip_ends.py is the chip's |
-| timing_census.py, timing_census.tcl | dead | each other | U200 failing-path census of 2026-11-10/13, replaced by timing/near_crit.tcl |
+| timing_census.py, timing_census.tcl | dead (removed, step E) | each other | U200 failing-path census of 2026-11-10/13, replaced by timing/near_crit.tcl + nc_families.py (every endpoint under a threshold, not only failing ones) |
 | trace.sh | verify | test_msac, demo | |
 | tx_census.py | chip | itx-fast, recon_whatif, ... | what the clips ask of the transform |
 | u200_fails.py | proxy | none | negative-WNS clocks per U200 image (WF-34) |
@@ -119,8 +119,8 @@ Nothing here has been changed; section 6 is the list for step E.
 | vis_render.py | verify | vis-trace, dec_top | demo animation |
 | warn_census.py | verify | msg_limit.tcl | the clean-pipeline rule for U200 builds |
 | xcheck_frame/hdr/mvstack/recon/tile/trace.py | verify | regress.sh, tile_model, ... | model vs dav1d |
-| xcheck_segid.py | dead | none | segment-id check (2026-10-19), not in regress.sh |
-| yuv2png.sh | dead | none | renders a TS_DUMP of the old dec_top frame dump |
+| xcheck_segid.py | verify | none | segment-id check against a dav1d trace (2026-10-19), not in regress.sh; a debugging tool |
+| yuv2png.sh | verify | none | renders a TS_DUMP picture to PNG; no caller |
 
 ## 3. docs/
 
@@ -139,7 +139,7 @@ Nothing here has been changed; section 6 is the list for step E.
 | frame-memory.md | verify | "Frame memory for the FPGA builds"; the chip's frame memory is item 14 of chip-figures |
 | frame-state.md, inter-syntax.md, motion-field-band.md, segment-map-band.md, picture-memory.md, packed-ref.md, reference-prefetch.md, vis-trace.md | verify | design notes of built RTL |
 | intrabc-window.md | dead? | no reference; describes the window build's intra block copy (2026-10-28); history |
-| kv260-bringup.md | dead | the KV260 flow is gone (no fpga/kv260); history only |
+| kv260-bringup.md | verify (history) | the KV260 flow is gone (no fpga/kv260); README.md, frame-memory.md, u200-bringup.md and build.tcl point to it |
 | near-critical.md | proxy | U200 near-critical census (K60-163) |
 | results/argon-rtl-2026-09-27.md, results/oracle-argon-2026-09-27.md | verify | dated results, history |
 | spec-8.2-symbol-decoder.txt | verify | spec text extract |
@@ -254,21 +254,28 @@ Read from titles (and the description for K60-64, 130, 180, 182, 189). Not chang
 
 ## 6. For step E (retire) and for main Claw
 
-### 6.1 Proposed retirements (no user found; each its own commit)
+### 6.1 Retired in this run (step E, one commit each)
 
-dead: tools/argon_index.py, tools/cmp_stages.py, tools/frame_sim.sh, tools/stream_sim.sh, tools/timing_census.py +
-timing_census.tcl, tools/xcheck_segid.py, tools/yuv2png.sh, tools/ref_fetch_lanes.py, tools/host/peek_state.py,
-docs/kv260-bringup.md (history; referenced by README.md, frame-memory.md, u200-bringup.md, build.tcl: links to fix).
+- tools/timing_census.py + tools/timing_census.tcl: replaced by tools/timing/near_crit.tcl + nc_families.py.
+- tools/frame_sim.sh: replaced by `bin/whatif_frame.sh --card`.
 
-proxy with no user in the flow: tools/congest_paths.py, tools/u200_fails.py (bin/congest.sh and the footprint tools
-are used by docs that describe their results; retire them together with those docs or keep as bench upkeep).
+The first draft of this census (commit 1fdbcff) marked eight more tools dead from "no user in the repository". Read
+again before deleting, they still work and still have a purpose, so they are listed instead (6.2): a tool nobody
+calls is not the same as a tool nobody needs.
 
-### 6.2 Listed, not deleted (unsure)
+### 6.2 Listed, not deleted
 
-tools/gen_y4m_warp.py (remakes a test stream), tools/host/show_stream.py (handy, cheap), tools/bisect_twin.sh (debug),
-docs/intrabc-window.md, tools/blk_census.py (docstring / name mismatch), bin/idle_measure.sh and the unchecked passes
-(still used by main Claw's card runs), the HW8 / IP_LANES=8 / CFL_LANES=8 suites (go with RTL options), the
-80 + 90 MHz image pair.
+- No caller, still working: tools/argon_index.py, cmp_stages.py and yuv2png.sh (read TS_DUMP output, which
+  test_dec_top.py still writes), xcheck_segid.py, stream_sim.sh (the one whole-4K-stream simulation),
+  host/show_stream.py, host/peek_state.py, bisect_twin.sh, gen_y4m_warp.py (remakes a test stream).
+- Goes with an RTL option (no RTL in this run): ref_fetch_lanes.py and the HW8 suites; the IP_LANES=8 and
+  CFL_LANES=8 suites.
+- FPGA bench upkeep that main Claw may still want while images are built (K60-190 is open): tools/u200_fails.py,
+  congest_paths.py, bin/congest.sh, the footprint tools, timing/near_crit.tcl.
+- Proxy steps of the card flow (main Claw's; I cannot test them, they program the card): the 1080p passes of
+  card_measure.sh, the unchecked passes of clips4k.sh, idle_measure.sh, the 80 + 90 MHz image pair.
+- docs/kv260-bringup.md, docs/intrabc-window.md, docs/throughput-budget.md: history; tools/blk_census.py's docstring
+  names another tool.
 
 ### 6.3 What is wrong in docs/4k60-budget.md (for main Claw to rewrite; not rewritten here)
 
