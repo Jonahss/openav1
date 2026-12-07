@@ -1,5 +1,46 @@
 # Checkpoints
 
+## The chip line (`chip.csv`, since 2026-12-07)
+
+The goal is 4K60 on the delivered chip RTL, 45 nm first; the card is the test bench (Jonah, 2026-12-04). The
+scoreboard is therefore two clocks and a size, one row a commit in `chip.csv`, written by one command:
+
+```
+python3 tools/chip_scoreboard.py --image u200-<tag>-<sha> --append docs/checkpoints/chip.csv
+```
+
+It reads what main Claw's card run and one whole-decoder chip run left behind, and checks each before it uses it:
+
+- **need**: the chip clock each of the two hard clips (`4thTTlsnjFo`, `taras-YGehldC-PA`) needs so that no picture is
+  late with k = 0, 2, 4, 8 pictures of head start (`tools/chip_buffer.py`), from the card's per-frame clock counters
+  (`~/measure4k/recon_<clip>_<image>.csv`, the counter pass of `bin/clips4k.sh`). The clip's shown pictures and its
+  bit-exactness come from `~/measure4k/clips4k_<image>.txt` (the checked pass must read `identical N other 0`, N of N
+  output); the counters must have one row per coded frame. Worst and mean frame in M clocks beside it.
+- **reach**: the clock the whole decoder reaches before layout in Nangate45 (`bin/chip_synth.sh decoder`, run
+  `~/chip/decoder-nangate45-<sha>`; it must be the decoder target at the image's commit, not an `--async-macros`
+  bound): the worst block of path group `clk` and the three after it (`tools/chip_ends.py`), and how many endpoints
+  miss 400 MHz. `clk2x_worst_ns` is the worst path of the double-pumped frame memory's clock (timed at half the
+  period, its own group): the worst ones start in `clk` (at 7654384 the worst listed in `sta_paths.txt` start at a
+  `u_dec/u_rc` flip-flop clocked by clk) and carry a two-cycle exception on the FPGA, so 2.583 ns there means a `clk` period of 2.583 ns (387 MHz) for those crossings; a path inside `clk2x` needs twice the margin. The
+  double clock goes when the frame memory is rebuilt for the chip (chip-figures item 14).
+- **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
+- **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
+  four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
+
+The two figures come from different places on purpose: the need is clocks per frame, which the card measures at any
+clock, and the reach is the chip netlist's. What the need ignores (DRAM latency in chip clocks, the host's byte
+push) is listed in docs/chip-figures.md. `written_pt` is when the row was written, not when the card ran.
+
+When the chip run is missing, the command stops and prints the `ramq` line that makes it (about 3.5 h and 80 GB
+for the whole decoder, one at a time). Rows before 2026-12-07 do not exist; the two first rows were written from
+the runs of 9a5a3ff and 7654384 that were on atium.
+
+## The FPGA lines (until 2026-12-07)
+
+The rest of this note and the C / K tables are the card's fps at its own clock, the scoreboard until the goal was
+restated in chip terms. They stay as the history of the bench.
+
+
 A checkpoint is a card image that decodes the reference clip faster than the one before it. Each row of
 `checkpoints.csv` records one:
 

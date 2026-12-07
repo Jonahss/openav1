@@ -11,28 +11,34 @@ from collections import defaultdict
 TARGETS = [200, 250, 300, 400, 500]
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('ends'); ap.add_argument('period', type=float)
-    ap.add_argument('--group', default='clk'); ap.add_argument('--top', type=int, default=30)
-    a = ap.parse_args()
+def by_block(ends, period, group='clk'):
+    """[(worst needed ns, block, [endpoints missing each of TARGETS], endpoints)] of one path group, worst first
+    (also used by tools/chip_scoreboard.py)"""
     grp = None
     need = defaultdict(list)
     pat = re.compile(r'^(\S+)\s+\(\S+\)\s+(-?[0-9.]+)\s+(-?[0-9.]+)\s+(-?[0-9.]+)')
-    for line in open(a.ends):
+    for line in open(ends):
         if line.startswith('max_delay/setup group'):
             grp = line.split()[-1]
             continue
-        if grp != a.group:
+        if grp != group:
             continue
         m = pat.match(line)
         if not m:
             continue
         path = m.group(1).split('/')
         blk = '/'.join(re.sub(r'\[\d+\]', '[*]', x) for x in path[:-2] if not x.startswith('_')) or '(top)'
-        need[blk].append(a.period - float(m.group(4)))
-    rows = sorted(((max(v), b, [sum(1 for x in v if x > 1000.0 / t) for t in TARGETS], len(v)) for b, v in need.items()),
+        need[blk].append(period - float(m.group(4)))
+    return sorted(((max(v), b, [sum(1 for x in v if x > 1000.0 / t) for t in TARGETS], len(v)) for b, v in need.items()),
                   reverse=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('ends'); ap.add_argument('period', type=float)
+    ap.add_argument('--group', default='clk'); ap.add_argument('--top', type=int, default=30)
+    a = ap.parse_args()
+    rows = by_block(a.ends, a.period, a.group)
     tot = [sum(r[2][i] for r in rows) for i in range(len(TARGETS))]
     print(f"group {a.group}: {sum(r[3] for r in rows)} endpoints listed; missing " +
           ', '.join(f"{t} MHz: {n}" for t, n in zip(TARGETS, tot)))
