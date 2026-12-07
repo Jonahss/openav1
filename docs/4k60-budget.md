@@ -1,16 +1,108 @@
-# 4K60 budget: where each stage stands (2026-11-13)
+# 4K60 budget: the clock the clips need against the clock the RTL reaches (2026-12-07)
 
-The goal is 3840x2160 at 60 fps. This note measures the distance stage by stage, so that work goes to what 4K60
-needs and not to the 1080p scoreboard for its own sake. Every figure is marked **measured** (read from a log named
-here), **arithmetic** (follows from measured figures and the format), or **not measured**.
+The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
+it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
+it stands, and what sets it. It replaces the budget of 2026-11-13, which was written in samples a clock at the
+card's 100 MHz; that text, with its FPGA resource counts, is in git at 7654384.
 
-## The requirement (arithmetic)
+Every figure names where it was read. "Measured" is the card or a synthesis run; "bound" and "model" are not.
 
-- 4K60 4:2:0 is 3840 x 2160 x 1.5 x 60 = **746.5 M samples a second**.
-- The card today (checkpoint C14, 1080p clip, 21.3 fps unchecked) decodes 1920 x 1080 x 1.5 x 21.3 = 66.3 M samples a
-  second: **11.3 times less**.
-- In samples per clock cycle: 0.66 today; 4K60 needs **7.5 at 100 MHz**, 6.0 at 125 MHz, 3.7 at 200 MHz.
-- A clock step gives at most its own ratio. The rest is samples per cycle: wider datapaths and stages side by side.
+## The budget: two numbers and their ratio
+
+- **Need**: the chip clock at which no picture of a clip is late, when the display starts k pictures after the
+  decoder (`tools/chip_buffer.py`). A frame's clocks are the card's counters; the decoder runs flat out; coded frame
+  i must be done by (i + 1 + k) x T. With k = 0 the need is the worst frame x 60; with a large k it is the mean frame
+  x 60.
+- **Reach**: the clock the whole decoder closes at in a process (`bin/chip_synth.sh decoder`, read by
+  `tools/chip_scoreboard.py`).
+- **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout.
+
+One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
+
+## Where it stands (main 7654384, image u200-bac90-7654384, Nangate45)
+
+| | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
+|---|---:|---:|---:|---:|---:|---:|
+| 4thTTlsnjFo needs, MHz | 919 | 460 | 323 | 259 | 3.95 M clocks | 15.10 M |
+| taras-YGehldC-PA needs, MHz | 433 | 267 | 239 | 233 | 3.73 M | 7.44 M |
+
+(`docs/checkpoints/chip.csv`, row 7654384; both clips identical to the reference on the card, 240 and 250 pictures.)
+
+- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, 2.703 ns); 251 endpoints
+  miss 400 MHz. Margin at k = 4: **1.147**.
+- After layout: not measured for the whole decoder. Blocks placed with timing in mind keep 0.95 to 1.09 of their
+  period (K60-185, `docs/chip-layout.md`); its estimate for the decoder is 270 to 370 MHz. With 30 % to spare that
+  asks for a need of **208 to 285 MHz**, so 4thTT's 323 is over and taras's 239 is inside only at the upper end.
+- Size: 10.72 M NAND2 equivalents of logic, 532 thousand flip-flops, 270.4 Mbit of SRAM. By block
+  (`tools/chip_figures.py ~/chip/decoder-nangate45-7654384 --depth 3`): reconstruction 4.06 M (the inverse
+  transform alone 1.81 M), the filter chain 3.71 M, four tile engines 1.95 M and 48 Mbit, frame memories 0.58 M
+  and 113 Mbit.
+
+## What sets the need
+
+`tools/chip_budget.py --image u200-bac90-7654384` (output kept in atium `~/logs/chip-budget-bac90-7654384.txt`). It
+splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
+removed from every frame. These are bounds: they assume no other wait grows in the bucket's place.
+
+| need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
+|---|---|---|---|
+| today | 323 / 259 | 239 / 233 | |
+| reconstruction's own work gone | 184 / 177 | 122 / 118 | 39.4 % / 56.1 % |
+| waits for inter prediction gone | 303 / 193 | 191 / 158 | 38.4 % / 30.4 % |
+| waits for the syntax engines gone | 233 / 225 | 222 / 216 | 10.3 % / 5.3 % |
+| idle clocks no counter names gone | 293 / 233 | 224 / 218 | 9.1 % / 5.4 % |
+| mode-info writer, outside holds, tail (each) | 320 to 323 | 236 to 239 | under 1.5 % each |
+
+Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
+
+- **4thTT at k = 4 is its first three frames**: 35.3 M clocks (work 56 %, syntax 28 %). The clip opens with its
+  heaviest frames, and a display that starts four pictures late has to absorb them. At k = 8 the need is set at
+  frame 116 by the average load (prediction waits 39 %, work 34 %).
+- **taras at k = 4 and k = 8 is the average of its first 138 frames** (work 50 %, prediction waits 34 %).
+
+So there are two different things to shorten:
+
+1. **The mean frame**, which is what a long clip needs whatever the buffer. Half of it is a floor: a 4K frame with
+   almost nothing coded in it costs 1.51 M clocks (323 and 421 bytes; prediction waits 58 to 62 %, held from
+   outside 27 to 31 %), and the smallest tenth of frames average 1.65 M and 1.82 M, which is 42 % and 49 % of the
+   clips' clocks if every frame cost only that. Inter prediction is most of it: a block's prediction is a serial
+   chain with two blocks in flight (`docs/mc-floor.md`).
+2. **The heavy frames at a clip's start**, which are reconstruction work and syntax. Over 4thTT's first three
+   frames the transform side's states are dequantisation 15.2 %, inverse transform 11.8 %, intra prediction 11.5 %,
+   edge preparation 6.1 %, residual add 5.3 % of the clocks; over taras's first five, intra prediction 24.5 %,
+   inverse transform 17.0 %, edge 12.4 %, add 11.2 %.
+
+## The levers, in the order the table gives
+
+| lever | what it shortens | state |
+|---|---|---|
+| sign pass over the non-zero coefficients (K60-195) | syntax: 4thTT frame 1 15.05 M -> 12.98 M clocks in the whole decoder, simulation, bit-exact | on `next`, not yet on the card |
+| the vertical sides not held while the transform side works (K60-194) | prediction waits: 172 k / 176 k clocks a frame by the model of `docs/mc-floor.md` | being built |
+| per-block overhead off the block's path (K60-194, second part) | prediction waits: 100 k / 59 k a frame, model | design |
+| three or four blocks in flight | prediction waits: 252 k to 308 k a frame, model | priced, a redesign of the block and transform FSMs |
+| the empty frame's cost per stage (K60-120) | the floor under every frame | not split yet (the "held from outside" 27 to 31 % first) |
+| engines side by side (K60-176) | syntax on the heavy frames: the four engines take turns today | sized (`docs/entropy-floor.md`, D), not designed |
+| block syntax: the MV stack wait, the clocks around `all_zero` (entropy-floor F) | syntax | measured states, no design |
+| dequantisation, inverse transform, intra prediction (K60-43, K60-135) | work on the heavy frames | candidates priced in `docs/batch8-ranking.md` in the old terms |
+
+Reach has its own list: the tile engine's `u_lr` and `u_msac` (370, 386 MHz), `u_rc` (389), the filter planes'
+`u_ab0` (392): K60-193.
+
+## Memory traffic (arithmetic; carries over from the old budget)
+
+4K60 4:2:0 is 746.5 M samples a second (3840 x 2160 x 1.5 x 60). The picture is written once: 0.75 GB a second at
+8 bits, 0.94 GB a second as packed 10-bit (51 samples in 64 bytes, `docs/packed-ref.md`). Reference reads are 2 to
+3.4 times the samples written (the filters' margins and compound prediction): 1.5 to 2.5 GB a second at 8 bits, 1.9
+to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; it sizes the DRAM interface.
+
+## What the need figure leaves out
+
+- A frame's clocks end when its last tile is done. The filter chain's tail behind the last block is not counted;
+  its back-pressure is (the "held from outside" bucket, 0.6 % of both clips).
+- The clocks are the card's, at 90 MHz with its DDR4 controller. A chip's memory has its own latency in clocks,
+  which grows with the chip clock (`docs/chip-figures.md`).
+- Two clips. The other four 4K clips run on the card bit-exact but are not in the ledger's need columns.
+- The Annex E decoder model (K60-181) would state k properly; k = 4 is a working assumption.
 
 ## What real 4K streams look like (measured, small sample)
 
@@ -72,212 +164,3 @@ Readings:
 - Super-res did not appear anywhere.
 - Limits: 22 real streams from two services, one 24-frame clip per encoder setting, one version of each encoder.
   No data on Netflix, Meta or hardware encoders: a web search found no primary source that lists the tools they use.
-
-## Two kinds of stage
-
-1. **Per tile**: syntax, coefficients, transforms, intra and inter prediction. These multiply with tile engines.
-   With N engines each needs 7.5 / N samples a cycle at 100 MHz: **1.9 with four engines**, 0.9 with eight.
-2. **Frame-wide**: loop filter, CDEF, loop restoration, the flush to DDR, the frame memory itself. Tiles do not
-   split these. Each must carry the whole stream: **7.5 samples a cycle at 100 MHz**.
-
-## Two targets side by side (arithmetic from the table below)
-
-Since every software encoder writes one tile at 4K by default, the budget carries two figures for the per-tile
-stages, at 100 MHz:
-
-| target | what one tile engine must do | today (light / heavy 1080p frame) | short by |
-|---|---|---|---|
-| 4K60 in four or more tile columns (YouTube's streams) | 1.9 samples a clock | 1.16 / 0.41 to 0.51 | 1.6x / about 4x |
-| 4K60 in one tile (a self-encoded file) | 7.5 samples a clock | 1.16 / 0.41 to 0.51 | 6.4x / 15 to 18x |
-| 4K24 in one tile (a film encoded at home) | 3.0 samples a clock | 1.16 / 0.41 to 0.51 | 2.6x / 6 to 7x |
-
-Inside one tile only the entropy decoding is strictly serial; prediction, transforms and the filters can be widened
-and overlapped. The single-tile figures are what the per-engine work (the MC path, the transform and coefficient
-path) is measured against; tile engines only close the first row.
-
-## Per stage, today (1080p; a superblock row is 184,320 samples, a frame 3.11 M)
-
-| stage | kind | today, samples a cycle | needed at 100 MHz | short by | source |
-|---|---|---|---|---|---|
-| tile engine, light inter frame (frame 2) | per tile | 1.16 | 1.9 (4 engines) | 1.6x | measured: tile done in 2,692,755 cycles |
-| tile engine, heavy inter frame (frame 14) | per tile | 0.51 | 1.9 | 3.7x | measured: 6,047,547 cycles |
-| same frame with the filters running (dec_host) | per tile | 0.41 | 1.9 | 4.6x | measured: tile done at 75.2 ms |
-| loop filter, level 4 (frame 14) | frame-wide | 0.9 (0.87 to 1.79) | 7.5 | 8x | measured: 103k to 211k cycles a row, median 203k |
-| CDEF, free-running | frame-wide | 1.2 | 7.5 | 6x | measured 2026-11-11: 155k cycles a row |
-| loop restoration | frame-wide | 1.8 | 7.5 | 4x | measured 2026-11-11: about 100k cycles a stripe |
-| flush to DDR (streamed since today) | frame-wide | not measured per row | 7.5 | ? | frame 2 ends 1.79 ms earlier; no per-row figure yet |
-| whole card, clip mean | | 0.66 | 7.5 | 11x | measured: C14, 21.3 fps |
-
-Sources: `~/logs/perf1080-f{2,14}-mctddccafe-r16.log`, `~/logs/tail_twin_lfe_f14.log`, journal 2026-11-11 for CDEF
-and loop restoration (frame 2, before today's changes; not re-measured).
-
-Readings that follow from the table:
-
-- **The frame-wide filters are the wall that tiles do not help**: each of the three is 4 to 8 times short, they run
-  in a chain, and on real 4K streams the loop filter is nearly always on.
-- **The filters already slow the tile engine today.** Frame 14's tile takes 6.05 M cycles alone and 7.52 M with the
-  filters behind it: 24 % more, from the window holding reconstruction back while the filters catch up.
-- **Per engine the gap is 2 to 5 times with four engines**, less with eight (three of the nine samples have 8 tile
-  columns). Which part of the engine limits depends on the frame: frame 2 is prediction-bound (transform side idle
-  92 % of the tile), frame 14 spends 35 % of the tile in the transform path and its syntax stage is the busy one.
-
-## Inside the tile engine: motion compensation (measured, the two strip traces)
-
-`~/projects/openav1-4k60/traces/mct_f{2,14}.txt`, totals from `mct_stats.py`:
-
-| | frame 2 | frame 14 |
-|---|---|---|
-| strips (fetch + filter runs) | 17,708 | 42,203 |
-| cycles a strip (tile span / strips) | 152 | 143 |
-| reference samples written into patches, per output sample | 2.04 | 3.36 |
-| mean fetch time a strip (accepted to patch complete) | 170 | 118 |
-| mean horizontal + vertical filter time a strip | 112 | 62 |
-| most common strip | luma warp 8x8 (5,362) | luma warp 8x8 (19,585) |
-
-- The fetch takes about as long as the strip period on both frames: about one strip is in the fetch at any time.
-  That is a hypothesis for the coupling seen on 2026-11-12 (three what-ifs, each about 3 %), not yet tested; the
-  cycle model is being built to test it.
-- Every output sample costs 2 to 3.4 reference samples moved, because each strip fetches its own (w + 7) x (h + 7)
-  patch and warp blocks are cut into 8x8 strips.
-
-## The streaming filter chain as built: first rate, in simulation (measured 2026-11-14)
-
-`docs/filter-chain.md` describes the chain; it is not in the decoder yet. Its three planes each have their own
-deblock, CDEF and restoration stages and run at the same time, so the frame-wide requirement of 7.5 samples a clock
-splits into 5.0 for luma and 1.25 for each 4:2:0 chroma plane.
-
-| what | samples a clock | needs | note |
-|---|---|---|---|
-| whole picture, frame 0 of `natural_lf_cdef_8bit` (352x288, 64-line bands, deblock + CDEF) | 7.8 | 7.5 | measured: 147,456 samples in 18,881 clocks, band starts and ends included |
-| the same frame with Wiener restoration in luma (`natural_lf_cdef_lr_8bit`) | 7.8 | 7.5 | measured: the same 18,881 clocks; restoration is not what limits |
-| luma alone in those runs | 5.2 | 5.0 | the planes finish together: chroma waits for luma's CDEF decisions |
-| a self-guided restoration unit | about 0.2 | 5.0 | measured on made-up pictures: 30.8 clocks a line; correct, not fast |
-
-- What sets the pace is luma CDEF: 11.5 clocks an 8x8 block here, of which 8 are the block's lines and the rest is
-  paid once a block column (the carried rows read and saved, the column's first block prepared in sequence), and a
-  64-line band has only eight blocks in a column. The deblock stage in front waits for it most of the time.
-- So the chain meets the 4K60 figure with no margin, on a small frame, in simulation. Against today's frame-wide
-  filters (0.9, 1.2 and 1.8 samples a clock in the table above) it is 4 to 8 times faster, which was the point.
-- Margin comes from two places, in this order: the per-column overhead of CDEF (up to 8 samples a clock for luma
-  without it), then two lines a clock through CDEF and restoration (16).
-- Not in this figure: the row store and the DDR writer around the chain, super-resolution, timing closure of the
-  whole chain inside the decoder (out of context it meets 10 ns with 0.9 ns to spare), and its size (246,512 LUTs
-  as first written).
-
-## Memory and the DDR port (arithmetic unless marked)
-
-- **Frame memory on the chip**: the window holds 5 / 3 / 3 superblock rows of the three picture buffers at 1920
-  wide and uses 556 of the U200's 960 UltraRAMs (measured, C14: 57.9 %). At 3840 wide the same window is about
-  twice that: **it does not fit as it is.** Options: a shorter window, a different split between on-chip window and
-  DDR, or a larger device.
-- **The frame memory runs at twice the clock** (double-pumped). It is the tightest timing family on the card
-  (measured: 497 paths within 0.5 ns, worst 0.007 ns, on the 200 MHz clock) and it is what a clock step runs into
-  first.
-- **DDR port**: reference fetch at 4K60 is 746.5 M x (2 to 3.4) = 1.5 to 2.5 G samples a second read, plus 746.5 M
-  written by the flush. The decoder's memory port is 64 bits at 100 MHz: 0.8 GB a second at best. **Too narrow by 3
-  to 4 times** even before counting the write side. The U200's memory controller offers a 512-bit port.
-- **Logic** (measured, C14): the decoder is 381,579 of 1,182,240 LUTs with two tile engines (32 %; the whole image
-  463,230 = 39 %), 1,153 of 2,160 block RAMs, 1,001 of 6,840 DSPs. The per-engine share is not measured, so whether
-  four or eight engines fit is open.
-
-## Ranking (my reading of the above)
-
-1. **The three in-loop filters as streaming filters** at 8 or more samples a cycle each, fed from line buffers. They
-   are frame-wide, 4 to 8 times short, always on in real streams, and already hold the tile engine back.
-2. **Frame memory for 3840-wide pictures without the double clock**, together with a wider DDR port (512 bits) and
-   the flush on it. Nothing at 4K runs without this, and it frees the clock.
-3. **Four tile engines** (eight later): the cheapest multiplier for the per-tile stages on streams as they are.
-   Needs the per-engine area measured first.
-4. **Inside each engine**: the wide motion-compensation path (fewer reference samples per output sample, a wider
-   fetch, luma and chroma side by side), then the transform and coefficient path for heavy frames. The cycle model
-   prices these.
-5. **Clock**: margin and a step to 110 to 125 MHz once the frame memory no longer runs at twice the clock. 200 MHz is
-   not assumed.
-
-## Not measured yet
-
-- Loop filter at higher levels and on intra frames (level 4 only so far); CDEF and loop restoration on today's main.
-- The flush per row after today's change.
-- Area of one tile engine.
-- Syntax throughput in symbols a cycle, and what a 4K60 bitrate (the samples run 10 to 28 Mbit/s) asks of it.
-- Whether a 4K scoreboard clip decodes at all on today's RTL in simulation (FBX 12): no 4K run has been made.
-- Tile layouts outside YouTube (other services, local encodes).
-
-## Count 1: one tile engine at 4K size (measured 2026-11-20, K60-40)
-
-Out-of-context synthesis of `dec_host` for the U200 part at FBX 12, FBY 12, four tile engines, both superblock sizes
-(`~/openav1-synth/dec_host-k4count-band12te4/` on atium, commit df28c6a, 2026-11-19; nothing in the tile engines'
-memories has changed since). Read with `tools/ram_by_table.py ram.rpt "u_dec/u_ts/g_e[0].u_ts/"` and from
-`util_hier.rpt`. The four engines are identical (219 block RAMs and 32 UltraRAMs each).
-
-| memory of one engine | array | RAMB36 | UltraRAM |
-|---|---|---|---|
-| segment map of the previous frame (`g_bands.u_sp`) | 65536 x 48 | 86 | |
-| motion-field band, seven references (`g_bands.u_mf`) | 7 x 16384 x 33 | 105 | |
-| CDF working store and defaults (`u_cdf`) | 2048 x 246, 1501 x 246 | 28 | |
-| motion-vector memory (`u_mvm`) | 65536 x 89 | | 32 |
-| **one engine** | | **219** | **32** |
-
-Logic of the four together: 215,853 LUTs (50,192 of them as LUT RAM), 66,371 registers, 120 DSPs: a quarter each is
-54 k LUTs, 16.6 k registers, 30 DSPs (arithmetic).
-
-The whole decoder in that synthesis: 2,177.5 block RAM tiles of the card's 2,160 (100.8 %), 773 of 960 UltraRAMs
-(80.5 %), 768,412 of 1,182,240 LUTs (65 %), 1,657 DSPs (24 %). The PCIe / DDR4 shell comes on top (about 104 block
-RAMs by my 2026-11-19 figure, not read again here). The block RAM by module: tile engines 876, the chain's row store
-`u_rs` 768, the filter chain `u_fc` 321, mode-info stores 120, reconstruction 60.5, the frame-state writer 32.
-
-**Do four engines fit? Not today, by block RAM alone.** What changes that (arithmetic on the table):
-
-| step | block RAM tiles, decoder | with the shell | UltraRAM |
-|---|---|---|---|
-| today | 2,177.5 | about 2,282 (106 %) | 773 (80.5 %) |
-| segment map as a 64-row band, 86 -> 6 an engine (K60-60, in work; the 6 is the design note's figure) | 1,857.5 | about 1,962 (91 %) | 773 |
-| the same, **measured** 2026-11-20 (`docs/segment-map-band.md`: the band landed in one UltraRAM; the chain's memories shifted towards block RAM) | 1,916 | about 2,020 (93.5 %) | 777 |
-| and the motion-field bands in UltraRAM: 105 block RAMs an engine -> 14 UltraRAMs (two 33-bit words a 72-bit word) | 1,437.5 | about 1,542 (71 %) | 829 (86 %) |
-| the same, **measured** 2026-11-20 (branch mf-uram, `dec_host-k4count-mfu12te4`): 16 UltraRAMs an engine, instantiated | 1,685 | about 1,789 (83 %) | 832 (86.7 %) |
-
-So four engines fit after the segment-map band, tightly, and comfortably if the motion-field bands also move. Logic
-and DSPs are not the limit.
-
-## Count 2: what a 3840-wide frame window costs (measured 2026-11-20, K60-50)
-
-Same synthesis (FBX 12, FBY 12, four engines) and its 1080p and two-engine siblings (`dec_host-k4count-band11`,
-`-band12`), `util_hier.rpt` and `tools/ram_by_table.py`.
-
-| memory | 1080p (FBX 11) | 4K (FBX 12) |
-|---|---|---|
-| fb0, window of 5 superblock rows of 128 lines | 120 UltraRAM | 240 UltraRAM (48 a row) |
-| fb2, ring of 3 rows | 72 UltraRAM | 144 UltraRAM (48 a row) |
-| **both frame windows** | **192** | **384 = 40 % of the card's 960** |
-| mode-info stores (`lf_info`, four of 262144 x 41) | 64 in `u_mi` | 259 in the three stores |
-| the chain's row store `u_rs` (block RAM) | 384 | 768: four luma memories of 128, eight chroma of 32 |
-
-- **The windows fit.** With four engines the 4K decoder uses 773 of 960 UltraRAMs (80.5 %): the windows 384, the
-  mode-info stores 259, the engines' motion-vector memories 128, two patch memories.
-- The shortest window the design allows is 3 rows for fb0: 144 + 144 = 288, 96 fewer (arithmetic; the hold logic at
-  3 rows has not been run at 4K).
-- An sb64-only image would halve the window lines, but three of the nine YouTube 4K samples are sb128: not an option.
-- **The binding resource is block RAM, not the windows**, and its largest single user is the chain's row store
-  (768 of 2,160). In bits it would be 96 UltraRAMs (arithmetic; whether its three readers can share UltraRAM ports
-  is not checked). With Count 1's two steps the UltraRAMs would then stand at 925 of 960 (96 %): too tight to take
-  both that and the motion-field move; one of them, or the 3-row window with both (829 of 960).
-- A split with part of the windows in DDR was not evaluated: nothing here forces it on this card.
-
-### The motion-field bands in UltraRAM, measured (2026-11-20, K60-71)
-
-`mf_band` on instantiated URAM288 (Vivado infers UltraRAM only for whole-word writes; with byte enables it built one
-memory a byte, 112 UltraRAMs for one band). Synthesis of `dec_host`, `util.rpt` and `util_hier.rpt`:
-
-| | 4K size, four engines | before (segment band only) | 1080p size, two engines | before |
-|---|---|---|---|---|
-| block RAM tiles | **1,685 (78.0 %)** | 1,916 (88.7 %) | 899.5 (41.6 %) | 1,004.5 |
-| UltraRAM | 832 (86.7 %) | 777 | 372 | 356 |
-| LUTs | 670,589 (56.7 %) | 737,912 | 538,369 | |
-| the tile engines: block RAM tiles / UltraRAM | 202 / 192 | 532 / 132 | 96 / 48 | |
-
-- The engines gave up 330 block RAM tiles, the whole decoder 231 and 67 k LUTs: with block RAM freer, Vivado moved
-  LUT-RAM memories of the engines, the chain (423.5 tiles, was 397.5) and reconstruction (99.5, was 60.5) into it.
-  The arithmetic row above assumed nothing else would move; it is the measured row that counts.
-- With the shell's 104 or so, four engines at the 4K size stand near 1,789 of 2,160 block RAM tiles (83 %), 832 of
-  960 UltraRAMs, 57 % of the LUTs.
-- The same six `Synth 8-4767` notes as before; none new.
