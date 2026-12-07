@@ -176,6 +176,8 @@ module coef_rd
     logic [10:0] sp;                         // entries pushed (0..1024)
     logic [9:0]  sk_ptr;                     // the entry the memory is read at: the one after nxt
     logic [10:0] rem;                        // sign pass: entries after the one being visited
+    logic [3:0] base_lv;                     // level after the base symbol (the eob coefficient's symbol is level - 1)
+    always_comb base_lv = (c == eob - 11'd1) ? 4'(sq_sym) + 4'd1 : 4'(sq_sym);
     always_comb begin
         in_l   = (st == L_SCAN || st == L_POS || st == L_POS2 || st == L_CTX || st == L_BASE_W || st == L_BR_W || st == L_STORE);
         p_last = (rem == 11'd0);
@@ -279,8 +281,6 @@ module coef_rd
         else if (cls == CLS_H) br_off = (ncol == 5'd0) ? 5'd7 : 5'd14;
         else br_off = (nrow == 5'd0) ? 5'd7 : 5'd14;
     end
-    logic [3:0] base_lv;                     // level after the base symbol (the eob coefficient's symbol is level - 1)
-    always_comb base_lv = (c == eob - 11'd1) ? 4'(sq_sym) + 4'd1 : 4'(sq_sym);
     // the first clock's results (captured in the clock before a base request: L_POS2, L_STORE, the first clock of
     // L_BASE_W) and the request clock's sums
     logic [4:0] r_mag3;
