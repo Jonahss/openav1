@@ -62,11 +62,16 @@ Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
 So there are two different things to shorten:
 
-1. **The mean frame**, which is what a long clip needs whatever the buffer. Half of it is a floor: a 4K frame with
-   almost nothing coded in it costs 1.51 M clocks (323 and 421 bytes; prediction waits 58 to 62 %, held from
-   outside 27 to 31 %), and the smallest tenth of frames average 1.65 M and 1.82 M, which is 42 % and 49 % of the
-   clips' clocks if every frame cost only that. Inter prediction is most of it: a block's prediction is a serial
-   chain with two blocks in flight (`docs/mc-floor.md`).
+1. **The mean frame**, which is what a long clip needs whatever the buffer. Light frames are not cheap, for two
+   different reasons (`~/measure4k/recon_<clip>_u200-bac90-7654384.csv`, all six clips):
+   - **A hard floor of 1.50 M clocks, set by the filter chain.** The smallest frame of every clip is 1,500,679 to
+     1,520,463 clocks, whatever the clip, and on those frames reconstruction is held by the chain's row store
+     (`H_row_store` 27 to 32 % of the frame). Luma CDEF paces the chain (K60-31). 4thTT and taras touch this floor
+     on 15 and 18 frames; the four lighter clips live on it (their mean frames are 1.61 to 1.98 M clocks, 149 to
+     235 of about 250 frames under 1.6 M), so for such streams the chain's pace IS the need: about 100 to 120 MHz.
+   - **Above the floor, light frames wait for inter prediction.** A 6.7 kB frame of 4thTT takes 2.04 M clocks with
+     the transform side waiting for a prediction in 78 % of them and no hold; the smallest tenth of frames average
+     1.65 M and 1.82 M. A block's prediction is a serial chain with two blocks in flight (`docs/mc-floor.md`).
 2. **The heavy frames at a clip's start**, which are reconstruction work and syntax. Over 4thTT's first three
    frames the transform side's states are dequantisation 15.2 %, inverse transform 11.8 %, intra prediction 11.5 %,
    edge preparation 6.1 %, residual add 5.3 % of the clocks; over taras's first five, intra prediction 24.5 %,
@@ -80,7 +85,7 @@ So there are two different things to shorten:
 | the vertical sides not held while the transform side works (K60-194) | prediction waits: 172 k / 176 k clocks a frame by the model of `docs/mc-floor.md` | being built |
 | per-block overhead off the block's path (K60-194, second part) | prediction waits: 100 k / 59 k a frame, model | design |
 | three or four blocks in flight | prediction waits: 252 k to 308 k a frame, model | priced, a redesign of the block and transform FSMs |
-| the empty frame's cost per stage (K60-120) | the floor under every frame | not split yet (the "held from outside" 27 to 31 % first) |
+| the filter chain's pace: luma CDEF, 11.5 clocks an 8x8 block as built (K60-31, K60-120) | the 1.50 M floor: the need of light streams, 15 to 18 frames of the two heavy clips | measured, no design |
 | engines side by side (K60-176) | syntax on the heavy frames: the four engines take turns today | sized (`docs/entropy-floor.md`, D), not designed |
 | block syntax: the MV stack wait, the clocks around `all_zero` (entropy-floor F) | syntax | measured states, no design |
 | dequantisation, inverse transform, intra prediction (K60-43, K60-135) | work on the heavy frames | candidates priced in `docs/batch8-ranking.md` in the old terms |
@@ -98,7 +103,8 @@ to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; i
 ## What the need figure leaves out
 
 - A frame's clocks end when its last tile is done. The filter chain's tail behind the last block is not counted;
-  its back-pressure is (the "held from outside" bucket, 0.6 % of both clips).
+  its back-pressure is (the "held from outside" bucket: 0.6 % of the clocks of 4thTT and taras, but the whole
+  floor of a light frame, above).
 - The clocks are the card's, at 90 MHz with its DDR4 controller. A chip's memory has its own latency in clocks,
   which grows with the chip clock (`docs/chip-figures.md`).
 - Two clips. The other four 4K clips run on the card bit-exact but are not in the ledger's need columns.
