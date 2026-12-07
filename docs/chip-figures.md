@@ -61,6 +61,10 @@ synchronous.
   Jonah was told "typically 20-40 %". That came from general knowledge, and I found no source to cite for it. It
   stays a **stated uncertainty**: what is measured is 6-15 % on small blocks, and the full-chip figure is likely
   larger. The "after layout" figures above apply only the measured 6-15 % and should be read as upper ends.
+
+  Measured since on eighteen blocks (docs/chip-layout.md, K60-185): the 6-15 % was taken with a wire capacitance
+  half of ORFS's and a placement that ignores timing. With both corrected the blocks keep their pre-layout clock
+  within -5 % to +9 % after placement; the decoder's top level and its memories are still not measured.
 - **Memories are counted, not built.** Every array of 1 kbit or more with registered reads is a macro, counted in
   bits and ports. Its area, its timing, and whether an SRAM at that clock exists come from a memory compiler, and
   none is open for these libraries. The macros carry placeholder timing so that paths through them exist.
@@ -152,6 +156,8 @@ script for every option). Open-source tools only:
    coef_rd moved from -0.632 to -0.646 ns, so the ratios stand): floorplan at 50 % utilisation, global and detailed
    placement, parasitics estimated from the placement (metal3 signal, metal5 clock as ORFS does), repair again, STA.
    This measures how far the pre-layout clock moves once wires exist, on blocks small enough to place quickly.
+   The step has since grown (repair at a reachable clock, ORFS's wire RC, timing-driven placement, clock tree,
+   global route) and the two figures here are superseded: docs/chip-layout.md.
 
 ## Libraries (files and corners)
 
