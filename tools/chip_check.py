@@ -22,6 +22,7 @@ The block's figure is at its default parameters, which differ from the decoder's
 lists them): good for before / after, not for the decoder's clock."""
 import argparse
 import datetime
+import fcntl
 import os
 import re
 import shutil
@@ -134,6 +135,10 @@ def main():
         abort(f"cannot resolve {a.ref} / {a.base or 'merge-base with main'}: {e.stderr.strip()}")
     a.out = a.out or os.path.join(CHK, f'{sha}.txt')
     os.makedirs(CHK, exist_ok=True)
+    # one check at a time: two checks share the base checkout (wt-<base>, removed at the end) and the ramq job names
+    # of the base side, so `batch.sh add a b` would have the first to finish pull the checkout from under the other
+    lock = open(os.path.join(CHK, ".lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
     files = [f for f in git('diff', '--name-only', base, sha, '--', 'rtl').split() if f.endswith(('.sv', '.v'))]
     mods, pkgs, have = [], [], {base: set(), sha: set()}
