@@ -53,7 +53,9 @@ Run directories: atium `~/chip/k185/<module>/` (synthesis, and the placement for
 
 `bin/chip_synth.sh <module> --lib nangate45` (synthesis, repair, OpenSTA as in docs/chip-figures.md), then
 `bin/chip_synth.sh <module> --from place --retarget 0.9 --timing-driven --keep-nets @macros --cts [--route]`
-(`synth/chip/place.tcl`); the same without `--timing-driven` for the wire-length-only columns. The modules are
+(`synth/chip/place.tcl`); the same without `--timing-driven` for the wire-length-only columns. (Since the merge
+review of 2026-12-07 timing-driven placement is the default and the switch is gone; `--wire-length` gives the
+wire-length-only placement. The commands quoted in this note are as they were run.) The modules are
 the ones behind the worst rows of the decoder's block table, with the decoder's parameters where they differ from
 the module's defaults (`tile_syntax` ML2R 6, ML2C 10, MFL2R 5, MFL2C 9, SPL2R 6, SPL2W 6; `itx2d` TW 22, NLANES 2,
 ITX_UNROLL 1; `ref_fetch` PK10 1; `recon_top` the decoder's FBX, FBY, ML2R 7, ML2C 10, ITX_LANES 2, ITX_UNROLL 1,
@@ -231,7 +233,9 @@ endpoint over that clock, before placement and after. The flow as it stood, for 
 2.341 (0.987), `cfl` 1.598 -> 2.235 (1.398). The option off reproduces the old script's numbers to the last digit
 (`msac`: -0.498121 / -0.641992 / -0.553515 in `~/chip/k185/val-msac-old/` and in `old-method/msac/`), and the
 scripts as committed, with the later options off (`--timing-driven`, `--keep-nets`, `--macro-um2`, `--place-raw`),
-reproduce the `msac` row's nine summary lines exactly (`val-msac-final/` against `msac/`).
+reproduce the `msac` row's nine summary lines exactly (`val-msac-final/` against `msac/`). After the merge review
+(timing-driven the default, `--place-raw` and `--no-abc-buffer` removed) the same check was made both ways: see
+"Merge review" at the end.
 
 The pre-layout figures of single modules move too: with every endpoint repaired `lr_wiener_v` is 1.128 ns, not
 1.239, `lr_sgr_ab` 1.832, not 1.991, `coef_rd` 1.514, not 1.617. The decoder run has no `repair_timing` at all, so
@@ -282,7 +286,8 @@ What I tried before finding this, and what it showed (all `tile_syntax` / `coef_
 
 Leaving ABC's buffering out changes nothing, because OpenROAD's makes the same chains; buffering only after an
 untimed placement gains 3 %. The placement has to see timing while the buffers are rebuilt. `--place-raw` and
-`--no-abc-buffer` stay in `bin/chip_synth.sh` as the switches of these experiments; neither is a default.
+`--no-abc-buffer` were the switches of these experiments; they were removed in the merge review (2026-12-07) and
+are in commit 418f892 (branch k60-lay) for anyone who wants to repeat them.
 
 **4. OpenROAD ends in an internal error during timing-driven placement with the point macros.** With timing-driven placement,
 `tile_syntax`, `lr_stream` and `itx2d` ended with `[CRITICAL RSZ-2008] buffering pin <a gate's output>: wire step
@@ -510,7 +515,7 @@ ramq run - --base-gb 6 --per-worker-gb 0 --max-width 1 --label chip-synth --name
     bin/chip_synth.sh cfl --lib nangate45 --out ~/chip/k185/cfl
 ramq run - --base-gb 6 --per-worker-gb 0 --max-width 1 --label chip-synth --name pl-cfl --detach --log cfl-pl.log -- \
     bin/chip_synth.sh cfl --lib nangate45 --out ~/chip/k185/cfl --from place --retarget 0.9 \
-        --timing-driven --keep-nets @macros --cts --route
+        --keep-nets @macros --cts --route            # timing-driven; --wire-length for the placement that is not
 python3 tools/chip_place.py ~/chip/k185/cfl ~/chip/k185/msac --paths
 ```
 

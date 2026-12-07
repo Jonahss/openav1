@@ -2,7 +2,7 @@
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
 #   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR]
-#                     [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--no-abc-buffer] [--place [--cts] [--route] [--retarget F] [--place-raw T] [--timing-driven] [--macro-um2 A]]
+#                     [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, RCH2 1, PK10 1, ITX_UNROLL 1, ITX_LANES 2: the
@@ -17,21 +17,18 @@
 #   --from      start at a later stage of an earlier run in the same --out: repair (OpenROAD), sta (OpenSTA) or
 #               place (the placement alone, on that run's repaired netlist)
 #   --no-repair-timing   buffering and slew repair only (repair_design), no setup repair (repair_timing)
-#   --no-abc-buffer      ABC maps and sizes but does not buffer fanout (its `buffer -N 16` strings a net's loads on
-#               a chain of buffers, 15 loads a link: docs/chip-layout.md); OpenROAD's repair_design does all of it
 #   --place     nangate45, one module: after STA, place the repaired netlist and repair again with wire parasitics
 #               from the placement (synth/chip/place.tcl -> place_summary.txt): how far the pre-layout clock moves
 #               (docs/chip-layout.md)
 #   --cts       with --place: then a clock tree, the clock propagated through it, setup repaired again
 #   --route     with --place: then global routing (no detailed routing), timed with the routes' parasitics
-#   --place-raw T  with --place: place the synthesis netlist (netlist.v, before OpenROAD's pre-placement buffering;
-#               best from a --no-abc-buffer run) at a clock of T ns, port paths left out: every buffer is put in
-#               after placement. The stages before placement are then not meaningful
-#   --timing-driven  with --place: timing-driven global placement (the resizer re-buffers from the cells' positions
-#               and the worst paths' nets are weighted, twice during placement), as OpenROAD-flow-scripts does by
-#               default. Without it the placement is for wire length only and costs up to 38 % on these blocks
-#               (docs/chip-layout.md). Blocks with memory macros need --keep-nets @macros with it
-#   --timing-driven-opts 'OPTS'  the same with further global_placement options
+#               Global placement is timing-driven (the resizer re-buffers from the cells' positions and the worst
+#               paths' nets are weighted, twice during placement), as OpenROAD-flow-scripts does by default: placed
+#               for wire length only, the blocks of docs/chip-layout.md lost up to 38 % of their clock to buffer
+#               chains laid across the block. Blocks with memory macros may need --keep-nets @macros (RSZ-2007/2008)
+#   --wire-length  with --place: wire-length-only global placement instead (the flow before 2026-12-06; kept so that
+#               the old figures can be reproduced and compared: docs/chip-layout.md)
+#   --timing-driven-opts 'OPTS'  further global_placement options for the timing-driven placement
 #   --keep-nets 'NET ...'  nets OpenROAD's resizer must not touch (set_dont_touch); @macros: every net on a memory
 #               input, during the global placement only: the way round "[CRITICAL RSZ-2008] buffering pin ...: wire
 #               step options empty" with the point macros
@@ -57,16 +54,16 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; am=; place=0; cts=0; route=0; retarget=0; abcbuf=1; macroum2=; raw=; td=0; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; am=; place=0; cts=0; route=0; retarget=0; macroum2=; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
-    --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --async-macros) am=-am; shift;; --no-abc-buffer) abcbuf=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --place-raw) place=1; raw=$2; shift 2;; --timing-driven) place=1; td=1; shift;; --timing-driven-opts) place=1; td=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--no-abc-buffer] [--place [--cts] [--route] [--retarget F] [--place-raw T] [--timing-driven] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
 tc=$root/toolchain/oss-cad-suite/bin
 [ -x "$tc/yosys" ] || tc=$HOME/openav1/toolchain/oss-cad-suite/bin
@@ -142,7 +139,6 @@ if [ "$from" = synth ]; then
   # ABC's script: mapping for delay, then fanout buffering and gate sizing ({D} = the clock; yosys does not fill
   # it in a script file); ABC's constraints: input driver and output load
   sed "s/{D}/$clock/g" "$root/synth/chip/abc.script" > "$out/abc.script"
-  [ $abcbuf = 1 ] || sed -i '/^buffer /d' "$out/abc.script"
   printf 'set_driving_cell %s\nset_load %s\n' "$driver" "$load" > "$out/abc.constr"
   {
     echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits"
@@ -204,7 +200,7 @@ if [ "$from" = synth ]; then
     echo "liberty $libs"
     echo "lef $techlef $sclef"
     echo "dont_use $dontuse"
-    echo "abc_constr driver $driver load $load abc_buffer $abcbuf"
+    echo "abc_constr driver $driver load $load"
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"
   } > "$out/config.txt"
@@ -225,7 +221,6 @@ if [ "$from" = repair ]; then
     || { echo "chip_synth.sh: OpenROAD failed, see $out/repair.log" >&2; exit 1; }
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
-[ -z "$raw" ] || nl=netlist.v
 [ -f "$out/$nl" ] || { echo "chip_synth.sh: no $out/$nl to start --from $from" >&2; exit 1; }
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"
@@ -240,10 +235,10 @@ if [ $place = 1 ]; then
     mlef=macros_sized.lef
     SRAM_LIKE=$(echo $ulibs | cut -d" " -f1) python3 "$root/synth/chip/sram_lib.py" "$out/mems.tsv" "$out/macros_sized.lib" "$c2q" "$setup" "$out/$mlef" "$layer" "$macroum2"
   fi
-  echo "place (OpenROAD) on $nl at $period ns, clock tree $cts, global route $route, retarget $retarget, macros ${macroum2:-points}"
+  echo "place (OpenROAD) on $nl at $period ns, clock tree $cts, global route $route, retarget $retarget, macros ${macroum2:-points}, timing-driven $td"
   dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/$mlef" -e RP_LIBS="$clibs /w/macros.lib" \
     -e PL_NETLIST=/w/$nl -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w \
-    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=${macroum2:+1} -e PL_RAW=$raw -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
+    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=${macroum2:+1} -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
     || { echo "chip_synth.sh: placement failed, see $out/place.log" >&2; exit 1; }
   cat "$out/place_summary.txt"
 fi

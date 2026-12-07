@@ -9,7 +9,7 @@
 # point, placed like a large cell; or, with PL_MACROS, an abstract of an assumed size), hold repair, detailed routing, extraction, variation margins.
 # Writes place_summary.txt (one line a stage), place_path_<stage>.txt (the worst internal path, in full) and
 # place_resources.txt (run time and peak memory up to each stage).
-# Environment as repair.tcl, plus PL_SITE, PL_NETLIST, PL_CTS, PL_ROUTE, PL_RETARGET and PL_RAW (see below), PL_TD, PL_MACROS (1: the
+# Environment as repair.tcl, plus PL_SITE, PL_NETLIST, PL_CTS, PL_ROUTE, PL_RETARGET (see below), PL_TD (1: timing-driven global placement), PL_MACROS (1: the
 # macro LEF has sized abstracts, bin/chip_synth.sh --macro-um2).
 read_lef $::env(RP_TECH_LEF)
 foreach l $::env(RP_LEFS) { read_lef $l }
@@ -74,18 +74,7 @@ proc areas {} {
 }
 puts "place.tcl: [llength $mck] macro clock pins, [llength $mdin] macro inputs"
 stage unplaced "unplaced (pin loads only)"
-if {$::env(PL_RAW) ne ""} {
-    # PL_NETLIST is the synthesis netlist, before any fanout buffering (bin/chip_synth.sh --place-raw T): the clock
-    # is T ns, the port paths are out, and all buffering and sizing happens after placement, where a net's buffers
-    # can follow its loads. (The pre-placement repair's buffering by gain strings a high-fanout net's loads on a
-    # chain of buffers, 15 loads a link, and the placement inherits the chain: docs/chip-layout.md.)
-    set p $::env(PL_RAW)
-    create_clock -name clk -period $p [get_ports clk]
-    set_clock_transition $::env(RP_CLK_SLEW) [all_clocks]
-    set_false_path -from $ins
-    set_false_path -to [all_outputs]
-    set tns {}
-} elseif {$::env(PL_RETARGET) ne "0"} {
+if {$::env(PL_RETARGET) ne "0"} {
     # From here on the clock is PL_RETARGET (0.9) x the one the module's worst internal path needs as synthesised,
     # the port paths are out of the analysis, and the setup repair is run once more before placement. At the 1 ns
     # every path misses, repair_timing works on the one worst endpoint, and where that is a port path the internal
@@ -133,7 +122,7 @@ if {$::env(PL_MACROS) eq "1" && [llength $mck] > 0} {
     # legalised (tile_syntax, 2026-12-06: DPL-0036)
     cut_rows -halo_width_x 4 -halo_width_y 4
 }
-# PL_TD=1 (bin/chip_synth.sh --timing-driven): the placer weights the nets of the worst paths (the resizer buffers
+# PL_TD=1 (bin/chip_synth.sh's default; 0 with --wire-length): the placer weights the nets of the worst paths (the resizer buffers
 # them virtually between placement rounds), as OpenROAD-flow-scripts does by default
 # PL_KEEP: nets the resizer must leave alone (--keep-nets), the way round OpenROAD ending in "[CRITICAL RSZ-2007/2008]
 # buffering pin ...: wire step options empty" on a net during timing-driven placement
