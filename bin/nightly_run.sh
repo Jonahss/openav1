@@ -11,6 +11,8 @@ BLD=$($(dirname "$0")/vk build-open nightly "nightly $tag" --commit "$h" --confi
 env NIGHTLY_PAR="${NIGHTLY_PAR:-12}" "$@" tools/nightly.sh "$tag" > "logs/nightly-$tag.out" 2>&1
 rc=$?
 p=$(grep -c ^PASS "logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "logs/nightly-$tag.txt" 2>/dev/null)
+# one line a run, read from the Pi every 10 min (claw-nightly-watch.sh, WF-51): the result reaches main Claw by itself
+echo "$(date -Is) $tag rc=$rc ${p:-0} pass ${f:-?} fail $W" >> ~/logs/nightly-runs.log
 if [ -n "$BLD" ]; then
   if [ "$rc" = 0 ] && [ "${f:-1}" = 0 ] && [ "${p:-0}" -gt 0 ] && grep -q "^DONE rc=0" "logs/nightly-$tag.txt"; then st=Passed; else st=Failed; fi
   $(dirname "$0")/vk build-close "$BLD" $st "PASS ${p:-0} FAIL ${f:-?} rc=$rc; $(grep ^DONE "logs/nightly-$tag.txt" | tail -1); failing: $(grep ^FAIL "logs/nightly-$tag.txt" | awk '{print $2}' | tr '\n' ' ' | cut -c1-200)" > /dev/null
