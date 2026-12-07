@@ -1736,7 +1736,8 @@ module recon_top
     assign nb_pop = blk_take && !nb_at_head;
     assign tx_take = ev_valid && (ev_kind == 2'd0) && (rs == R_IDLE) && blk_ready_q[ev_par] && !tx_ack && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
-    assign tx_rel = (rs == R_MIW) && !mi_tx_busy && !mi_tx_we;   // the slot release stays at the end (rec_fifo's in-flight count)
+    // the slot release stays at the end (rec_fifo's in-flight count); a block without coefficients took no slot there
+    assign tx_rel = (rs == R_MIW) && !mi_tx_busy && !mi_tx_we && !(t.skip || (t.eob == 11'd0));
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     assign q_slot = t.slot;
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)

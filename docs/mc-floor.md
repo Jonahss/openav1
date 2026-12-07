@@ -257,6 +257,20 @@ simulation behind them (per-block overhead, three and four blocks in flight) are
 a candidate here is priced only when a whole-frame simulation has confirmed it. Not merged: 0.4 % does not pay for
 a second handshake between the transform FSM and the filters.
 
+**What the transform side waited for, measured 2026-12-07 (K60-198), and the first change it gave.** A clock-by-clock
+timeline of the two frames (`TD_MCTL`, `tools/mc_timeline.py`) on 5475f34: on 4thTTlsnjFo frame 3 the syntax engine
+held a finished transform block without an acknowledge for 74.6 % of the frame's clocks, and in every one of those
+clocks seven transform blocks were in flight: `rec_fifo`'s coefficient-slot limit (`NSLOT` 8, seven in flight). Lane
+A's run queue was empty 92.4 % of the time; the filters were not the limit. Every transform block took a slot, also
+one with no coefficients (skipped, or eob 0), which reconstruction never reads from the coefficient buffer. With
+those taking no slot (`rec_fifo` accepts them whatever is in flight, `recon_top` does not release for them), whole
+4K frames in the card's form, both sides "TESTS=1 PASS=1 FAIL=0": 4thTTlsnjFo frame 3 3,264,556 -> 3,026,934 clocks
+(-7.3 %), taras-YGehldC-PA frame 6 3,207,851 -> 3,013,018 (-6.1 %). No memory and no state added. After it the
+syntax engine still holds for 72.7 % and 82.0 % of the two frames, now with the event queue full (30 to 32 of 32):
+the next block record is not offered while the first block record in the queue is one taken early, and a block is
+taken at most one ahead of the events being consumed (two parities). The limit is now that one-block lookahead of
+the prediction side itself, which is the "blocks in flight" row below; a deeper event queue would not help.
+
 Notes on the rows.
 
 **Copy path for whole-sample vectors.** Built as the trim rather than as a separate path: a whole part's filter row

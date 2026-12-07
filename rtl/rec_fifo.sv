@@ -79,7 +79,13 @@ module rec_fifo
     logic [2:0]    tx_pushes;
     logic          push;
     logic [1:0]    push_kind;
-    assign tx_ack = tx_done && (tx_inflight < 4'(NSLOT - 1)) && (count < (AW + 1)'(DEPTH - 2));
+    // A transform block without coefficients (skipped, or all zero: eob 0) is never read from the coefficient buffer
+    // (recon_top goes from R_RESID to R_FIN), so it takes no slot: it is accepted whatever is in flight, the slot
+    // counter stands, and reconstruction does not release for it (K60-198: on light inter frames the queue stood at
+    // seven such blocks in flight for 75 % of the frame and the next block's record came a block late).
+    logic          tx_zero;
+    assign tx_zero = tx_rec.skip || (tx_rec.eob == 11'd0);
+    assign tx_ack = tx_done && (tx_zero || (tx_inflight < 4'(NSLOT - 1))) && (count < (AW + 1)'(DEPTH - 2));
     assign push = sb_start || blk_info || tx_ack;
     assign push_kind = sb_start ? 2'd2 : blk_info ? 2'd1 : 2'd0;
     assign w_slot = tx_pushes;
@@ -177,7 +183,7 @@ module rec_fifo
                 if (push_kind == 2'd1) begin ppar <= !ppar; par_q[wr] <= !ppar; taken_q[wr] <= 1'b0; end
                 else par_q[wr] <= ppar;
                 wr <= wr + 1'b1;
-                if (push_kind == 2'd0) tx_pushes <= tx_pushes + 3'd1;
+                if (push_kind == 2'd0 && !tx_zero) tx_pushes <= tx_pushes + 3'd1;
             end
             if (nb_pop) taken_q[nb_idx] <= 1'b1;
             if (nb_sb_ack) sbdone_q[nb_sbi] <= 1'b1;
@@ -185,7 +191,7 @@ module rec_fifo
             count <= count + (push ? (AW + 1)'(1) : (AW + 1)'(0)) - (ev_pop ? (AW + 1)'(1) : (AW + 1)'(0));
             // in flight = pushed and not yet released by reconstruction (since 2026-11-08 the event is popped when taken, so the
             // pop no longer means the slot is free; before, the pop came at the end of the transform block)
-            tx_inflight <= tx_inflight + ((push && push_kind == 2'd0) ? 4'd1 : 4'd0) - (tx_rel ? 4'd1 : 4'd0);
+            tx_inflight <= tx_inflight + ((push && push_kind == 2'd0 && !tx_zero) ? 4'd1 : 4'd0) - (tx_rel ? 4'd1 : 4'd0);
         end
     end
 endmodule
