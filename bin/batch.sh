@@ -71,7 +71,9 @@ case "$verb" in
   nightly)
     running && { echo "batch.sh: a nightly of next is already running (batch.sh stop-nightly to restart a batch that grew)" >&2; exit 1; }
     tag=next-$(h)
-    ( cd "$N" && CHG="${1:-}" setsid nohup "$here/nightly_run.sh" "$N" "$tag" > "logs/nightly-run-$tag.out" 2>&1 & )
+    # the subshell's own stdio goes to the log: with only the command redirected, the waiting subshell kept the caller's
+    # stdout and a pipe behind batch.sh (| tail, ssh) saw no end of file until the nightly finished (WF-52)
+    ( cd "$N" && CHG="${1:-}" exec setsid nohup "$here/nightly_run.sh" "$N" "$tag" ) > "$N/logs/nightly-run-$tag.out" 2>&1 < /dev/null &
     sleep 5; echo "launched nightly $tag: $(pgrep -u "$USER" -f "tools/nightly.sh $tag" | wc -l) suite shell(s); result in $N/logs/nightly-$tag.txt";;
   stop-nightly)
     why=${1:?the reason, for the build ticket}
@@ -100,7 +102,7 @@ case "$verb" in
       *) chg=$1; shift;;
     esac; done
     case $mhz in 80|90) ;; *) echo "batch.sh images: --mhz is 90 (the default) or 80, not $mhz" >&2; exit 2;; esac
-    ( CHG="$chg" setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz > ~/logs/image-launch-$tag$mhz.out 2>&1 & )
+    ( CHG="$chg" exec setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz ) > ~/logs/image-launch-$tag$mhz.out 2>&1 < /dev/null &
     sleep 20
     echo "launched u200-${tag}${mhz}-$(h) ($STANDING --mhz $mhz); its line will be in ~/logs/u200-builds.log"
     bash -lc "ramq ps" | grep -- "-$(h)" | cut -c1-100;;
