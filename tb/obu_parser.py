@@ -234,20 +234,26 @@ class Decoder:
         s.reduced_still_picture_header = br.f(1)
         s.decoder_model_info_present_flag = 0
         s.equal_picture_interval = 0
+        # kept for the decoder model of Annex E (tools/decoder_model.py); None = not signalled
+        s.num_units_in_display_tick = s.time_scale = s.num_ticks_per_picture_minus_1 = None
+        s.seq_level_idx = []
+        s.seq_tier = []
+        s.initial_display_delay_minus_1 = []
         if s.reduced_still_picture_header:
             s.timing_info_present_flag = 0
             s.initial_display_delay_present_flag = 0
             s.operating_points_cnt_minus_1 = 0
             s.operating_point_idc = [0]
-            br.f(5)
+            s.seq_level_idx.append(br.f(5)); s.seq_tier.append(0); s.initial_display_delay_minus_1.append(None)
             s.decoder_model_present_for_this_op = [0]
         else:
             s.timing_info_present_flag = br.f(1)
             if s.timing_info_present_flag:
-                br.f(32); br.f(32)
+                s.num_units_in_display_tick = br.f(32)
+                s.time_scale = br.f(32)
                 s.equal_picture_interval = br.f(1)
                 if s.equal_picture_interval:
-                    br.uvlc()
+                    s.num_ticks_per_picture_minus_1 = br.uvlc()
                 s.decoder_model_info_present_flag = br.f(1)
                 if s.decoder_model_info_present_flag:
                     s.buffer_delay_length_minus_1 = br.f(5)
@@ -261,8 +267,8 @@ class Decoder:
             for i in range(s.operating_points_cnt_minus_1 + 1):
                 s.operating_point_idc.append(br.f(12))
                 seq_level_idx = br.f(5)
-                if seq_level_idx > 7:
-                    br.f(1)
+                s.seq_level_idx.append(seq_level_idx)
+                s.seq_tier.append(br.f(1) if seq_level_idx > 7 else 0)
                 if s.decoder_model_info_present_flag:
                     present = br.f(1)
                     s.decoder_model_present_for_this_op.append(present)
@@ -271,9 +277,11 @@ class Decoder:
                         br.f(n); br.f(n); br.f(1)
                 else:
                     s.decoder_model_present_for_this_op.append(0)
+                idd = None
                 if s.initial_display_delay_present_flag:
                     if br.f(1):
-                        br.f(4)
+                        idd = br.f(4)
+                s.initial_display_delay_minus_1.append(idd)
         s.OperatingPointIdc = s.operating_point_idc[0]
         s.frame_width_bits_minus_1 = br.f(4)
         s.frame_height_bits_minus_1 = br.f(4)
