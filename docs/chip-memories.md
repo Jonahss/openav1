@@ -324,5 +324,10 @@ kind in any run.
   dec_inter on `inter_mask_8bit` frames 0 to 7, and a probe printed no mask write or read in frame 1 of
   `inter_mask_8bit` or `inter_mask2_8bit`. The mask-bank change is therefore proven by a bench of its own
   (`tools/ls_mask_bank.sh`: the old and the new statements cut verbatim from the two versions of `recon_top.sv`, both
-  read ports of all eight banks compared every clock), not by a stream. Which streams reach wedge and
-  difference-weighted masks was not found out.
+  read ports of all eight banks compared every clock), not by a stream.
+  Found out since (K60-191, 2026-12-14, `tools/mask_census.py`): `inter_mask_8bit` holds one masked block (an 8x8
+  DIFFWTD in frame 3) and `inter_mask2_8bit` nine wedge blocks, in frames 5 and 7, so the frames 0 to 3 of the table
+  above hold none; `inter_ii_8bit` has eight inter-intra blocks. The difference-weighted masks are reached by the
+  `mf_tall` streams of `dec_host_band` (494 to 1,574 blocks each). For wedge and inter-intra there is now
+  `inter_wedge_8bit` (108 wedge, 532 inter-intra blocks) in `dec_inter`, and the nightly's `mask_census` step fails
+  if a mask stream loses its blocks.
