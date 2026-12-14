@@ -82,6 +82,28 @@ REFMVS_LIMIT = (1 << 12) - 1
 MV_INVALID = -(1 << 15)                                    # MotionFieldMvs hole
 
 
+MASK_KINDS = ("wedge", "diff0", "diff1", "ii_smooth", "ii_wedge", "obmc")
+
+
+def mask_kinds(b):
+    """The blend masks one block record uses (tools/mask_census.py, and the benches' statistics line, K60-191):
+    wedge / diff0 / diff1 = masked compound (WEDGE, DIFFWTD by mask_type), ii_smooth / ii_wedge = inter-intra by
+    interintra_mode or by a wedge, obmc = overlapped-block motion compensation."""
+    out = []
+    if not b.get("inter") or b.get("intrabc"):
+        return out
+    if b["interintra"]:
+        out.append("ii_wedge" if b["wedge_interintra"] else "ii_smooth")
+    elif b["ref"][1] > 0:
+        if b["compound_type"] == COMPOUND_WEDGE:
+            out.append("wedge")
+        elif b["compound_type"] == COMPOUND_DIFFWTD:
+            out.append("diff1" if b["mask_type"] else "diff0")
+    if b["motion_mode"] == OBMC:
+        out.append("obmc")
+    return out
+
+
 def round2signed(x, n):
     if n == 0:
         return x

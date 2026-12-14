@@ -339,7 +339,12 @@ runsh dec_host_te4        FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRA
 # WF-18 (2026-11-20): the eight-frame streams of ~40 M simulated ns (inter2b/c/d, OBMC, the masks, inter-intra) as frames
 # 0-3 and 3-7 in processes of their own (overlapping by one frame, see runsh), the three short ones round-robin over three; in four shards it took 10,367 s
 GIVFS=$(for s in inter2a_8bit inter_scaled_8bit inter_scaled2_8bit; do echo -n "$PWD/streams/inter/$s.ivf,"; done
-        for s in inter2b_8bit inter2c_8bit inter2d_8bit inter_obmc_8bit inter_mask_8bit inter_mask2_8bit inter_ii_8bit; do echo -n "$PWD/streams/inter/$s.ivf@0-3,$PWD/streams/inter/$s.ivf@3-,"; done | sed 's/,$//')
+        for s in inter2b_8bit inter2c_8bit inter2d_8bit inter_obmc_8bit inter_mask_8bit inter_mask2_8bit inter_ii_8bit; do echo -n "$PWD/streams/inter/$s.ivf@0-3,$PWD/streams/inter/$s.ivf@3-,"; done
+        echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf@0-3,$PWD/streams/inter/inter_wedge_8bit.ivf@3-6,$PWD/streams/inter/inter_wedge_8bit.ivf@6-")
+# K60-191: the streams that stand for the blend masks hold blocks of each kind (inter_mask has one DIFFWTD block and
+# inter_mask2 nine wedge blocks; inter_wedge was made for the wedge and inter-intra masks, the mf_tall streams of
+# dec_host_band carry the difference-weighted ones). A re-encoded stream that lost them fails here, not silently.
+run mask_census        bash -c 'python3 tools/mask_census.py --min wedge=100,ii_smooth=200,ii_wedge=200 streams/inter/inter_wedge_8bit.ivf && python3 tools/mask_census.py --min diff0=200,diff1=150 streams/inter/mf_tall_8bit.ivf streams/inter/mf_tall128_8bit.ivf streams/inter/mf_tall1c_8bit.ivf && echo "OK: {mask_census: the mask streams hold their blocks}" || { echo "%Error: a mask stream has too few masked blocks"; exit 1; }'
 runsh dec_inter          SHARDS=3 TS_STAGE=recon TS_IVF="$GIVFS" python tb/runner.py dec_top test_dec_inter
 wait
 [[ $PAR -gt 1 ]] && rc=$(( $(grep -c '^FAIL' "$out") > 0 ? 1 : 0 ))

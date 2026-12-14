@@ -16,6 +16,7 @@ from cocotb.triggers import ClockCycles, RisingEdge, Timer
 import test_dec_top as TD
 import test_tile_syntax as TT
 import seq_model as sm
+import tile_model as tm
 import superres_model as srm
 import cdf_map as M
 import obu_parser as op
@@ -369,6 +370,9 @@ async def dec_inter_vs_model(dut):
                 events.extend(dec.recon_events)
                 blocks_all.extend(dec.blocks)
                 stats["blocks"] += len(dec.blocks)
+                for b_ in dec.blocks:                       # blocks that use a blend mask, by kind (K60-191: a stream tests a mask only if it has some)
+                    for kind in tm.mask_kinds(b_):
+                        stats[kind] = stats.get(kind, 0) + 1
                 await TD.run_tile(dut, th, dec, data, ttag, stats, debug, fi, rows=rows)
                 await ClockCycles(dut.clk, 4)
                 assert not int(dut.unsupported.value), f"{ttag}: RTL flagged an unsupported feature (inter beyond stage 2a?)"

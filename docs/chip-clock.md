@@ -1029,9 +1029,9 @@ number:
 | inter2a_8bit | translational inter | 98,691 | head |
 | inter_obmc_8bit, 8 frames | OBMC | 881,415 | head (tag `fin4`) |
 | inter_obmc_8bit, frames 0 to 2 | OBMC | 614,883 (not run before) | head |
-| inter_mask_8bit, frames 0 to 3 | wedge and DIFFWTD masks | 666,096 | head |
-| inter_mask2_8bit, frames 0 to 3 | masks | 650,406 | head |
-| inter_ii_8bit, frames 0 to 3 | inter-intra | 667,195 | head |
+| inter_mask_8bit, frames 0 to 3 | masks: one DIFFWTD block (frame 3), no wedge (`tools/mask_census.py`, K60-191) | 666,096 | head |
+| inter_mask2_8bit, frames 0 to 3 | masks: none in these frames (its nine wedge blocks are in frames 5 and 7) | 650,406 | head |
+| inter_ii_8bit, frames 0 to 3 | inter-intra: one block (frame 3; the other seven are in frames 4, 6 and 7) | 667,195 | head |
 | inter_warp_8bit, 8 frames | local and global warp | 1,973,589 | head |
 | Argon test10046, test10001, test10041 (17 frames) | Argon inter | 2,253,062 | 185d569 |
 | `tile_syntax` on the three Argon inter streams (46 tiles) | block records against the model | 1,943,126 | 185d569 |
