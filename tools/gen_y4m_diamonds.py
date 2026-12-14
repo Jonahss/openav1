@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_y4m_diamonds.py <out.y4m> [--w 384 --h 256 --frames 10 --shapes 6 --seed 1]: diamonds with a texture of their
+"""gen_y4m_diamonds.py <out.y4m> [--w 384 --h 256 --frames 10 --shapes 6 --speed 1 --seed 1]: diamonds with a texture of their
 own moving over a panning textured background, 4:2:0 8-bit. Every diamond edge is an oblique occlusion edge, which is
 where an encoder picks wedge compound and inter-intra prediction (K60-191: the inter suite had 10 wedge and 8
 inter-intra blocks in all).
@@ -14,7 +14,7 @@ The in-loop filters are off so that the reconstruction is the output picture and
 the model against aomdec on it. A lower --cq-level gives fewer masked blocks (32: 51 wedge, 20: 17)."""
 import argparse, numpy as np
 ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("--w", type=int, default=384); ap.add_argument("--h", type=int, default=256)
-ap.add_argument("--frames", type=int, default=10); ap.add_argument("--shapes", type=int, default=6); ap.add_argument("--seed", type=int, default=1)
+ap.add_argument("--frames", type=int, default=10); ap.add_argument("--shapes", type=int, default=6); ap.add_argument("--speed", type=float, default=1.0); ap.add_argument("--seed", type=int, default=1)
 a = ap.parse_args()
 rng = np.random.default_rng(a.seed)
 W, H = a.w, a.h
@@ -28,7 +28,7 @@ def texture(scale, lo, hi):
     return lo + (hi - lo) * t
 bg = texture(6, 40, 200); fgs = [texture(4, 20, 235) for _ in range(a.shapes)]
 cu = texture(16, 90, 170); cv = texture(16, 90, 170)
-shapes = [dict(cx=rng.uniform(40, W - 40), cy=rng.uniform(40, H - 40), r=rng.uniform(22, 46), vx=rng.uniform(-5, 5), vy=rng.uniform(-4, 4),
+shapes = [dict(cx=rng.uniform(40, W - 40), cy=rng.uniform(40, H - 40), r=rng.uniform(22, 46), vx=a.speed * rng.uniform(-5, 5), vy=a.speed * rng.uniform(-4, 4),
                kx=rng.uniform(0.5, 2.0)) for _ in range(a.shapes)]
 yy, xx = np.mgrid[0:H, 0:W]
 with open(a.out, "wb") as f:

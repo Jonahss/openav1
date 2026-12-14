@@ -25,12 +25,13 @@ KINDS = tm.MASK_KINDS
 II_NAMES = ("ii_dc", "ii_v", "ii_h", "ii_smooth_mode")
 
 
-def census(path, per_frame=False, out=sys.stdout):
+def frames_of(path, cls=tm.TileDecoder):
+    """The syntax model over a stream: yields (frame number, frame header, the frame's tile decoders after decode).
+    Frame numbers are decode order with show_existing headers skipped, the numbering of the benches. cls: a
+    tm.TileDecoder subclass, for a census that needs more than the block records (tools/warp_census.py)."""
     d = op.parse_file(path)
     seq = sm.SequenceState()
     hdr_iter = iter(d.frame_headers)
-    tot = collections.Counter(); frames = collections.defaultdict(list); sizes = collections.defaultdict(collections.Counter)
-    nframes = 0
     for fi, tl in enumerate(d.frames):
         h = None
         for h in hdr_iter:
@@ -38,14 +39,25 @@ def census(path, per_frame=False, out=sys.stdout):
                 seq.show_existing(h); continue
             break
         if h is None:
-            break
+            return
         ctx = seq.start_frame(h)
-        summaries = []; c = collections.Counter(); inter = 0
+        decs = []; summaries = []
         for k, ti in enumerate(tl):
             th, data = d.tiles[ti]
-            dec = tm.TileDecoder(th, data, None, frame=ctx)
+            dec = cls(th, data, None, frame=ctx)
             dec.decode_tile()
             summaries.append(sm.TileSummary(dec, keep_cdf=(k == h.context_update_tile_id)))
+            decs.append(dec)
+        seq.end_frame(h, summaries, frame_cdfs=ctx.cdfs)
+        yield fi, h, decs
+
+
+def census(path, per_frame=False, out=sys.stdout):
+    tot = collections.Counter(); frames = collections.defaultdict(list); sizes = collections.defaultdict(collections.Counter)
+    nframes = 0
+    for fi, h, decs in frames_of(path):
+        c = collections.Counter(); inter = 0
+        for dec in decs:
             for b in dec.blocks:
                 inter += bool(b.get("inter") and not b.get("intrabc"))
                 for kind in tm.mask_kinds(b):
@@ -53,7 +65,6 @@ def census(path, per_frame=False, out=sys.stdout):
                     sizes[kind][b["size"]] += 1
                     if kind == "ii_smooth":
                         c[II_NAMES[b["interintra_mode"]]] += 1
-        seq.end_frame(h, summaries, frame_cdfs=ctx.cdfs)
         nframes += 1
         for kind in KINDS:
             if c[kind]:
