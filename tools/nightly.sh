@@ -274,7 +274,9 @@ if [ -d "$ARGON" ]; then
           echo -n "$ARGON/test8304.obu@0-3,$ARGON/test8304.obu@3-,$ARGON/test5366.obu@0-2,$ARGON/test5366.obu@2-")
   runsh argon_features   SHARDS=8 TS_NOMODEL=1 FBX=12 FBY=9 TS_IVF="$AIVFS" python tb/runner.py dec_top
   # inter frames through the RTL tile syntax vs the model (the frame sequence: inherited CDFs, segmentation map, motion field)
-  IIVFS=$(for s in 10046 10001 10041; do echo -n "$ARGON/test$s.obu,"; done | sed 's/,$//')
+  # test8854: the one suite stream with a far warp sample (blk_syntax ls_z; tools/warp_census.py, K60-192): the record's
+  # least-squares sums show a wrong ls_z here, the pictures of dec_inter do not. inter_wedge: ls_first and ls_ok.
+  IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf")
   run tile_syntax_inter  TS_IVF="$IIVFS" python tb/runner.py tile_syntax
   # inter frames through the whole decoder (stage 2a: translational MC, average / distance compound), references =
   # the model's pictures in the AXI memory model (tb/test_dec_inter.py); test10046 is the stage-2a-clean Argon stream
