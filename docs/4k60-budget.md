@@ -1,4 +1,4 @@
-# 4K60 budget: the clock the clips need against the clock the RTL reaches (2026-12-07)
+# 4K60 budget: the clock the clips need against the clock the RTL reaches (2026-12-07; standing figures and the need table of 2026-12-15, image u200-bcc90-b75c15e)
 
 The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
 it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
@@ -19,51 +19,55 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main 7654384, image u200-bac90-7654384, Nangate45)
+## Where it stands (main b75c15e, image u200-bcc90-b75c15e, Nangate45; read 2026-12-15)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 919 | 460 | 323 | 259 | 3.95 M clocks | 15.10 M |
-| taras-YGehldC-PA needs, MHz | 433 | 267 | 239 | 233 | 3.73 M | 7.44 M |
+| 4thTTlsnjFo needs, MHz | 803 | 402 | 282 | 234 | 3.58 M clocks | 12.89 M |
+| taras-YGehldC-PA needs, MHz | 428 | 258 | 224 | 218 | 3.53 M | 7.16 M |
 
-(`docs/checkpoints/chip.csv`, row 7654384; both clips identical to the reference on the card, 240 and 250 pictures.)
+(`docs/checkpoints/chip.csv`, row b75c15e; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, 7654384, read 919 / 460 / 323 / 259 and 433 / 267 / 239 / 233, mean frames 3.95 M and 3.73 M, worst
+15.10 M and 7.44 M: between the two are the sign pass over non-zero coefficients (K60-195) and transform blocks
+without coefficients taking no coefficient slot (K60-198), measured together.)
 
-- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, 2.703 ns); 251 endpoints
-  miss 400 MHz. Margin at k = 4: **1.147**.
+- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, 2.703 ns, unchanged
+  from 7654384); 244 endpoints miss 400 MHz. Margin at k = 4: **1.313** (1.147 on 7654384).
 - After layout: not measured for the whole decoder. Blocks placed with timing in mind keep 0.95 to 1.09 of their
   period (K60-185, `docs/chip-layout.md`); its estimate for the decoder is 270 to 370 MHz. With 30 % to spare that
-  asks for a need of **208 to 285 MHz**, so 4thTT's 323 is over and taras's 239 is inside only at the upper end.
-- Size: 10.72 M NAND2 equivalents of logic, 532 thousand flip-flops, 270.4 Mbit of SRAM. By block
-  (`tools/chip_figures.py ~/chip/decoder-nangate45-7654384 --depth 3`): reconstruction 4.06 M (the inverse
-  transform alone 1.81 M), the filter chain 3.71 M, four tile engines 1.95 M and 48 Mbit, frame memories 0.58 M
+  asks for a need of **208 to 285 MHz**: 4thTT's 282 and taras's 224 are inside only towards the upper end.
+- Size: 10.71 M NAND2 equivalents of logic, 533 thousand flip-flops, 270.4 Mbit of SRAM. By block
+  (`tools/chip_figures.py ~/chip/decoder-nangate45-b75c15e --depth 3`): reconstruction 4.06 M (the inverse
+  transform alone 1.81 M), the filter chain 3.71 M, four tile engines 1.93 M and 48 Mbit, frame memories 0.58 M
   and 113 Mbit.
 
 ## What sets the need
 
-`tools/chip_budget.py --image u200-bac90-7654384` (output kept in atium `~/logs/chip-budget-bac90-7654384.txt`). It
+`tools/chip_budget.py --image u200-bcc90-b75c15e` (output kept in atium `~/logs/chip-budget-bcc90-b75c15e.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place.
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
-| today | 323 / 259 | 239 / 233 | |
-| reconstruction's own work gone | 184 / 177 | 122 / 118 | 39.4 % / 56.1 % |
-| waits for inter prediction gone | 303 / 193 | 191 / 158 | 38.4 % / 30.4 % |
-| waits for the syntax engines gone | 233 / 225 | 222 / 216 | 10.3 % / 5.3 % |
-| idle clocks no counter names gone | 293 / 233 | 224 / 218 | 9.1 % / 5.4 % |
-| mode-info writer, outside holds, tail (each) | 320 to 323 | 236 to 239 | under 1.5 % each |
+| today | 282 / 234 | 224 / 218 | |
+| reconstruction's own work gone | 157 / 151 | 106 / 103 | 43.4 % / 59.3 % |
+| waits for inter prediction gone | 262 / 166 | 185 / 151 | 39.7 % / 30.1 % |
+| waits for the syntax engines gone | 230 / 214 | 215 / 209 | 6.4 % / 3.0 % |
+| idle clocks no counter names gone | 256 / 214 | 212 / 206 | 7.1 % / 4.5 % |
+| mode-info writer, outside holds, tail (each) | 280 to 282 | 221 to 222 | under 1.5 % each |
 
 Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
-- **4thTT at k = 4 is its first three frames**: 35.3 M clocks (work 56 %, syntax 28 %). The clip opens with its
+- **4thTT at k = 4 is its first three frames**: 30.8 M clocks (work 64 %, syntax 18 %; 35.3 M on 7654384, where
+  syntax was 28 %: the sign pass). The clip opens with its
   heaviest frames, and a display that starts four pictures late has to absorb them. At k = 8 the need is set at
-  frame 116 by the average load (prediction waits 39 %, work 34 %).
-- **taras at k = 4 and k = 8 is the average of its first 138 frames** (work 50 %, prediction waits 34 %).
+  frame 117 by the average load (prediction waits 41 %, work 39 %).
+- **taras at k = 4 and k = 8 is the average of its first 138 frames** (work 53 %, prediction waits 34 %).
 
 So there are two different things to shorten:
 
 1. **The mean frame**, which is what a long clip needs whatever the buffer. Light frames are not cheap, for two
-   different reasons (`~/measure4k/recon_<clip>_u200-bac90-7654384.csv`, all six clips):
+   different reasons (`~/measure4k/recon_<clip>_u200-bac90-7654384.csv`, all six clips; read on that image, not redone on b75c15e):
    - **A hard floor of 1.50 M clocks, set by the filter chain.** The smallest frame of every clip is 1,500,679 to
      1,520,463 clocks, whatever the clip, and on those frames reconstruction is held by the chain's row store
      (`H_row_store` 27 to 32 % of the frame). Luma CDEF paces the chain (K60-31). 4thTT and taras touch this floor
