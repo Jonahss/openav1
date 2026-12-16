@@ -5,7 +5,9 @@ The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every chang
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
 base of main and <ref>):
   1. the modules: every `module` declared in an rtl/*.sv file the change touches (or --modules). Packages are listed,
-     not synthesised (their users are not followed). dec_top / dec_host / tile_engines are the whole decoder's
+     not synthesised (their users are not followed). A file that is not among the decoder's sources
+     (`fpga/u200/build.sh --sources`: a bench top such as coef_top) is listed, not synthesised: bin/chip_synth.sh
+     reads that list and cannot elaborate it (K60-201: the check of a change to coef_top.sv aborted on it). dec_top / dec_host / tile_engines are the whole decoder's
      business (one whole-decoder run a batch: tools/chip_scoreboard.py) and are listed, not run;
   2. each module on both sides, as its own top at its default parameters, with `bin/chip_synth.sh <module> --lib
      nangate45` (1 ns target, repair_timing) in a detached checkout of that side, through ramq (label chip-synth).
@@ -141,8 +143,13 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX)
     say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
     files = [f for f in git('diff', '--name-only', base, sha, '--', 'rtl').split() if f.endswith(('.sv', '.v'))]
+    srcs = {os.path.basename(x) for x in subprocess.run([os.path.join(ROOT, 'fpga', 'u200', 'build.sh'), '--sources'],
+                                                         check=True, capture_output=True, text=True).stdout.split()}
+    bench = [f for f in files if os.path.basename(f) not in srcs]
     mods, pkgs, have = [], [], {base: set(), sha: set()}
     for f in files:
+        if f in bench:
+            continue
         for side in (sha, base):
             mn, pn = modules_in(side, f)
             have[side].update(mn)
@@ -150,6 +157,8 @@ def main():
     if a.modules:
         mods = a.modules.split(',')
     say(f"files changed under rtl/: {len(files)} ({' '.join(files) or 'none'})")
+    if bench:
+        say(f"not among the decoder's sources (fpga/u200/build.sh --sources), not synthesised: {' '.join(bench)}")
     if pkgs:
         say(f"packages changed (their users are not synthesised by this check): {' '.join(pkgs)}")
     whole = [m for m in mods if m in WHOLE]
