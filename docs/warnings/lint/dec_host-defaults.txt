@@ -3,23 +3,23 @@
       |                                           ^~~~~~~~~~~~~
                           ... For warning description see https://verilator.org/warn/PINCONNECTEMPTY?v=5.053
                           ... Use "/* verilator lint_off PINCONNECTEMPTY */" and lint_on around source to disable this message.
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:88:43: Instance pin connected by name with empty reference: 'resp_wb_valid'
-   88 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:90:43: Instance pin connected by name with empty reference: 'resp_wb_valid'
+   90 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
       |                                           ^~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:88:61: Instance pin connected by name with empty reference: 'resp_rng'
-   88 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:90:61: Instance pin connected by name with empty reference: 'resp_rng'
+   90 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
       |                                                             ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:104:98: Instance pin connected by name with empty reference: 'row_out'
-  104 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(), .done(c_done), .sym(c_sym),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:106:98: Instance pin connected by name with empty reference: 'row_out'
+  106 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(), .done(c_done), .sym(c_sym),
       |                                                                                                  ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:104:110: Instance pin connected by name with empty reference: 'busy'
-  104 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(), .done(c_done), .sym(c_sym),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:106:110: Instance pin connected by name with empty reference: 'busy'
+  106 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(), .done(c_done), .sym(c_sym),
       |                                                                                                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:167:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
-  167 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:169:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
+  169 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                      ^~~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:167:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
-  167 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:169:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
+  169 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                                         ^~~~~~~~~~~~~~
 %Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:200:122: Instance pin connected by name with empty reference: 'busy'
   200 |     blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
@@ -27,24 +27,24 @@
 %Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:279:110: Instance pin connected by name with empty reference: 'busy'
   279 |     lr_syntax u_lr (.clk, .rst, .hdr, .tile_start, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
       |                                                                                                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/itx2d.sv:258:32: Instance pin connected by name with empty reference: 'busy'
-  258 |                               .busy(), .done(e_done), .out_vec(e_out));
-      |                                ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1084:10: Instance pin connected by name with empty reference: 'busy'
- 1084 |         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
+%Warning-PINCONNECTEMPTY: rtl/itx2d.sv:342:36: Instance pin connected by name with empty reference: 'busy'
+  342 |                                   .busy(), .done(e_done), .out_vec(e_out));
+      |                                    ^~~~
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1269:10: Instance pin connected by name with empty reference: 'busy'
+ 1269 |         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
       |          ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1401:30: Instance pin connected by name with empty reference: 'busy'
- 1401 |                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4);
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1611:30: Instance pin connected by name with empty reference: 'busy'
+ 1611 |                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
       |                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1401:67: Instance pin connected by name with empty reference: 'res_data'
- 1401 |                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4);
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1611:67: Instance pin connected by name with empty reference: 'res_data'
+ 1611 |                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
       |                                                                   ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1410:50: Instance pin connected by name with empty reference: 'busy'
- 1410 |                            .above_px, .left_px, .busy(), .done(ip_done),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1621:50: Instance pin connected by name with empty reference: 'busy'
+ 1621 |                            .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
       |                                                  ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1420:101: Instance pin connected by name with empty reference: 'busy'
- 1420 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .luma_avail_h(l_av_h), .busy(), .done(cl_done),
-      |                                                                                                     ^~~~
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1638:110: Instance pin connected by name with empty reference: 'busy'
+ 1638 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
+      |                                                                                                              ^~~~
 %Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:366:108: Instance pin connected by name with empty reference: 'v_out'
   366 |     lr_wiener_h #(.N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
       |                                                                                                            ^~~~~
@@ -69,375 +69,407 @@
 %Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:182:41: Instance pin connected by name with empty reference: 'n_seg_out'
   182 |         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
       |                                         ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_top.sv:83:66: Instance pin connected by name with empty reference: 'busy'
-   83 |             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
+%Warning-PINCONNECTEMPTY: rtl/fc_top.sv:87:66: Instance pin connected by name with empty reference: 'busy'
+   87 |             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
       |                                                                  ^~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:280:30: Instance pin connected by name with empty reference: 'tx_inflight'
-  280 |                    .tx_rel, .tx_inflight(), .rc_busy, .rc_col_start, .rc_col_end,
-      |                              ^~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:394:62: Instance pin connected by name with empty reference: 'rdata'
-  394 |             .re(2'b00), .r_plane(4'd0), .r_x('0), .r_y('0), .rdata(), .rdata4(),
-      |                                                              ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:394:72: Instance pin connected by name with empty reference: 'rdata4'
-  394 |             .re(2'b00), .r_plane(4'd0), .r_x('0), .r_y('0), .rdata(), .rdata4(),
-      |                                                                        ^~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:398:131: Instance pin connected by name with empty reference: 'rdata'
-  398 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(2)) u_fb2 (.clk, .re(1'b0), .r_plane(2'd0), .r_x('0), .r_y('0), .rdata(), .rdata4(),
-      |                                                                                                                                   ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:398:141: Instance pin connected by name with empty reference: 'rdata4'
-  398 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(2)) u_fb2 (.clk, .re(1'b0), .r_plane(2'd0), .r_x('0), .r_y('0), .rdata(), .rdata4(),
-      |                                                                                                                                             ^~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:604:138: Instance pin connected by name with empty reference: 'blk_busy'
-  604 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:440:117: Instance pin connected by name with empty reference: 'rdata'
+  440 |             .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
+      |                                                                                                                     ^~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:444:187: Instance pin connected by name with empty reference: 'rdata'
+  444 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+      |                                                                                                                                                                                           ^~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:444:197: Instance pin connected by name with empty reference: 'rdata16'
+  444 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+      |                                                                                                                                                                                                     ^~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:650:138: Instance pin connected by name with empty reference: 'blk_busy'
+  650 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
       |                                                                                                                                          ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:605:150: Instance pin connected by name with empty reference: 'tx_busy'
-  605 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:651:150: Instance pin connected by name with empty reference: 'tx_busy'
+  651 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
       |                                                                                                                                                      ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:606:123: Instance pin connected by name with empty reference: 'rd2_info'
-  606 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_info(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:652:123: Instance pin connected by name with empty reference: 'rd2_info'
+  652 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_info(),
       |                                                                                                                           ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:609:56: Instance pin connected by name with empty reference: 'cdr_val'
-  609 |             .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:655:56: Instance pin connected by name with empty reference: 'cdr_val'
+  655 |             .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
       |                                                        ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:278:114: Instance pin connected by name with empty reference: 'tile_done'
-  278 |         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:323:114: Instance pin connected by name with empty reference: 'tile_done'
+  323 |         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
       |                                                                                                                  ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:279:74: Instance pin connected by name with empty reference: 'frame_done'
-  279 |         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:324:74: Instance pin connected by name with empty reference: 'frame_done'
+  324 |         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
       |                                                                          ^~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:280:22: Instance pin connected by name with empty reference: 'row_final_idx'
-  280 |         .row_final, .row_final_idx(), .flush_done,
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:325:22: Instance pin connected by name with empty reference: 'row_final_idx'
+  325 |         .row_final, .row_final_idx(), .flush_done,
       |                      ^~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:10: Instance pin connected by name with empty reference: 'blk_done'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:10: Instance pin connected by name with empty reference: 'blk_done'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |          ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:23: Instance pin connected by name with empty reference: 'blk_rec'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:23: Instance pin connected by name with empty reference: 'blk_rec'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |                       ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:35: Instance pin connected by name with empty reference: 'tx_done'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:35: Instance pin connected by name with empty reference: 'tx_done'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |                                   ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:47: Instance pin connected by name with empty reference: 'tx_rec'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:47: Instance pin connected by name with empty reference: 'tx_rec'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |                                               ^~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:58: Instance pin connected by name with empty reference: 'lr_done'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:58: Instance pin connected by name with empty reference: 'lr_done'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |                                                          ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:282:70: Instance pin connected by name with empty reference: 'lr_rec'
-  282 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:327:70: Instance pin connected by name with empty reference: 'lr_rec'
+  327 |         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
       |                                                                      ^~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:283:71: Instance pin connected by name with empty reference: 'h_rdata'
-  283 |         .h_buf(1'b1), .h_plane(h_plane_m), .h_x(h_x_m), .h_y(h_y_m), .h_rdata(), .h_rdata4, .h_ok
-      |                                                                       ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:136:25: Bits of signal are not used: 'm_axi_bresp'[0]
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:329:60: Instance pin connected by name with empty reference: 'h_rdata'
+  329 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+      |                                                            ^~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:329:72: Instance pin connected by name with empty reference: 'h_rdata4'
+  329 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+      |                                                                        ^~~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:329:85: Instance pin connected by name with empty reference: 'h_ok'
+  329 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+      |                                                                                     ^~~~
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:147:25: Bits of signal are not used: 'm_axi_bresp'[0]
                                              : ... note: In instance 'dec_host'
-  136 |     input  logic [1:0]  m_axi_bresp,
+  147 |     input  logic [1:0]  m_axi_bresp,
       |                         ^~~~~~~~~~~
                        ... For warning description see https://verilator.org/warn/UNUSEDSIGNAL?v=5.053
                        ... Use "/* verilator lint_off UNUSEDSIGNAL */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:187:19: Bits of signal are not used: 'hdr_f'[511:245]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:191:25: Bits of signal are not used: 'm_rf_axi_bresp'[0]
                                              : ... note: In instance 'dec_host'
-  187 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
+  191 |     input  logic [1:0]  m_rf_axi_bresp,
+      |                         ^~~~~~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:229:19: Bits of signal are not used: 'hdr_f'[511:245]
+                                             : ... note: In instance 'dec_host'
+  229 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
       |                   ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:187:26: Bits of signal are not used: 'rh_f'[511:213]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:229:26: Bits of signal are not used: 'rh_f'[511:213]
                                              : ... note: In instance 'dec_host'
-  187 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
+  229 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
       |                          ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:187:32: Bits of signal are not used: 'lh_f'[511:385]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:229:32: Bits of signal are not used: 'lh_f'[511:385]
                                              : ... note: In instance 'dec_host'
-  187 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
+  229 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
       |                                ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:187:38: Bits of signal are not used: 'ch_f'[511:101]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:229:38: Bits of signal are not used: 'ch_f'[511:101]
                                              : ... note: In instance 'dec_host'
-  187 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
+  229 |     logic [511:0] hdr_f, rh_f, lh_f, ch_f;
       |                                      ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:188:20: Bits of signal are not used: 'ih_f'[2047:1175]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:230:20: Bits of signal are not used: 'ih_f'[2047:1175]
                                              : ... note: In instance 'dec_host'
-  188 |     logic [2047:0] ih_f;
+  230 |     logic [2047:0] ih_f;
       |                    ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:208:24: Bits of signal are not used: 'start'[5:2]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:250:24: Bits of signal are not used: 'start'[5:2]
                                              : ... note: In instance 'dec_host'
-  208 |     logic [7:0]        start;                                 
+  250 |     logic [7:0]        start;                                 
       |                        ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:391:27: Bits of signal are not used: 'd_g1'[47:44,35:32,23:20,11:8]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:768:18: Bits of signal are not used: 'aw_a'[1:0]
                                              : ... note: In instance 'dec_host'
-  391 |     logic [47:0]    d_g0, d_g1;                               
-      |                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:656:18: Bits of signal are not used: 'aw_a'[1:0]
-                                             : ... note: In instance 'dec_host'
-  656 |     logic [11:0] aw_a, ar_a;
+  768 |     logic [11:0] aw_a, ar_a;
       |                  ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:656:24: Bits of signal are not used: 'ar_a'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:768:24: Bits of signal are not used: 'ar_a'[1:0]
                                              : ... note: In instance 'dec_host'
-  656 |     logic [11:0] aw_a, ar_a;
+  768 |     logic [11:0] aw_a, ar_a;
       |                        ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:677:18: Bits of signal are not used: 'ctrl_nx'[31:25,23:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:789:18: Bits of signal are not used: 'ctrl_nx'[31:25,23:0]
                                              : ... note: In instance 'dec_host'
-  677 |     logic [31:0] ctrl_nx;                                    
+  789 |     logic [31:0] ctrl_nx;                                    
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:118:31: Signal is not used: 'ld_start'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:146:31: Signal is not used: 'ld_start'
                                             : ... note: In instance 'dec_host.u_dec'
-  118 |     input  logic              ld_start,
+  146 |     input  logic              ld_start,
       |                               ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:119:31: Signal is not used: 'ld_cfg'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:147:31: Signal is not used: 'ld_cfg'
                                             : ... note: In instance 'dec_host.u_dec'
-  119 |     input  logic [3:0]        ld_cfg,              
+  147 |     input  logic [3:0]        ld_cfg,              
       |                               ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:120:31: Signal is not used: 'mf_nsrc'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:148:31: Signal is not used: 'mf_nsrc'
                                             : ... note: In instance 'dec_host.u_dec'
-  120 |     input  logic [2:0]        mf_nsrc,
+  148 |     input  logic [2:0]        mf_nsrc,
       |                               ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:121:31: Signal is not used: 'mf_src_base'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:149:31: Signal is not used: 'mf_src_base'
                                             : ... note: In instance 'dec_host.u_dec'
-  121 |     input  logic [199:0]      mf_src_base,
+  149 |     input  logic [199:0]      mf_src_base,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:122:31: Signal is not used: 'mf_src_rowb'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:150:31: Signal is not used: 'mf_src_rowb'
                                             : ... note: In instance 'dec_host.u_dec'
-  122 |     input  logic [79:0]       mf_src_rowb,
+  150 |     input  logic [79:0]       mf_src_rowb,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:123:31: Signal is not used: 'mf_src_sign'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:151:31: Signal is not used: 'mf_src_sign'
                                             : ... note: In instance 'dec_host.u_dec'
-  123 |     input  logic [4:0]        mf_src_sign,
+  151 |     input  logic [4:0]        mf_src_sign,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:124:31: Signal is not used: 'mf_src_tocur'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:152:31: Signal is not used: 'mf_src_tocur'
                                             : ... note: In instance 'dec_host.u_dec'
-  124 |     input  logic [39:0]       mf_src_tocur,
+  152 |     input  logic [39:0]       mf_src_tocur,
       |                               ^~~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:125:31: Signal is not used: 'mf_src_off'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:153:31: Signal is not used: 'mf_src_off'
                                             : ... note: In instance 'dec_host.u_dec'
-  125 |     input  logic [279:0]      mf_src_off,
+  153 |     input  logic [279:0]      mf_src_off,
       |                               ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:126:31: Signal is not used: 'mf_dst_dist'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:154:31: Signal is not used: 'mf_dst_dist'
                                             : ... note: In instance 'dec_host.u_dec'
-  126 |     input  logic [55:0]       mf_dst_dist,
+  154 |     input  logic [55:0]       mf_dst_dist,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:127:31: Signal is not used: 'ld_seg_base'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:155:31: Signal is not used: 'ld_seg_base'
                                             : ... note: In instance 'dec_host.u_dec'
-  127 |     input  logic [39:0]       ld_seg_base,
+  155 |     input  logic [39:0]       ld_seg_base,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:128:31: Signal is not used: 'ld_seg_rowb'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:156:31: Signal is not used: 'ld_seg_rowb'
                                             : ... note: In instance 'dec_host.u_dec'
-  128 |     input  logic [15:0]       ld_seg_rowb,
+  156 |     input  logic [15:0]       ld_seg_rowb,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:129:31: Signal is not used: 'ld_cdf_base'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:157:31: Signal is not used: 'ld_cdf_base'
                                             : ... note: In instance 'dec_host.u_dec'
-  129 |     input  logic [39:0]       ld_cdf_base,
+  157 |     input  logic [39:0]       ld_cdf_base,
       |                               ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:135:31: Signal is not used: 'fs_done'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:163:31: Signal is not used: 'fs_done'
                                             : ... note: In instance 'dec_host.u_dec'
-  135 |     input  logic              fs_done,
+  163 |     input  logic              fs_done,
       |                               ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:136:31: Signal is not used: 'fs_rd_sel'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:164:31: Signal is not used: 'fs_rd_sel'
                                             : ... note: In instance 'dec_host.u_dec'
-  136 |     input  logic              fs_rd_sel,
+  164 |     input  logic              fs_rd_sel,
       |                               ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:137:31: Signal is not used: 'fs_rd_line'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:165:31: Signal is not used: 'fs_rd_line'
                                             : ... note: In instance 'dec_host.u_dec'
-  137 |     input  logic [4:0]        fs_rd_line,
+  165 |     input  logic [4:0]        fs_rd_line,
       |                               ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:138:31: Signal is not used: 'fs_rd_beat'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:166:31: Signal is not used: 'fs_rd_beat'
                                             : ... note: In instance 'dec_host.u_dec'
-  138 |     input  logic [8:0]        fs_rd_beat,
+  166 |     input  logic [8:0]        fs_rd_beat,
       |                               ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:139:31: Signal is not used: 'fs_rd_buf'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:167:31: Signal is not used: 'fs_rd_buf'
                                             : ... note: In instance 'dec_host.u_dec'
-  139 |     input  logic              fs_rd_buf,
+  167 |     input  logic              fs_rd_buf,
       |                               ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:169:72: Signal is not used: 'ld_arready'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:197:72: Signal is not used: 'ld_arready'
                                             : ... note: In instance 'dec_host.u_dec'
-  169 |     logic [39:0]    ld_araddr; logic [7:0] ld_arlen; logic ld_arvalid, ld_arready, ld_rvalid, ld_rready;
+  197 |     logic [39:0]    ld_araddr; logic [7:0] ld_arlen; logic ld_arvalid, ld_arready, ld_rvalid, ld_rready;
       |                                                                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:169:84: Signal is not used: 'ld_rvalid'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:197:84: Signal is not used: 'ld_rvalid'
                                             : ... note: In instance 'dec_host.u_dec'
-  169 |     logic [39:0]    ld_araddr; logic [7:0] ld_arlen; logic ld_arvalid, ld_arready, ld_rvalid, ld_rready;
+  197 |     logic [39:0]    ld_araddr; logic [7:0] ld_arlen; logic ld_arvalid, ld_arready, ld_rvalid, ld_rready;
       |                                                                                    ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:173:21: Signal is not used: 'fsl_busy'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:201:21: Signal is not used: 'fsl_busy'
                                             : ... note: In instance 'dec_host.u_dec'
-  173 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
+  201 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
       |                     ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:173:31: Signal is not used: 'fsl_done'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:201:31: Signal is not used: 'fsl_done'
                                             : ... note: In instance 'dec_host.u_dec'
-  173 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
+  201 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
       |                               ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:173:58: Signal is not used: 'pj_start'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:201:58: Signal is not used: 'pj_start'
                                             : ... note: In instance 'dec_host.u_dec'
-  173 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
+  201 |     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
       |                                                          ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:174:33: Signal is not used: 'sg_band_go'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:202:33: Signal is not used: 'sg_band_go'
                                             : ... note: In instance 'dec_host.u_dec'
-  174 |     logic           sg_band_en, sg_band_go, fsl_bands_all; logic [MIW-5:0] fsl_bands_done;    
+  202 |     logic           sg_band_en, sg_band_go, fsl_bands_all; logic [MIW-5:0] fsl_bands_done;    
       |                                 ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:175:21: Signal is not used: 'ld_rd_req'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:203:21: Signal is not used: 'ld_rd_req'
                                             : ... note: In instance 'dec_host.u_dec'
-  175 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
+  203 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
       |                     ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:175:32: Signal is not used: 'ld_rd_busy'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:203:32: Signal is not used: 'ld_rd_busy'
                                             : ... note: In instance 'dec_host.u_dec'
-  175 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
+  203 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
       |                                ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:175:44: Signal is not used: 'pj_rd_req'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:203:44: Signal is not used: 'pj_rd_req'
                                             : ... note: In instance 'dec_host.u_dec'
-  175 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
+  203 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
       |                                            ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:175:55: Signal is not used: 'pj_rd_busy'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:203:55: Signal is not used: 'pj_rd_busy'
                                             : ... note: In instance 'dec_host.u_dec'
-  175 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
+  203 |     logic           ld_rd_req, ld_rd_busy, pj_rd_req, pj_rd_busy, rd_own_ld, rd_own_pj;       
       |                                                       ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:177:33: Signal is not used: 'mf_band_go'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:205:33: Signal is not used: 'mf_band_go'
                                             : ... note: In instance 'dec_host.u_dec'
-  177 |     logic           mf_band_en, mf_band_go, mf_bands_all; logic [MIW-5:0] mf_bands_done;    
+  205 |     logic           mf_band_en, mf_band_go, mf_bands_all; logic [MIW-5:0] mf_bands_done;    
       |                                 ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:179:33: Signal is not used: 'pj_arready'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:207:33: Signal is not used: 'pj_arready'
                                             : ... note: In instance 'dec_host.u_dec'
-  179 |     logic           pj_arvalid, pj_arready, pj_rvalid, pj_rready;
+  207 |     logic           pj_arvalid, pj_arready, pj_rvalid, pj_rready;
       |                                 ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:179:45: Signal is not used: 'pj_rvalid'
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:207:45: Signal is not used: 'pj_rvalid'
                                             : ... note: In instance 'dec_host.u_dec'
-  179 |     logic           pj_arvalid, pj_arready, pj_rvalid, pj_rready;
+  207 |     logic           pj_arvalid, pj_arready, pj_rvalid, pj_rready;
       |                                             ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:287:102: Signal is not used: 'ev_blk'
-                                             : ... note: In instance 'dec_host.u_dec'
-  287 |     logic ev_valid, ev_pop, tx_rel; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
-      |                                                                                                      ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:293:34: Bits of signal are not used: 'cd_rd_info'[40:36,34:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:315:94: Signal is not used: 'ev_blk'
                                             : ... note: In instance 'dec_host.u_dec'
-  293 |     logic [3:0] cdr_val; mi_lf_t cd_rd_info;
+  315 |     logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
+      |                                                                                              ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:321:34: Bits of signal are not used: 'cd_rd_info'[40:36,34:0]
+                                            : ... note: In instance 'dec_host.u_dec'
+  321 |     logic [3:0] cdr_val; mi_lf_t cd_rd_info;
       |                                  ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:326:48: Bits of signal are not used: 'fc_rd2_row'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:363:48: Bits of signal are not used: 'fc_rd2_row'[38:13]
                                             : ... note: In instance 'dec_host.u_dec'
-  326 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
+  363 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
       |                                                ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:326:60: Bits of signal are not used: 'fc_rd2_col'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:363:60: Bits of signal are not used: 'fc_rd2_col'[38:13]
                                             : ... note: In instance 'dec_host.u_dec'
-  326 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
+  363 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
       |                                                            ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:328:26: Bits of signal are not used: 'fc_cdr_row64'[26:9]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:365:26: Bits of signal are not used: 'fc_cdr_row64'[26:9]
                                             : ... note: In instance 'dec_host.u_dec'
-  328 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
+  365 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
       |                          ^~~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:328:40: Bits of signal are not used: 'fc_cdr_col64'[26:9]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:365:40: Bits of signal are not used: 'fc_cdr_col64'[26:9]
                                             : ... note: In instance 'dec_host.u_dec'
-  328 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
+  365 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
       |                                        ^~~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:22:29: Bits of signal are not used: 'wx'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:71:25: Bits of function variable are not used: 's'[8:1]
                                              : ... note: In instance 'dec_host.u_dec.u_el'
-   22 |     input  logic [FBX-1:0]  wx,
-      |                             ^~
-%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:44:25: Bits of function variable are not used: 's'[8:1]
-                                             : ... note: In instance 'dec_host.u_dec.u_el'
-   44 |         logic [FBY-1:0] s;
+   71 |         logic [FBY-1:0] s;
       |                         ^
-%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:80:88: Bits of function variable are not used: 'x'[1:0]
-                                                  : ... note: In instance 'dec_host.u_dec.g_fb2_uram.u_fb2'
-   80 |     function automatic logic [AW-1:0] waddr(input logic [1:0] p, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
-      |                                                                                        ^
-%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:121:21: Signal is not used: 'rq_sel'
-                                                   : ... note: In instance 'dec_host.u_dec.g_fb2_uram.u_fb2'
-  121 |     logic [SW-1:0]  rq_sel [2];
-      |                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:34:25: Bits of signal are not used: 'hdr'[164,157:74,65:56,54:0]
+%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:79:89: Bits of function variable are not used: 'x'[3:0]
+                                             : ... note: In instance 'dec_host.u_dec.u_el'
+   79 |     function automatic logic [AW-1:0] ea(input logic [1:0] plane, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
+      |                                                                                         ^
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram_w.sv:51:64: Bits of function variable are not used: 'x'[3:2]
+                                                    : ... note: In instance 'dec_host.u_dec.g_fb0_uram.u_fb'
+   51 |     function automatic logic [BX-1:0] bx(input logic [FBX-1:0] x);
+      |                                                                ^
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram_w.sv:59:24: Signal is not used: 'b_h_ok'
+                                                    : ... note: In instance 'dec_host.u_dec.g_fb0_uram.u_fb'
+   59 |     logic              b_h_ok [4];
+      |                        ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:44:25: Bits of signal are not used: 'hdr'[164,157:74,65:56,54:0]
                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-   34 |     input  hdr_t        hdr,
+   44 |     input  hdr_t        hdr,
       |                         ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:171:18: Bits of signal are not used: 'b'[1418,1407:1373,1336:1041,1002,942:941]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:182:26: Signal is not used: 'm_axi2_rdata'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  171 |     blk_rec_t    b;                                           
+  182 |     input  logic [511:0] m_axi2_rdata,
+      |                          ^~~~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:183:25: Signal is not used: 'm_axi2_rresp'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  183 |     input  logic [1:0]  m_axi2_rresp,
+      |                         ^~~~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:184:25: Signal is not used: 'm_axi2_rlast'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  184 |     input  logic        m_axi2_rlast,
+      |                         ^~~~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:224:18: Bits of signal are not used: 'b'[602,591:557,520:513,474,414:413]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  224 |     blk_rec_t    b;                                           
       |                  ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:178:18: Bits of signal are not used: 'bt'[1422,1418,1385:1381,1372:1337,1038:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:231:18: Bits of signal are not used: 'bt'[611:606,602:601,569:565,556:521,510:408]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  178 |     blk_rec_t    bt;
+  231 |     blk_rec_t    bt;
       |                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:239:77: Bits of function variable are not used: 'row'[12:7]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:309:77: Bits of function variable are not used: 'row'[12:7]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  239 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+  309 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                             ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:586:21: Bits of function variable are not used: 'i'[31:2]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:755:21: Bits of function variable are not used: 'i'[31:2]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  586 |         int d0, d1, i, c0, c1;
+  755 |         int d0, d1, i, c0, c1;
       |                     ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:416:37: Bits of signal are not used: 'ob_b_x'[14:9]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:454:40: Signal is not used: 'lb_rf_pf'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  416 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+  454 |     logic [3:0]  lb_mc_pf; logic [5:0] lb_rf_pf;
+      |                                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:520:37: Bits of signal are not used: 'ob_b_x'[14:9]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  520 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
       |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:416:45: Bits of signal are not used: 'ob_b_y'[14:9]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:520:45: Bits of signal are not used: 'ob_b_y'[14:9]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  416 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+  520 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
       |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:468:37: Bits of signal are not used: 'mb_b_x'[14:9]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:580:37: Bits of signal are not used: 'mb_b_x'[14:9]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  468 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+  580 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
       |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:468:45: Bits of signal are not used: 'mb_b_y'[14:9]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:580:45: Bits of signal are not used: 'mb_b_y'[14:9]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  468 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+  580 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
       |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:566:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:660:17: Signal is not used: 'lb_arsize'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  566 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
+  660 |     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;    
+      |                 ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:660:40: Signal is not used: 'lb_arburst'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  660 |     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;    
+      |                                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:660:64: Signal is not used: 'lb_arcache'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  660 |     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;    
+      |                                                                ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:660:88: Signal is not used: 'lb_arprot'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  660 |     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;    
+      |                                                                                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:660:105: Signal is not used: 'lb_rready'
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+  660 |     logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;    
+      |                                                                                                         ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:735:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  735 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
       |                                                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:603:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:772:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  603 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
+  772 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
       |                                                            ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:610:18: Bits of signal are not used: 'nb_ay'[7:4]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:779:18: Bits of signal are not used: 'nb_ay'[7:4]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  610 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  779 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:610:25: Bits of signal are not used: 'nb_ly'[7:4]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:779:25: Bits of signal are not used: 'nb_ly'[7:4]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  610 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  779 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:610:32: Bits of signal are not used: 'nb_auv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:779:32: Bits of signal are not used: 'nb_auv'[3:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  610 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  779 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                                ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:610:40: Bits of signal are not used: 'nb_luv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:779:40: Bits of signal are not used: 'nb_luv'[3:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  610 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  779 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                                        ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:911:38: Bits of signal are not used: 'cw'[9:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:951:25: Bits of signal are not used: 'k'[31:2]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  911 |                         logic [18:0] cw, ch;
+  951 |                     int k;
+      |                         ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1092:38: Bits of signal are not used: 'cw'[9:0]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 1092 |                         logic [18:0] cw, ch;
       |                                      ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:911:42: Bits of signal are not used: 'ch'[9:0]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  911 |                         logic [18:0] cw, ch;
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1092:42: Bits of signal are not used: 'ch'[9:0]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 1092 |                         logic [18:0] cw, ch;
       |                                          ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1540:18: Bits of signal are not used: 'px2_i'[6:5]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1461:18: Bits of signal are not used: 't'[23:13]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1540 |     logic [6:0]  px2_i, px2_j;
-      |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1540:25: Bits of signal are not used: 'px2_j'[6:5]
+ 1461 |     tx_rec_t     t;
+      |                  ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1607:136: Signal is not used: 'res_data4'
+                                                : ... note: In instance 'dec_host.u_dec.u_rc'
+ 1607 |     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [11:0] res_addr; logic [4*TW-1:0] res_data4;
+      |                                                                                                                                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1760:40: Bits of signal are not used: 'p2ci'[6]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1540 |     logic [6:0]  px2_i, px2_j;
-      |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1543:40: Bits of signal are not used: 'p2ci'[6]
-                                               : ... note: In instance 'dec_host.u_dec.u_rc'
- 1543 |     logic        p2_valid; logic [6:0] p2ci, p2cj;          
+ 1760 |     logic        p2_valid; logic [6:0] p2ci;                
       |                                        ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1543:46: Bits of signal are not used: 'p2cj'[6]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1791:21: Bits of signal are not used: 'e_rx'[14:9]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1543 |     logic        p2_valid; logic [6:0] p2ci, p2cj;          
-      |                                              ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1548:18: Bits of signal are not used: 'sd_k'[10]
-                                               : ... note: In instance 'dec_host.u_dec.u_rc'
- 1548 |     logic [10:0] sd_k;
-      |                  ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1580:21: Bits of signal are not used: 'e_rx'[14:9]
-                                               : ... note: In instance 'dec_host.u_dec.u_rc'
- 1580 |     logic [PXW-1:0] e_rx, e_ry;
+ 1791 |     logic [PXW-1:0] e_rx, e_ry;
       |                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1580:27: Bits of signal are not used: 'e_ry'[14:9]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1791:27: Bits of signal are not used: 'e_ry'[14:9]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1580 |     logic [PXW-1:0] e_rx, e_ry;
+ 1791 |     logic [PXW-1:0] e_rx, e_ry;
       |                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1615:18: Bits of signal are not used: 'dq_ci3'[6:5]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1827:18: Bits of signal are not used: 'dq_ci3'[6:5]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1615 |     logic [6:0]  dq_ci3, dq_cj3;
+ 1827 |     logic [6:0]  dq_ci3, dq_cj3;
       |                  ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1615:26: Bits of signal are not used: 'dq_cj3'[6:5]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1827:26: Bits of signal are not used: 'dq_cj3'[6:5]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1615 |     logic [6:0]  dq_ci3, dq_cj3;
+ 1827 |     logic [6:0]  dq_ci3, dq_cj3;
       |                          ^~~~~~
 %Warning-UNUSEDSIGNAL: rtl/mi_store.sv:51:28: Bits of signal are not used: 'lrr_row'[8:3]
                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
@@ -447,30 +479,34 @@
                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
    51 |     input  logic [SBW-1:0] lrr_row, lrr_col,
       |                                     ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:94:72: Bits of function variable are not used: 'row'[12:7]
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:95:72: Bits of function variable are not used: 'row'[12:7]
                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
-   94 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+   95 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                        ^~~
-%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:94:99: Bits of function variable are not used: 'col'[12:7]
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:95:99: Bits of function variable are not used: 'col'[12:7]
                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
-   94 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+   95 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                                                   ^~~
-%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:143:73: Bits of function variable are not used: 'r64'[8:3]
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:153:69: Bits of function variable are not used: 'r64'[8:3]
                                              : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
-  143 |     function automatic logic [ML2R+ML2C-9:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
-      |                                                                         ^~~
-%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:143:100: Bits of function variable are not used: 'c64'[8:3]
-                                              : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
-  143 |     function automatic logic [ML2R+ML2C-9:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
-      |                                                                                                    ^~~
-%Warning-UNUSEDSIGNAL: rtl/fc_rstore.sv:60:25: Bits of signal are not used: 'rrow'[12:6]
-                                             : ... note: In instance 'dec_host.u_dec.u_rs'
-   60 |         logic [MIW-1:0] rrow;
+  153 |     function automatic logic [UR+UC-1:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
+      |                                                                     ^~~
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:153:96: Bits of function variable are not used: 'c64'[8:3]
+                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
+  153 |     function automatic logic [UR+UC-1:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
+      |                                                                                                ^~~
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:226:66: Bits of function variable are not used: 'row'[12:7]
+                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
+  226 |     function automatic logic [GW-1:0] gidx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+      |                                                                  ^~~
+%Warning-UNUSEDSIGNAL: rtl/mi_store.sv:226:93: Bits of function variable are not used: 'col'[12:7,3:0]
+                                             : ... note: In instance 'dec_host.u_dec.g_mi[2].u_mi'
+  226 |     function automatic logic [GW-1:0] gidx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+      |                                                                                             ^~~
+%Warning-UNUSEDSIGNAL: rtl/fc_rstore.sv:108:25: Bits of signal are not used: 'rrow'[12:6]
+                                              : ... note: In instance 'dec_host.u_dec.u_rs'
+  108 |         logic [MIW-1:0] rrow;
       |                         ^~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_rstore.sv:68:26: Bits of signal are not used: 'q'[71:66,53:48,35:30,17:12]
-                                             : ... note: In instance 'dec_host.u_dec.u_rs'
-   68 |             logic [71:0] q;
-      |                          ^
 %Warning-UNUSEDSIGNAL: rtl/fc_top.sv:61:28: Bits of signal are not used: 'yd_row'[12:0]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
    61 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
@@ -495,84 +531,64 @@
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
    63 |     logic [2:0]            dw_we, cd_hold;
       |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:67:28: Bits of signal are not used: 'hq'[244:232,218:167,163:0]
-                                          : ... note: In instance 'dec_host.u_dec.u_fc'
-   67 |     hdr_t                  hq;                
-      |                            ^~
 %Warning-UNUSEDPARAM: rtl/q_tables_pkg.sv:1575:18: Parameter is not used: 'QM_ROM_SIZE'
                                                  : ... note: In instance 'dec_host.u_dec.u_fo'
  1575 |   localparam int QM_ROM_SIZE = 100320;      
       |                  ^~~~~~~~~~~
                       ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.053
                       ... Use "/* verilator lint_off UNUSEDPARAM */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:355:16: Bits of function variable are not used: 'i0'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:412:16: Bits of function variable are not used: 'i0'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  355 |         int i, i0, i3;
+  412 |         int i, i0, i3;
       |                ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:355:20: Bits of function variable are not used: 'i3'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:412:20: Bits of function variable are not used: 'i3'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  355 |         int i, i0, i3;
+  412 |         int i, i0, i3;
       |                    ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:386:20: Bits of signal are not used: 'dc_q3'[31:12]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:449:20: Bits of signal are not used: 'dc_q3'[31:12]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  386 |     logic [31:0]   dc_q3, dc_q5;
+  449 |     logic [31:0]   dc_q3, dc_q5;
       |                    ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:386:27: Bits of signal are not used: 'dc_q5'[31:12]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:449:27: Bits of signal are not used: 'dc_q5'[31:12]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  386 |     logic [31:0]   dc_q3, dc_q5;
+  449 |     logic [31:0]   dc_q3, dc_q5;
       |                           ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:404:37: Bits of signal are not used: 'fi_wupl'[83:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:467:37: Bits of signal are not used: 'fi_wupl'[83:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  404 |     logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
+  467 |     logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
       |                                     ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:404:46: Bits of signal are not used: 'fi_wleft'[83:48,35:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:467:46: Bits of signal are not used: 'fi_wleft'[83:48,35:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  404 |     logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
+  467 |     logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
       |                                              ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:418:43: Bits of function variable are not used: 'a0'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:481:43: Bits of function variable are not used: 'a0'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  418 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
+  481 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
       |                                           ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:418:47: Bits of function variable are not used: 'a1'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:481:47: Bits of function variable are not used: 'a1'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  418 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
+  481 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
       |                                               ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:418:51: Bits of function variable are not used: 'l0'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:481:51: Bits of function variable are not used: 'l0'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  418 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
+  481 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
       |                                                   ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:418:55: Bits of function variable are not used: 'l1'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:481:55: Bits of function variable are not used: 'l1'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  418 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
+  481 |         int base, idx, maxb, idx2, base2, a0, a1, l0, l1;
       |                                                       ^~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:630:83: Bits of function variable are not used: 'q'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:703:83: Bits of function variable are not used: 'q'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  630 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
+  703 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
       |                                                                                   ^
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:712:35: Bits of function variable are not used: 'slot'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:806:35: Bits of function variable are not used: 'slot'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  712 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
+  806 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
       |                                   ^~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:712:69: Bits of function variable are not used: 'idx'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:806:69: Bits of function variable are not used: 'idx'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  712 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
+  806 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
       |                                                                     ^~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:250:28: Bits of signal are not used: 'f_cur'[389,369:368]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_mc'
-  250 |     fent_t       f_d, f_q, f_cur;                         
-      |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:339:77: Bits of function variable are not used: 'l'[31:5]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_mc'
-  339 |                                              input logic [4:0] g, input int l, input logic signed [7:0] i1);
-      |                                                                             ^
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:389:18: Bits of signal are not used: 'nrow_calc'[9:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_mc'
-  389 |     logic [18:0] nrow_calc;
-      |                  ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:439:38: Bits of signal are not used: 'p'[5:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_mc'
-  439 |                         logic [16:0] p;
-      |                                      ^
 %Warning-UNUSEDSIGNAL: rtl/fb_fetch.sv:53:18: Bits of signal are not used: 'cx_lo'[1:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
    53 |     logic [15:0] cx_lo, cx_hi;                             
@@ -585,89 +601,89 @@
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
    90 |             logic [15:0] cc;
       |                          ^~
-%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:83:27: Signal is not used: 'm_axi_rlast'
-                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_rf'
-   83 |     input  logic          m_axi_rlast,
-      |                           ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:121:18: Bits of signal are not used: 'mul'[47:40]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_rf'
-  121 |     logic [47:0] mul;                                      
-      |                  ^~~
-%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:224:26: Bits of signal are not used: 'cc'[15:8]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_rf'
-  224 |             logic [15:0] cc;
-      |                          ^~
-%Warning-UNUSEDPARAM: rtl/tile_syntax.sv:79:79: Parameter is not used: 'P_VERT_4'
+%Warning-UNUSEDPARAM: rtl/tile_syntax.sv:81:79: Parameter is not used: 'P_VERT_4'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts'
-   79 |                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
+   81 |                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
       |                                                                               ^~~~~~~~
-%Warning-UNUSEDPARAM: rtl/itx2d.sv:48:19: Parameter is not used: 'NLANES'
+%Warning-UNUSEDPARAM: rtl/itx2d.sv:78:19: Parameter is not used: 'NLANES'
                                         : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
-   48 |     parameter int NLANES = 4               
+   78 |     parameter int NLANES = 4,              
       |                   ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:267:33: Bits of signal are not used: 'st_i'[6]
+%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:276:17: Signal is not used: 'count'
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
-  267 |     logic [6:0]       ri, ld_i, st_i;
+  276 |     logic [6:0] count;                   
+      |                 ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:357:33: Bits of signal are not used: 'st_i'[6]
+                                          : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
+  357 |     logic [6:0]       ri, ld_i, st_i;
       |                                 ^~~~
+%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:448:35: Bits of signal are not used: 'cf'[8:6]
+                                          : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
+  448 |             logic signed [8:0] c, cf;
+      |                                   ^~
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram_pc.sv:72:24: Signal is not used: 'm_h_ok'
+                                                     : ... note: In instance 'dec_host.u_dec.g_fb0_uram.u_fb.g_bank[3].u_m'
+   72 |     logic              m_h_ok [2];                            
+      |                        ^~~~~~
 %Warning-UNUSEDPARAM: rtl/fc_plane.sv:21:19: Parameter is not used: 'OUT_SLACK'
                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl'
    21 |     parameter int OUT_SLACK = 16              
       |                   ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/coef_rd.sv:127:30: Bits of signal are not used: 'sidx_q'[10]
+%Warning-UNUSEDSIGNAL: rtl/coef_rd.sv:160:24: Bits of signal are not used: 'sidx_q'[10]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_coef'
-  127 |     logic [10:0] c_nx, sidx, sidx_q;
-      |                              ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:256:21: Bits of signal are not used: 'wcol4'[12:5]
+  160 |     logic [10:0] sidx, sidx_q;
+      |                        ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:259:21: Bits of signal are not used: 'wcol4'[12:5]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_ctx'
-  256 |     logic [MIW-1:0] wcol4;
+  259 |     logic [MIW-1:0] wcol4;
       |                     ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:440:21: Bits of signal are not used: 'rc0'[12:10]
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:443:21: Bits of signal are not used: 'rc0'[12:10]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_ctx'
-  440 |     logic [MIW-1:0] rc0, rr0;              
+  443 |     logic [MIW-1:0] rc0, rr0;              
       |                     ^~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:440:26: Bits of signal are not used: 'rr0'[12:5]
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:443:26: Bits of signal are not used: 'rr0'[12:5]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_ctx'
-  440 |     logic [MIW-1:0] rc0, rr0;              
+  443 |     logic [MIW-1:0] rc0, rr0;              
       |                          ^~~
-%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:119:43: Parameter is not used: 'TX_16X16'
+%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:122:43: Parameter is not used: 'TX_16X16'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  119 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
+  122 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
       |                                           ^~~~~~~~
-%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:119:77: Parameter is not used: 'TX_64X64'
+%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:122:77: Parameter is not used: 'TX_64X64'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  119 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
+  122 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
       |                                                                             ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:190:18: Bits of signal are not used: 'lit_val'[15]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:205:18: Bits of signal are not used: 'lit_val'[15]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  190 |     logic [15:0] lit_val;
+  205 |     logic [15:0] lit_val;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:234:18: Bits of signal are not used: 'a_ent'[88:87,78:8]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:250:18: Bits of signal are not used: 'a_ent'[88:87,78:8]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  234 |     mv_ent_t     a_ent, l_ent;                               
+  250 |     mv_ent_t     a_ent, l_ent;                               
       |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:234:25: Bits of signal are not used: 'l_ent'[88:87,78:8]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:250:25: Bits of signal are not used: 'l_ent'[88:87,78:8]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  234 |     mv_ent_t     a_ent, l_ent;                               
+  250 |     mv_ent_t     a_ent, l_ent;                               
       |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:252:18: Bits of signal are not used: 'ws_ent'[88:87,46:13,7:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:277:18: Bits of signal are not used: 'ws_ent'[88:87,46:13,7:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  252 |     mv_ent_t     ws_ent;                                  
+  277 |     mv_ent_t     ws_ent;                                  
       |                  ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:650:18: Bits of signal are not used: 'vt_arec'[22:15,3:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:687:18: Bits of signal are not used: 'vt_arec'[22:15,3:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  650 |     logic [23:0] vt_arec, vt_lrec;
+  687 |     logic [23:0] vt_arec, vt_lrec;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:650:27: Bits of signal are not used: 'vt_lrec'[22:15,3:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:687:27: Bits of signal are not used: 'vt_lrec'[22:15,3:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
-  650 |     logic [23:0] vt_arec, vt_lrec;
+  687 |     logic [23:0] vt_arec, vt_lrec;
       |                           ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1036:77: Bits of signal are not used: 'dy'[19:16]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1086:77: Bits of signal are not used: 'dy'[19:16]
                                                 : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
- 1036 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
+ 1086 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
       |                                                                             ^~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1036:81: Bits of signal are not used: 'dx'[19:16]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1086:81: Bits of signal are not used: 'dx'[19:16]
                                                 : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk'
- 1036 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
+ 1086 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
       |                                                                                 ^~
 %Warning-UNUSEDSIGNAL: rtl/lr_syntax.sv:10:25: Bits of signal are not used: 'hdr'[244:167,163:48]
                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_lr'
@@ -685,13 +701,45 @@
                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_lr'
    62 |     logic [15:0] lit_val;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mv_mem.sv:74:72: Bits of function variable are not used: 'row'[12:7]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:469:85: Bits of signal are not used: 'h4_k'[4:3]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
+  469 |     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
+      |                                                                                     ^~~~
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:499:137: Bits of function variable are not used: 'l'[31:5]
+                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
+  499 |     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
+      |                                                                                                                                         ^
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:548:18: Bits of signal are not used: 'nrow_calc'[9:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
+  548 |     logic [18:0] nrow_calc;
+      |                  ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:606:38: Bits of signal are not used: 'p'[5:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
+  606 |                         logic [16:0] p;
+      |                                      ^
+%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:114:27: Signal is not used: 'm_axi_rlast'
+                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_rf'
+  114 |     input  logic          m_axi_rlast,
+      |                           ^~~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:290:30: Bits of signal are not used: 'cl'[15:8]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_rf'
+  290 |                 logic [15:0] cl;
+      |                              ^~
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:83:88: Bits of function variable are not used: 'x'[1:0]
+                                                  : ... note: In instance 'dec_host.u_dec.g_fb0_uram.u_fb.g_bank[3].u_m.u_c'
+   83 |     function automatic logic [AW-1:0] waddr(input logic [1:0] p, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
+      |                                                                                        ^
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:124:21: Signal is not used: 'rq_sel'
+                                                   : ... note: In instance 'dec_host.u_dec.g_fb0_uram.u_fb.g_bank[3].u_m.u_c'
+  124 |     logic [SW-1:0]  rq_sel [2];
+      |                     ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/mv_mem.sv:87:72: Bits of function variable are not used: 'row'[12:7]
                                           : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_mvm'
-   74 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+   87 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                        ^~~
-%Warning-UNUSEDSIGNAL: rtl/mv_mem.sv:74:99: Bits of function variable are not used: 'col'[12:7]
+%Warning-UNUSEDSIGNAL: rtl/mv_mem.sv:87:99: Bits of function variable are not used: 'col'[12:7]
                                           : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_mvm'
-   74 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+   87 |     function automatic logic [ML2R+ML2C-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                                                   ^~~
 %Warning-UNUSEDSIGNAL: rtl/mf_band.sv:27:28: Bits of signal are not used: 'w_y8'[11:6]
                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.g_bands.u_mf'
@@ -725,13 +773,13 @@
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.g_bands.u_sp'
    17 |     input  logic [MIW-5:0] rd_wc,
       |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:100:22: Bits of signal are not used: 'vp_1'[29]
+%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:119:22: Bits of signal are not used: 'vp_1'[29]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lf'
-  100 |     logic [29:0]     vp_1;
+  119 |     logic [29:0]     vp_1;
       |                      ^~~~
-%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:204:20: Bits of signal are not used: 'b_pend_col'[9:7]
+%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:233:20: Bits of signal are not used: 'b_pend_col'[9:7]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lf'
-  204 |     logic [CW+2:0] b_pend_col;
+  233 |     logic [CW+2:0] b_pend_col;
       |                    ^~~~~~~~~~
 %Warning-UNUSEDSIGNAL: rtl/sr_stream.sv:60:26: Bits of signal are not used: 'dv_quo'[31]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_srb'
@@ -749,13 +797,13 @@
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bc'
    36 |     logic [MIW:0]   ra, m_bot, m_top, r_end;
       |                                ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:25:29: Bits of signal are not used: 'wr_tag'[8:4]
+%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:27:29: Bits of signal are not used: 'wr_tag'[8:4]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bs'
-   25 |     input  logic [8:0]      wr_tag,
+   27 |     input  logic [8:0]      wr_tag,
       |                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:27:29: Bits of signal are not used: 'bl_k'[9:2]
+%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:29:29: Bits of signal are not used: 'bl_k'[9:2]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bs'
-   27 |     input  logic [SBW:0]    bl_k,
+   29 |     input  logic [SBW:0]    bl_k,
       |                             ^~~~
 %Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:68:29: Bits of signal are not used: 'lrr_rec'[83:64]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lr'
@@ -769,9 +817,9 @@
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lr'
   381 |     logic [15:0]   sg_sp;
       |                    ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:438:25: Bits of signal are not used: 'ev'[40,33:11]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:441:25: Bits of signal are not used: 'ev'[40,33:11]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lr'
-  438 |     tag_t               ev;                   
+  441 |     tag_t               ev;                   
       |                         ^~
 %Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:24:25: Bits of signal are not used: 'hdr'[244:167,164:163,158:0]
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
@@ -785,17 +833,17 @@
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
    88 |     logic [15:0] lit_val;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:241:18: Bits of signal are not used: 'dr'[6]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:214:18: Bits of signal are not used: 'dr'[6]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
-  241 |     logic [6:0]  dr;                                         
+  214 |     logic [6:0]  dr;                                         
       |                  ^~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:284:21: Bits of signal are not used: 'v'[3]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:262:21: Bits of signal are not used: 'v'[3]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
-  284 |         logic [3:0] v;
+  262 |         logic [3:0] v;
       |                     ^
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:440:37: Bits of signal are not used: 'v'[3]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:422:37: Bits of signal are not used: 'v'[3]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
-  440 |                         logic [3:0] v;
+  422 |                         logic [3:0] v;
       |                                     ^
 %Warning-UNUSEDSIGNAL: rtl/mv_stack.sv:18:25: Bits of signal are not used: 'hdr'[166:164,162:0]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_mvs'
@@ -805,13 +853,9 @@
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_mvs'
    19 |     input  ihdr_t       ihdr,
       |                         ^~~~
-%Warning-UNUSEDSIGNAL: rtl/mv_stack.sv:74:13: Bits of function variable are not used: 'k'[31:10]
-                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_mvs'
-   74 |         int k;
-      |             ^
-%Warning-UNUSEDSIGNAL: rtl/mv_stack.sv:129:18: Bits of signal are not used: 'ent_q'[87,7:0]
+%Warning-UNUSEDSIGNAL: rtl/mv_stack.sv:138:18: Bits of signal are not used: 'ent_q'[87,7:0]
                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_mvs'
-  129 |     mv_ent_t     ent_q;
+  138 |     mv_ent_t     ent_q;
       |                  ^~~~~
 %Warning-UNUSEDSIGNAL: rtl/lf_edge.sv:12:25: Bits of signal are not used: 'hdr'[244:167,164:159,157:0]
                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_feed.u_eh'
@@ -833,778 +877,782 @@
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    49 |     function automatic int tap_dx(input int d, input int kind, input int k, input int sg);
       |                                                                          ^
-%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:163:56: Bits of function variable are not used: 'l'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:174:56: Bits of function variable are not used: 'l'[31:3]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
-  163 |     function automatic logic [11:0] cdef_out(input int l);
+  174 |     function automatic logic [11:0] cdef_out(input int l);
       |                                                        ^
-%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:62:17: Bits of signal are not used: 'd'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:29:30: Bits of signal are not used: 'sh'[11:8]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_dir'
-   62 |             int d;
+   29 |                 logic [11:0] sh;
+      |                              ^~
+%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:67:17: Bits of signal are not used: 'd'[31:3]
+                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_dir'
+   67 |             int d;
       |                 ^
 %Warning-UNUSEDSIGNAL: rtl/cdef_str.sv:12:25: Bits of signal are not used: 'ch'[97:96]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_str'
    12 |     input  cdef_hdr_t   ch,
       |                         ^~
 %Warning-UNUSEDSIGNAL: rtl/itx_pair.sv:19:34: Bits of signal are not used: 'rx'[35:22]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.u_lvl.g_unit[31].u_pair'
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_lvl.u_lvl.g_unit[31].u_pair'
    19 |     logic signed [TW+13:0] x, y, rx, ry;
       |                                  ^~
 %Warning-UNUSEDSIGNAL: rtl/itx_pair.sv:19:38: Bits of signal are not used: 'ry'[35:22]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.u_lvl.g_unit[31].u_pair'
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_lvl.u_lvl.g_unit[31].u_pair'
    19 |     logic signed [TW+13:0] x, y, rx, ry;
       |                                      ^~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:5:18: Parameter is not used: 'CDF_COEF_ROWS'
-                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
     5 |   localparam int CDF_COEF_ROWS = 855;    
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:6:18: Parameter is not used: 'CDF_INTRA_ROWS'
-                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
     6 |   localparam int CDF_INTRA_ROWS = 1269;    
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:10:18: Parameter is not used: 'CDF_TXB_SKIP_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    10 |   localparam int CDF_TXB_SKIP_N = 2;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:12:18: Parameter is not used: 'CDF_TXB_SKIP_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    12 |   localparam int CDF_TXB_SKIP_S1 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:15:18: Parameter is not used: 'CDF_EOB_PT_16_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    15 |   localparam int CDF_EOB_PT_16_S0 = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:16:18: Parameter is not used: 'CDF_EOB_PT_16_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    16 |   localparam int CDF_EOB_PT_16_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:19:18: Parameter is not used: 'CDF_EOB_PT_32_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    19 |   localparam int CDF_EOB_PT_32_S0 = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:20:18: Parameter is not used: 'CDF_EOB_PT_32_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    20 |   localparam int CDF_EOB_PT_32_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:23:18: Parameter is not used: 'CDF_EOB_PT_64_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    23 |   localparam int CDF_EOB_PT_64_S0 = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:24:18: Parameter is not used: 'CDF_EOB_PT_64_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    24 |   localparam int CDF_EOB_PT_64_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:27:18: Parameter is not used: 'CDF_EOB_PT_128_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    27 |   localparam int CDF_EOB_PT_128_S0 = 2;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:28:18: Parameter is not used: 'CDF_EOB_PT_128_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    28 |   localparam int CDF_EOB_PT_128_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:31:18: Parameter is not used: 'CDF_EOB_PT_256_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    31 |   localparam int CDF_EOB_PT_256_S0 = 2;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:32:18: Parameter is not used: 'CDF_EOB_PT_256_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    32 |   localparam int CDF_EOB_PT_256_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:35:18: Parameter is not used: 'CDF_EOB_PT_512_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    35 |   localparam int CDF_EOB_PT_512_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:38:18: Parameter is not used: 'CDF_EOB_PT_1024_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    38 |   localparam int CDF_EOB_PT_1024_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:40:18: Parameter is not used: 'CDF_EOB_EXTRA_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    40 |   localparam int CDF_EOB_EXTRA_N = 2;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:43:18: Parameter is not used: 'CDF_EOB_EXTRA_S2'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    43 |   localparam int CDF_EOB_EXTRA_S2 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:45:18: Parameter is not used: 'CDF_DC_SIGN_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    45 |   localparam int CDF_DC_SIGN_N = 2;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:47:18: Parameter is not used: 'CDF_DC_SIGN_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    47 |   localparam int CDF_DC_SIGN_S1 = 1;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:49:18: Parameter is not used: 'CDF_COEFF_BASE_EOB_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    49 |   localparam int CDF_COEFF_BASE_EOB_N = 3;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:52:18: Parameter is not used: 'CDF_COEFF_BASE_EOB_S2'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    52 |   localparam int CDF_COEFF_BASE_EOB_S2 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:54:18: Parameter is not used: 'CDF_COEFF_BASE_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    54 |   localparam int CDF_COEFF_BASE_N = 4;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:57:18: Parameter is not used: 'CDF_COEFF_BASE_S2'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    57 |   localparam int CDF_COEFF_BASE_S2 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:59:18: Parameter is not used: 'CDF_COEFF_BR_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    59 |   localparam int CDF_COEFF_BR_N = 4;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:62:18: Parameter is not used: 'CDF_COEFF_BR_S2'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    62 |   localparam int CDF_COEFF_BR_S2 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:64:18: Parameter is not used: 'CDF_PARTITION_W8_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    64 |   localparam int CDF_PARTITION_W8_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:65:18: Parameter is not used: 'CDF_PARTITION_W8_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    65 |   localparam int CDF_PARTITION_W8_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:67:18: Parameter is not used: 'CDF_PARTITION_W16_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    67 |   localparam int CDF_PARTITION_W16_N = 10;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:68:18: Parameter is not used: 'CDF_PARTITION_W16_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    68 |   localparam int CDF_PARTITION_W16_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:70:18: Parameter is not used: 'CDF_PARTITION_W32_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    70 |   localparam int CDF_PARTITION_W32_N = 10;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:71:18: Parameter is not used: 'CDF_PARTITION_W32_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    71 |   localparam int CDF_PARTITION_W32_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:73:18: Parameter is not used: 'CDF_PARTITION_W64_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    73 |   localparam int CDF_PARTITION_W64_N = 10;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:74:18: Parameter is not used: 'CDF_PARTITION_W64_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    74 |   localparam int CDF_PARTITION_W64_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:76:18: Parameter is not used: 'CDF_PARTITION_W128_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    76 |   localparam int CDF_PARTITION_W128_N = 8;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:77:18: Parameter is not used: 'CDF_PARTITION_W128_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    77 |   localparam int CDF_PARTITION_W128_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:79:18: Parameter is not used: 'CDF_INTRABC_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    79 |   localparam int CDF_INTRABC_N = 2;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:81:18: Parameter is not used: 'CDF_INTRA_FRAME_Y_MODE_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    81 |   localparam int CDF_INTRA_FRAME_Y_MODE_N = 13;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:83:18: Parameter is not used: 'CDF_INTRA_FRAME_Y_MODE_S1'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    83 |   localparam int CDF_INTRA_FRAME_Y_MODE_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:85:18: Parameter is not used: 'CDF_UV_MODE_CFL_ALLOWED_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    85 |   localparam int CDF_UV_MODE_CFL_ALLOWED_N = 14;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:86:18: Parameter is not used: 'CDF_UV_MODE_CFL_ALLOWED_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    86 |   localparam int CDF_UV_MODE_CFL_ALLOWED_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:88:18: Parameter is not used: 'CDF_UV_MODE_CFL_NOT_ALLOWED_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    88 |   localparam int CDF_UV_MODE_CFL_NOT_ALLOWED_N = 13;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:89:18: Parameter is not used: 'CDF_UV_MODE_CFL_NOT_ALLOWED_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    89 |   localparam int CDF_UV_MODE_CFL_NOT_ALLOWED_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:91:18: Parameter is not used: 'CDF_SEGMENT_ID_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    91 |   localparam int CDF_SEGMENT_ID_N = 8;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:92:18: Parameter is not used: 'CDF_SEGMENT_ID_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    92 |   localparam int CDF_SEGMENT_ID_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:94:18: Parameter is not used: 'CDF_SEGMENT_ID_PREDICTED_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    94 |   localparam int CDF_SEGMENT_ID_PREDICTED_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:95:18: Parameter is not used: 'CDF_SEGMENT_ID_PREDICTED_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    95 |   localparam int CDF_SEGMENT_ID_PREDICTED_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:97:18: Parameter is not used: 'CDF_SKIP_N'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    97 |   localparam int CDF_SKIP_N = 2;
       |                  ^~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:98:18: Parameter is not used: 'CDF_SKIP_S0'
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
    98 |   localparam int CDF_SKIP_S0 = 1;
       |                  ^~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:100:18: Parameter is not used: 'CDF_DELTA_Q_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   100 |   localparam int CDF_DELTA_Q_N = 4;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:102:18: Parameter is not used: 'CDF_DELTA_LF_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   102 |   localparam int CDF_DELTA_LF_N = 4;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:104:18: Parameter is not used: 'CDF_DELTA_LF_MULTI_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   104 |   localparam int CDF_DELTA_LF_MULTI_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:105:18: Parameter is not used: 'CDF_DELTA_LF_MULTI_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   105 |   localparam int CDF_DELTA_LF_MULTI_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:107:18: Parameter is not used: 'CDF_ANGLE_DELTA_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   107 |   localparam int CDF_ANGLE_DELTA_N = 7;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:108:18: Parameter is not used: 'CDF_ANGLE_DELTA_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   108 |   localparam int CDF_ANGLE_DELTA_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:110:18: Parameter is not used: 'CDF_CFL_SIGN_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   110 |   localparam int CDF_CFL_SIGN_N = 8;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:112:18: Parameter is not used: 'CDF_CFL_ALPHA_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   112 |   localparam int CDF_CFL_ALPHA_N = 16;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:113:18: Parameter is not used: 'CDF_CFL_ALPHA_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   113 |   localparam int CDF_CFL_ALPHA_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:115:18: Parameter is not used: 'CDF_PALETTE_Y_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   115 |   localparam int CDF_PALETTE_Y_MODE_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:117:18: Parameter is not used: 'CDF_PALETTE_Y_MODE_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   117 |   localparam int CDF_PALETTE_Y_MODE_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:119:18: Parameter is not used: 'CDF_PALETTE_Y_SIZE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   119 |   localparam int CDF_PALETTE_Y_SIZE_N = 7;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:120:18: Parameter is not used: 'CDF_PALETTE_Y_SIZE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   120 |   localparam int CDF_PALETTE_Y_SIZE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:122:18: Parameter is not used: 'CDF_PALETTE_UV_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   122 |   localparam int CDF_PALETTE_UV_MODE_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:123:18: Parameter is not used: 'CDF_PALETTE_UV_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   123 |   localparam int CDF_PALETTE_UV_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:125:18: Parameter is not used: 'CDF_PALETTE_UV_SIZE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   125 |   localparam int CDF_PALETTE_UV_SIZE_N = 7;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:126:18: Parameter is not used: 'CDF_PALETTE_UV_SIZE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   126 |   localparam int CDF_PALETTE_UV_SIZE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:128:18: Parameter is not used: 'CDF_PALETTE_SIZE_2_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   128 |   localparam int CDF_PALETTE_SIZE_2_Y_COLOR_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:129:18: Parameter is not used: 'CDF_PALETTE_SIZE_2_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   129 |   localparam int CDF_PALETTE_SIZE_2_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:131:18: Parameter is not used: 'CDF_PALETTE_SIZE_2_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   131 |   localparam int CDF_PALETTE_SIZE_2_UV_COLOR_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:132:18: Parameter is not used: 'CDF_PALETTE_SIZE_2_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   132 |   localparam int CDF_PALETTE_SIZE_2_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:134:18: Parameter is not used: 'CDF_PALETTE_SIZE_3_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   134 |   localparam int CDF_PALETTE_SIZE_3_Y_COLOR_N = 3;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:135:18: Parameter is not used: 'CDF_PALETTE_SIZE_3_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   135 |   localparam int CDF_PALETTE_SIZE_3_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:137:18: Parameter is not used: 'CDF_PALETTE_SIZE_3_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   137 |   localparam int CDF_PALETTE_SIZE_3_UV_COLOR_N = 3;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:138:18: Parameter is not used: 'CDF_PALETTE_SIZE_3_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   138 |   localparam int CDF_PALETTE_SIZE_3_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:140:18: Parameter is not used: 'CDF_PALETTE_SIZE_4_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   140 |   localparam int CDF_PALETTE_SIZE_4_Y_COLOR_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:141:18: Parameter is not used: 'CDF_PALETTE_SIZE_4_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   141 |   localparam int CDF_PALETTE_SIZE_4_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:143:18: Parameter is not used: 'CDF_PALETTE_SIZE_4_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   143 |   localparam int CDF_PALETTE_SIZE_4_UV_COLOR_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:144:18: Parameter is not used: 'CDF_PALETTE_SIZE_4_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   144 |   localparam int CDF_PALETTE_SIZE_4_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:146:18: Parameter is not used: 'CDF_PALETTE_SIZE_5_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   146 |   localparam int CDF_PALETTE_SIZE_5_Y_COLOR_N = 5;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:147:18: Parameter is not used: 'CDF_PALETTE_SIZE_5_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   147 |   localparam int CDF_PALETTE_SIZE_5_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:149:18: Parameter is not used: 'CDF_PALETTE_SIZE_5_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   149 |   localparam int CDF_PALETTE_SIZE_5_UV_COLOR_N = 5;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:150:18: Parameter is not used: 'CDF_PALETTE_SIZE_5_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   150 |   localparam int CDF_PALETTE_SIZE_5_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:152:18: Parameter is not used: 'CDF_PALETTE_SIZE_6_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   152 |   localparam int CDF_PALETTE_SIZE_6_Y_COLOR_N = 6;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:153:18: Parameter is not used: 'CDF_PALETTE_SIZE_6_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   153 |   localparam int CDF_PALETTE_SIZE_6_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:155:18: Parameter is not used: 'CDF_PALETTE_SIZE_6_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   155 |   localparam int CDF_PALETTE_SIZE_6_UV_COLOR_N = 6;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:156:18: Parameter is not used: 'CDF_PALETTE_SIZE_6_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   156 |   localparam int CDF_PALETTE_SIZE_6_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:158:18: Parameter is not used: 'CDF_PALETTE_SIZE_7_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   158 |   localparam int CDF_PALETTE_SIZE_7_Y_COLOR_N = 7;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:159:18: Parameter is not used: 'CDF_PALETTE_SIZE_7_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   159 |   localparam int CDF_PALETTE_SIZE_7_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:161:18: Parameter is not used: 'CDF_PALETTE_SIZE_7_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   161 |   localparam int CDF_PALETTE_SIZE_7_UV_COLOR_N = 7;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:162:18: Parameter is not used: 'CDF_PALETTE_SIZE_7_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   162 |   localparam int CDF_PALETTE_SIZE_7_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:164:18: Parameter is not used: 'CDF_PALETTE_SIZE_8_Y_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   164 |   localparam int CDF_PALETTE_SIZE_8_Y_COLOR_N = 8;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:165:18: Parameter is not used: 'CDF_PALETTE_SIZE_8_Y_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   165 |   localparam int CDF_PALETTE_SIZE_8_Y_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:167:18: Parameter is not used: 'CDF_PALETTE_SIZE_8_UV_COLOR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   167 |   localparam int CDF_PALETTE_SIZE_8_UV_COLOR_N = 8;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:168:18: Parameter is not used: 'CDF_PALETTE_SIZE_8_UV_COLOR_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   168 |   localparam int CDF_PALETTE_SIZE_8_UV_COLOR_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:170:18: Parameter is not used: 'CDF_FILTER_INTRA_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   170 |   localparam int CDF_FILTER_INTRA_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:171:18: Parameter is not used: 'CDF_FILTER_INTRA_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   171 |   localparam int CDF_FILTER_INTRA_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:173:18: Parameter is not used: 'CDF_FILTER_INTRA_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   173 |   localparam int CDF_FILTER_INTRA_MODE_N = 5;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:175:18: Parameter is not used: 'CDF_TX_8X8_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   175 |   localparam int CDF_TX_8X8_N = 2;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:176:18: Parameter is not used: 'CDF_TX_8X8_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   176 |   localparam int CDF_TX_8X8_S0 = 1;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:178:18: Parameter is not used: 'CDF_TX_16X16_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   178 |   localparam int CDF_TX_16X16_N = 3;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:179:18: Parameter is not used: 'CDF_TX_16X16_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   179 |   localparam int CDF_TX_16X16_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:181:18: Parameter is not used: 'CDF_TX_32X32_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   181 |   localparam int CDF_TX_32X32_N = 3;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:182:18: Parameter is not used: 'CDF_TX_32X32_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   182 |   localparam int CDF_TX_32X32_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:184:18: Parameter is not used: 'CDF_TX_64X64_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   184 |   localparam int CDF_TX_64X64_N = 3;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:185:18: Parameter is not used: 'CDF_TX_64X64_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   185 |   localparam int CDF_TX_64X64_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:187:18: Parameter is not used: 'CDF_INTRA_TX_TYPE_SET1_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   187 |   localparam int CDF_INTRA_TX_TYPE_SET1_N = 7;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:189:18: Parameter is not used: 'CDF_INTRA_TX_TYPE_SET1_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   189 |   localparam int CDF_INTRA_TX_TYPE_SET1_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:191:18: Parameter is not used: 'CDF_INTRA_TX_TYPE_SET2_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   191 |   localparam int CDF_INTRA_TX_TYPE_SET2_N = 5;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:193:18: Parameter is not used: 'CDF_INTRA_TX_TYPE_SET2_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   193 |   localparam int CDF_INTRA_TX_TYPE_SET2_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:195:18: Parameter is not used: 'CDF_USE_WIENER_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   195 |   localparam int CDF_USE_WIENER_N = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:197:18: Parameter is not used: 'CDF_USE_SGRPROJ_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   197 |   localparam int CDF_USE_SGRPROJ_N = 2;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:199:18: Parameter is not used: 'CDF_RESTORATION_TYPE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   199 |   localparam int CDF_RESTORATION_TYPE_N = 3;
       |                  ^~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:201:18: Parameter is not used: 'CDF_TXFM_SPLIT_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   201 |   localparam int CDF_TXFM_SPLIT_N = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:202:18: Parameter is not used: 'CDF_TXFM_SPLIT_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   202 |   localparam int CDF_TXFM_SPLIT_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:204:18: Parameter is not used: 'CDF_INTER_TX_TYPE_SET1_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   204 |   localparam int CDF_INTER_TX_TYPE_SET1_N = 16;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:205:18: Parameter is not used: 'CDF_INTER_TX_TYPE_SET1_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   205 |   localparam int CDF_INTER_TX_TYPE_SET1_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:207:18: Parameter is not used: 'CDF_INTER_TX_TYPE_SET2_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   207 |   localparam int CDF_INTER_TX_TYPE_SET2_N = 12;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:209:18: Parameter is not used: 'CDF_INTER_TX_TYPE_SET3_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   209 |   localparam int CDF_INTER_TX_TYPE_SET3_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:210:18: Parameter is not used: 'CDF_INTER_TX_TYPE_SET3_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   210 |   localparam int CDF_INTER_TX_TYPE_SET3_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:212:18: Parameter is not used: 'CDF_MV_JOINT_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   212 |   localparam int CDF_MV_JOINT_N = 4;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:213:18: Parameter is not used: 'CDF_MV_JOINT_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   213 |   localparam int CDF_MV_JOINT_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:215:18: Parameter is not used: 'CDF_MV_CLASS_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   215 |   localparam int CDF_MV_CLASS_N = 11;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:217:18: Parameter is not used: 'CDF_MV_CLASS_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   217 |   localparam int CDF_MV_CLASS_S1 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:219:18: Parameter is not used: 'CDF_MV_CLASS0_BIT_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   219 |   localparam int CDF_MV_CLASS0_BIT_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:221:18: Parameter is not used: 'CDF_MV_CLASS0_BIT_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   221 |   localparam int CDF_MV_CLASS0_BIT_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:223:18: Parameter is not used: 'CDF_MV_CLASS0_FR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   223 |   localparam int CDF_MV_CLASS0_FR_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:226:18: Parameter is not used: 'CDF_MV_CLASS0_FR_S2'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   226 |   localparam int CDF_MV_CLASS0_FR_S2 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:228:18: Parameter is not used: 'CDF_MV_CLASS0_HP_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   228 |   localparam int CDF_MV_CLASS0_HP_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:230:18: Parameter is not used: 'CDF_MV_CLASS0_HP_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   230 |   localparam int CDF_MV_CLASS0_HP_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:232:18: Parameter is not used: 'CDF_MV_SIGN_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   232 |   localparam int CDF_MV_SIGN_N = 2;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:234:18: Parameter is not used: 'CDF_MV_SIGN_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   234 |   localparam int CDF_MV_SIGN_S1 = 1;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:236:18: Parameter is not used: 'CDF_MV_BIT_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   236 |   localparam int CDF_MV_BIT_N = 2;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:239:18: Parameter is not used: 'CDF_MV_BIT_S2'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   239 |   localparam int CDF_MV_BIT_S2 = 1;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:241:18: Parameter is not used: 'CDF_MV_FR_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   241 |   localparam int CDF_MV_FR_N = 4;
       |                  ^~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:243:18: Parameter is not used: 'CDF_MV_FR_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   243 |   localparam int CDF_MV_FR_S1 = 1;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:245:18: Parameter is not used: 'CDF_MV_HP_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   245 |   localparam int CDF_MV_HP_N = 2;
       |                  ^~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:247:18: Parameter is not used: 'CDF_MV_HP_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   247 |   localparam int CDF_MV_HP_S1 = 1;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:249:18: Parameter is not used: 'CDF_Y_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   249 |   localparam int CDF_Y_MODE_N = 13;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:250:18: Parameter is not used: 'CDF_Y_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   250 |   localparam int CDF_Y_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:252:18: Parameter is not used: 'CDF_IS_INTER_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   252 |   localparam int CDF_IS_INTER_N = 2;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:253:18: Parameter is not used: 'CDF_IS_INTER_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   253 |   localparam int CDF_IS_INTER_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:255:18: Parameter is not used: 'CDF_SKIP_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   255 |   localparam int CDF_SKIP_MODE_N = 2;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:256:18: Parameter is not used: 'CDF_SKIP_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   256 |   localparam int CDF_SKIP_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:258:18: Parameter is not used: 'CDF_COMP_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   258 |   localparam int CDF_COMP_MODE_N = 2;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:259:18: Parameter is not used: 'CDF_COMP_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   259 |   localparam int CDF_COMP_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:261:18: Parameter is not used: 'CDF_COMP_REF_TYPE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   261 |   localparam int CDF_COMP_REF_TYPE_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:262:18: Parameter is not used: 'CDF_COMP_REF_TYPE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   262 |   localparam int CDF_COMP_REF_TYPE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:264:18: Parameter is not used: 'CDF_UNI_COMP_REF_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   264 |   localparam int CDF_UNI_COMP_REF_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:266:18: Parameter is not used: 'CDF_UNI_COMP_REF_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   266 |   localparam int CDF_UNI_COMP_REF_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:268:18: Parameter is not used: 'CDF_COMP_REF_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   268 |   localparam int CDF_COMP_REF_N = 2;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:270:18: Parameter is not used: 'CDF_COMP_REF_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   270 |   localparam int CDF_COMP_REF_S1 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:272:18: Parameter is not used: 'CDF_COMP_BWD_REF_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   272 |   localparam int CDF_COMP_BWD_REF_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:274:18: Parameter is not used: 'CDF_COMP_BWD_REF_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   274 |   localparam int CDF_COMP_BWD_REF_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:276:18: Parameter is not used: 'CDF_SINGLE_REF_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   276 |   localparam int CDF_SINGLE_REF_N = 2;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:278:18: Parameter is not used: 'CDF_SINGLE_REF_S1'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   278 |   localparam int CDF_SINGLE_REF_S1 = 1;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:280:18: Parameter is not used: 'CDF_COMPOUND_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   280 |   localparam int CDF_COMPOUND_MODE_N = 8;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:281:18: Parameter is not used: 'CDF_COMPOUND_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   281 |   localparam int CDF_COMPOUND_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:283:18: Parameter is not used: 'CDF_NEW_MV_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   283 |   localparam int CDF_NEW_MV_N = 2;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:284:18: Parameter is not used: 'CDF_NEW_MV_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   284 |   localparam int CDF_NEW_MV_S0 = 1;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:286:18: Parameter is not used: 'CDF_ZERO_MV_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   286 |   localparam int CDF_ZERO_MV_N = 2;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:287:18: Parameter is not used: 'CDF_ZERO_MV_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   287 |   localparam int CDF_ZERO_MV_S0 = 1;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:289:18: Parameter is not used: 'CDF_REF_MV_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   289 |   localparam int CDF_REF_MV_N = 2;
       |                  ^~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:290:18: Parameter is not used: 'CDF_REF_MV_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   290 |   localparam int CDF_REF_MV_S0 = 1;
       |                  ^~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:292:18: Parameter is not used: 'CDF_DRL_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   292 |   localparam int CDF_DRL_MODE_N = 2;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:293:18: Parameter is not used: 'CDF_DRL_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   293 |   localparam int CDF_DRL_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:295:18: Parameter is not used: 'CDF_INTERP_FILTER_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   295 |   localparam int CDF_INTERP_FILTER_N = 3;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:296:18: Parameter is not used: 'CDF_INTERP_FILTER_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   296 |   localparam int CDF_INTERP_FILTER_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:298:18: Parameter is not used: 'CDF_MOTION_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   298 |   localparam int CDF_MOTION_MODE_N = 3;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:299:18: Parameter is not used: 'CDF_MOTION_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   299 |   localparam int CDF_MOTION_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:301:18: Parameter is not used: 'CDF_USE_OBMC_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   301 |   localparam int CDF_USE_OBMC_N = 2;
       |                  ^~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:302:18: Parameter is not used: 'CDF_USE_OBMC_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   302 |   localparam int CDF_USE_OBMC_S0 = 1;
       |                  ^~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:304:18: Parameter is not used: 'CDF_INTER_INTRA_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   304 |   localparam int CDF_INTER_INTRA_N = 2;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:305:18: Parameter is not used: 'CDF_INTER_INTRA_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   305 |   localparam int CDF_INTER_INTRA_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:307:18: Parameter is not used: 'CDF_INTER_INTRA_MODE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   307 |   localparam int CDF_INTER_INTRA_MODE_N = 4;
       |                  ^~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:308:18: Parameter is not used: 'CDF_INTER_INTRA_MODE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   308 |   localparam int CDF_INTER_INTRA_MODE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:310:18: Parameter is not used: 'CDF_WEDGE_INTER_INTRA_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   310 |   localparam int CDF_WEDGE_INTER_INTRA_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:311:18: Parameter is not used: 'CDF_WEDGE_INTER_INTRA_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   311 |   localparam int CDF_WEDGE_INTER_INTRA_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:313:18: Parameter is not used: 'CDF_WEDGE_INDEX_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   313 |   localparam int CDF_WEDGE_INDEX_N = 16;
       |                  ^~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:314:18: Parameter is not used: 'CDF_WEDGE_INDEX_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   314 |   localparam int CDF_WEDGE_INDEX_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:316:18: Parameter is not used: 'CDF_COMP_GROUP_IDX_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   316 |   localparam int CDF_COMP_GROUP_IDX_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:317:18: Parameter is not used: 'CDF_COMP_GROUP_IDX_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   317 |   localparam int CDF_COMP_GROUP_IDX_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:319:18: Parameter is not used: 'CDF_COMPOUND_IDX_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   319 |   localparam int CDF_COMPOUND_IDX_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:320:18: Parameter is not used: 'CDF_COMPOUND_IDX_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   320 |   localparam int CDF_COMPOUND_IDX_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:322:18: Parameter is not used: 'CDF_COMPOUND_TYPE_N'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   322 |   localparam int CDF_COMPOUND_TYPE_N = 2;
       |                  ^~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:323:18: Parameter is not used: 'CDF_COMPOUND_TYPE_S0'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
   323 |   localparam int CDF_COMPOUND_TYPE_S0 = 1;
       |                  ^~~~~~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/tx_tables_pkg.sv:4:18: Parameter is not used: 'SCAN_ROM_ENTRIES'
-                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
     4 |   localparam int SCAN_ROM_ENTRIES = 3344;
       |                  ^~~~~~~~~~~~~~~~
 %Warning-UNUSEDPARAM: rtl/blk_tables_pkg.sv:1423:26: Parameter is not used: 'BLOCK_INVALID'
-                                                   : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                                   : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_row'
  1423 |   localparam logic [4:0] BLOCK_INVALID = 5'd22;
       |                          ^~~~~~~~~~~~~
 %Warning-UNUSEDSIGNAL: rtl/cdef_pkg.sv:50:56: Function variable is not used: 'odd'
-                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lf.g_bh[3].u_f'
+                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal.u_ctx'
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.053 devel rev v5.052-222-gd234caafc (mod)
-- Verilator: Built from 61.790 MB sources in 73 modules, into 45.652 MB in 56 C++ files needing 0.000 MB
-- Verilator: Walltime 7.842 s (elab=0.711, cvt=6.146, bld=0.000); cpu 7.842 s on 1 threads; allocated 394.879 MB
+- Verilator: Built from 77.163 MB sources in 80 modules, into 54.558 MB in 56 C++ files needing 0.000 MB
+- Verilator: Walltime 9.221 s (elab=0.936, cvt=7.029, bld=0.000); cpu 9.221 s on 1 threads; allocated 381.926 MB
