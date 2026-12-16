@@ -2,7 +2,7 @@
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
 #   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR]
-#                     [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
+#                     [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, RCH2 1, PK10 1, ITX_UNROLL 1, ITX_LANES 2: the
@@ -17,6 +17,13 @@
 #   --from      start at a later stage of an earlier run in the same --out: repair (OpenROAD), sta (OpenSTA) or
 #               place (the placement alone, on that run's repaired netlist)
 #   --no-repair-timing   buffering and slew repair only (repair_design), no setup repair (repair_timing)
+#   --repair-timing-limit MIN  the repair stage's repair_timing may take MIN minutes (default 60, 0: no limit), counted
+#               from the repair_design line of repair_summary.txt; past it the container is stopped and the run ends
+#               with exit code 3 and a "REPAIR_TIMING TIME LIMIT" line, netlist_rd.v kept (--from sta
+#               --no-repair-timing times that one). The longest repair_timing of the 90 runs under ~/chip on
+#               2026-12-16 was 14 min (recon_top); tile_syntax at fce633c ran for hours without ending, because
+#               OpenSTA's arrival search is about 19 times slower when a design has exactly 8192 timing tags
+#               (4 x 2046 input ports + 8), which that module then had (WF-65)
 #   --place     nangate45, one module: after STA, place the repaired netlist and repair again with wire parasitics
 #               from the placement (synth/chip/place.tcl -> place_summary.txt): how far the pre-layout clock moves
 #               (docs/chip-layout.md)
@@ -54,16 +61,17 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; am=; place=0; cts=0; route=0; retarget=0; macroum2=; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; retarget=0; macroum2=; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
-    --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
+case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
 tc=$root/toolchain/oss-cad-suite/bin
 [ -x "$tc/yosys" ] || tc=$HOME/openav1/toolchain/oss-cad-suite/bin
@@ -214,11 +222,36 @@ if [ "$from" = repair ]; then
   # the macros' liberty and LEF (cheap, so --from repair remakes them with the current sram_lib.py)
   SRAM_LIKE=$(echo $ulibs | cut -d" " -f1) python3 "$root/synth/chip/sram_lib.py" "$out/mems.tsv" "$out/macros.lib" "$c2q" "$setup" "$out/macros.lef" "$layer"
   echo "repair (OpenROAD) at $period ns"
-  rm -f "$out/netlist_rd.v" "$out/netlist_rt.v"
-  dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
+  rm -f "$out/netlist_rd.v" "$out/netlist_rt.v" "$out/repair_summary.txt" "$out/repair_timing.limit"
+  rname=chip_synth-repair-$$
+  dock --name "$rname" -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
     -e RP_NETLIST=/w/netlist.v -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w -e RP_TIMING=$rtiming \
-    $image openroad -no_init -exit /s/repair.tcl > "$out/repair.log" 2>&1 \
-    || { echo "chip_synth.sh: OpenROAD failed, see $out/repair.log" >&2; exit 1; }
+    $image openroad -no_init -exit /s/repair.tcl > "$out/repair.log" 2>&1 &
+  rpid=$!
+  # repair_timing's time limit: repair.tcl writes the repair_design line of repair_summary.txt just before it starts
+  # repair_timing and the repair_timing line when that has ended; --repair-timing-limit minutes after the first
+  # without the second, the container is stopped (by its name: the docker client's own death would leave it running)
+  if [ $rtiming = 1 ] && [ "$rtlimit" -gt 0 ]; then
+    ( t0=
+      while kill -0 $rpid 2>/dev/null; do
+        sleep 5
+        if [ -z "$t0" ]; then
+          if grep -q '^repair_design:' "$out/repair_summary.txt" 2>/dev/null; then t0=$SECONDS; fi
+        elif grep -q '^repair_timing:' "$out/repair_summary.txt"; then
+          break
+        elif [ $((SECONDS - t0)) -ge $((rtlimit * 60)) ]; then
+          date -u +%FT%TZ > "$out/repair_timing.limit"; docker kill "$rname" > /dev/null || true; break
+        fi
+      done ) &
+  fi
+  rrc=0; wait $rpid || rrc=$?
+  if [ -f "$out/repair_timing.limit" ]; then
+    echo "chip_synth.sh: REPAIR_TIMING TIME LIMIT: $target at $sha, repair_timing (OpenROAD, setup repair at $period ns) had not ended $rtlimit min after repair_design and was stopped; no netlist_rt.v. Last lines of $out/repair.log:" >&2
+    tail -n 3 "$out/repair.log" >&2
+    echo "chip_synth.sh: netlist_rd.v is whole: '--from sta --no-repair-timing' times it; --repair-timing-limit MIN sets the limit (0: none)" >&2
+    exit 3
+  fi
+  [ $rrc = 0 ] || { echo "chip_synth.sh: OpenROAD failed (rc $rrc), see $out/repair.log" >&2; exit 1; }
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 [ -f "$out/$nl" ] || { echo "chip_synth.sh: no $out/$nl to start --from $from" >&2; exit 1; }

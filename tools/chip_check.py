@@ -194,7 +194,14 @@ def main():
         line = (p.stdout.strip().splitlines() or ['?'])[-1]
         say(f"  {line}")
         if p.returncode:
-            abort(f"{name} failed (rc {p.returncode}): see {run}.log")
+            # the job's own reason, where bin/chip_synth.sh gave one (its repair_timing time limit, a tool's failure)
+            why = ''
+            try:
+                with open(run + '.log') as f:
+                    why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
+            except OSError:
+                pass
+            abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
         try:
             n, r2r, k, ff = figures(run)
         except (OSError, ValueError, KeyError) as e:
