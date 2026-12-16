@@ -83,4 +83,35 @@ Open points:
 
 ## 4. Depth sweep
 
-(results to be added: 4thTTlsnjFo frame 1 at 32 / 64 / 128 / 256 slots with a queue of 128 / 256 / 512 / 1,024.)
+Measured 2026-12-16 with `SBS_WHATIF=1 SBS_SLOTW=<n> SBS_QDEPTH=<n>` (branch `k60-sbs` e64267f, simulation only), the
+whole decoder on whole 4K frames (`bin/whatif_frame.sh --card`, image u200-bcc90-b75c15e for the card's counters).
+Every run ended `TESTS=1 PASS=1 FAIL=0`.
+
+4thTTlsnjFo frame 1, clocks to the last tile done (the card: 12,887,870):
+
+| coefficient slots | event queue | clocks | against today's depths | reconstruction waiting for syntax |
+|---:|---:|---:|---:|---:|
+| 8 (today) | 32 (today) | 12,830,724 | | 6,207,287 |
+| 32 | 128 | 11,968,919 | -6.7 % | |
+| 64 | 256 | 10,929,428 | -14.8 % | 3,643,807 |
+| 128 | 512 | 9,480,427 | -26.1 % | 1,715,440 |
+| 256 | 1,024 | 8,409,195 | -34.5 % | 289,389 |
+| 1,024 | 2,048 | 8,227,972 | -35.9 % | 39,193 |
+
+The gain grows steadily to a queue of about a thousand events and is nearly flat beyond it. The census of section 2
+puts the largest tile row at 2,944 events, so the 4,096 events of section 3 hold every row and lie past the knee; half
+of it would lose about one and a half points on this frame.
+
+Other frames at the deepest setting (1,024 slots, 2,048 events), against the card:
+
+| frame | card | what-if | change |
+|---|---:|---:|---:|
+| 4thTTlsnjFo 0 (intra) | 12,217,974 | 10,803,671 | -11.6 % |
+| 4thTTlsnjFo 1 | 12,887,870 | 8,227,972 | -36.2 % |
+| 4thTTlsnjFo 2 | 5,708,075 | 3,863,313 | -32.3 % |
+| taras-YGehldC-PA 1 | 6,709,500 | 6,454,282 | -3.8 % |
+| taras-YGehldC-PA 20 | 6,892,767 | 6,578,851 | -4.6 % |
+
+The store helps where reconstruction waits for syntax (4thTTlsnjFo) and little where it waits for prediction
+(taras-YGehldC-PA). Dequant's clocks (2,600,377 on frame 1) are the same in every row above: the what-if keeps the
+positional slots; the store of section 3 removes the zeros from that walk as well.
