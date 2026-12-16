@@ -62,6 +62,7 @@ module coef_rd
     logic [4:0] adj_now, txq;
     logic [2:0] tx_sz_ctx_now;
     logic [2:0] bwl, hlog, tx_sz_ctx, eob_ms;
+    logic [3:0] cq_l2;                       // log2 of the block's largest coefficient count (the adjusted size's area), for cq_room
     logic [1:0] cls;
     logic [10:0] area;                       // height << bwl (adjusted)
     always_comb begin
@@ -87,6 +88,7 @@ module coef_rd
             tx_sz_ctx <= tx_sz_ctx_now;
             eob_ms <= 3'(4'(tx_w_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_w_log2(cfg_tx)) +
                          4'(tx_h_log2(cfg_tx) > 3'd5 ? 3'd5 : tx_h_log2(cfg_tx)) - 4'd4);
+            cq_l2 <= 4'(tx_w_log2(adj_now)) + 4'(tx_h_log2(adj_now));
         end
 `ifndef SYNTHESIS
     // the condition the registered copies rest on (phase B follows phase A of the same block with cfg_tx held)
@@ -543,8 +545,9 @@ module coef_rd
     // Room: cq_free is the free entries a clock late (a register, so the block level's start does not hang off the
     // pointers' subtraction); late only makes it smaller than it is, unless a push fell in the clock before, and the
     // last push of a block lies several clocks before the next block's start_a. cq_room compares it with the block's
-    // largest count, which is the adjusted size's area (1024, 512 for 16x64 / 64x16, w * h below): registered at
-    // start_a, so cq_room is the answer for this block from the clock after start_a on.
+    // largest count, which is the adjusted size's area (1024, 512 for 16x64 / 64x16, w * h below), a power of two:
+    // its log2 is registered at start_a (cq_l2, a register of its own: the comparison is no load on bwl / hlog, the
+    // start of the context engine's paths), so cq_room is the answer for this block from the clock after start_a on.
     always_comb begin
         cq_we = !rst && (st == P_STORE || fin) && (lv != 4'd0);
         cq_wd = {pos, sign_w ? -21'(val20) : 21'(val20)};
@@ -560,7 +563,7 @@ module coef_rd
         end
         cq_free <= (CQ_AW + 1)'(CQ_DEPTH) - cq_count;
     end
-    assign cq_room = cq_free >= (CQ_AW + 1)'(area);
+    assign cq_room = (cq_free >> cq_l2) != '0;
     assign nnz_o = sp;
 `ifndef SYNTHESIS
     initial if (CQ_DEPTH < 1024 || (1 << CQ_AW) != CQ_DEPTH) $fatal(1, "coef_rd: CQ_DEPTH %0d is not a power of two of at least 1024", CQ_DEPTH);
