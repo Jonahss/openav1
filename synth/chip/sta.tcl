@@ -25,6 +25,8 @@ foreach port [all_inputs] {
 }
 set_input_delay 0 -clock clk $ins
 set_output_delay 0 -clock clk [all_outputs]
+source [file join [file dirname [info script]] tag_guard.tcl]
+tag_guard $::env(STA_TOP) $p $ins
 set out $::env(STA_OUT)
 proc reports {out sfx} {
     # the ten worst paths of each clock group, in full (cells, fanout, delays)
@@ -40,6 +42,7 @@ proc reports {out sfx} {
     close $f
 }
 reports $out ""
+tag_guard_check $::env(STA_TOP)
 if {$::env(STA_WLM) ne ""} {
     set_wire_load_mode top
     set_wire_load_model -name $::env(STA_WLM)

@@ -353,6 +353,53 @@ clock edge, pin loads only.
 "Needed ns" is the period minus the slack, i.e. path delay plus setup. "Cells on path" is logic depth in library
 cells. These are all **before layout**.
 
+### The tag guard (WF-65)
+
+The three constraint scripts (`synth/chip/repair.tcl`, `sta.tcl`, `place.tcl`) source `synth/chip/tag_guard.tcl`
+after their constraints. It exists because the timer in the container (OpenSTA as built into OpenROAD dcf36133,
+2026-02-17, LibreLane 3.0.14) is many times slower when a design's number of timing tags is exactly a power of two.
+With these constraints a design has four tags for each input port with an input delay and eight for the clock.
+
+Measured on `tile_syntax` (2026-12-16): the first full timing of `netlist_rd.v` in OpenROAD, with the input delay
+left off some ports to move the count (the timer's own `sta::tag_count`):
+
+| netlist | ports with input delay | tags | first timing |
+|---|---:|---:|---:|
+| 1a7a735 | 508 | 2044 | 14 s |
+| 1a7a735 | 509 | 2048 | 82 s |
+| 1a7a735 | 1020 | 4092 | 14 s |
+| 1a7a735 | 1021 | 4096 | 154 s |
+| fce633c | 2044 | 8188 | 15 s |
+| fce633c | 2045 | 8192 | 283 s |
+| fce633c | 2046 (all) | 8192 | 283 s |
+| 1a7a735 | 2045 | 8192 | 292 s |
+| 1a7a735 | 2046 | 8196 | 15 s |
+| 1a7a735 | 2061 (all) | 8252 | 15 s |
+| fce633c, with the guard | 2046 (all) | 8200 | 15 s |
+
+(Ports without an input delay share four tags, which is why 2045 and 2046 ports both give 8192 on fce633c.) K60-201
+left `tile_syntax` with 2046 inputs besides `clk`: 4 x 2046 + 8 = 8192. Its `repair_design` then took 30 min
+instead of 2, and `repair_timing` did not end in the 3.4 hours it was given.
+
+- **Where the time goes:** every sample (gdb) of the slow timing is in `Search::findTag ->
+  UnorderedSet<Tag*>::findKey -> Tag::cmp`; 4 clock infos, about 4.0 M paths, as in the fast case.
+- **Ruled out:** the netlist (both netlists are fast and slow by the count alone), the memory macros' timing model,
+  combinational loops (`check_setup -loops`), latches, and the number of paths.
+- **Not known:** the mechanism inside the timer. The cost doubles with the count, which fits a lookup that walks
+  every tag, but the source was not read.
+
+**What the guard does.** It works the count out as 4 x (ports given an input delay) + 8 x (clocks); the timer's own
+count exists only after a full timing, which is the slow thing. When that sum is a power of two of 1024 or more, one
+input gets a second, equal input delay from a virtual clock of the `clk` period (eight more tags, no arrival
+changed) and the log has `TAG_GUARD <module>: <n> timing tags, neutral constraint added (WF-65)`. Otherwise nothing
+is added and nothing is printed. After the first timing the real count is read; `TAG_GUARD_MISSED` in a log means
+the sum was wrong for that design (eight tags a clock is measured for `clk` alone, not for `clk2x`).
+
+Checked: the base `tile_syntax` (8252, no guard line) repairs to -1.347 ns with 760 resized / 25 cloned / 232 pin
+swaps, as before; with the constraint forced on it, the same figures; `tile_syntax` of fce633c prints the line and
+repairs to -1.346 ns in minutes; `coef_rd` (no guard line) gives byte-identical netlists and STA reports with and
+without the change.
+
 ### Endpoints that miss each clock, by block
 
 The decoder has about 1.5 M flip-flop and macro endpoints; the listing is capped at the worst million, which covers

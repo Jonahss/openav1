@@ -20,6 +20,8 @@ set ins [list]
 foreach port [all_inputs] { set n [get_full_name $port]; if {$n ne "clk" && $n ne "clk2x"} { lappend ins $port } }
 set_input_delay 0 -clock clk $ins
 set_output_delay 0 -clock clk [all_outputs]
+source [file join [file dirname [info script]] tag_guard.tcl]
+tag_guard $::env(RP_TOP) $p $ins
 set_dont_use $::env(RP_DONT_USE)
 set_max_fanout 16 [current_design]
 # the resizer insists on a wire resistance; with no placement every wire is of length 0, so these figures (about
@@ -30,6 +32,7 @@ set out $::env(RP_OUT)
 set f [open $out/repair_summary.txt w]
 proc line {f what} { puts $f "$what: wns_ns [sta::format_time [sta::worst_slack_cmd max] 3] cells [llength [get_cells -hierarchical *]] area_um2 [format %.1f [expr {[rsz::design_area] * 1e12}]]"; flush $f }
 line $f synth
+tag_guard_check $::env(RP_TOP)
 # unplaced, plain repair_design can size but not buffer (1,141 fanout violations left on the decoder, an OA21 driving
 # 1,296 flip-flops timed at 5.2 ns in ASAP7): -pre_placement buffers by gain (logical effort) without locations
 repair_design -pre_placement -buffer_gain 4.0

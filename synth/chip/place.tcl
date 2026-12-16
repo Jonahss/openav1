@@ -26,6 +26,8 @@ set ins [list]
 foreach port [all_inputs] { set n [get_full_name $port]; if {$n ne "clk"} { lappend ins $port } }
 set_input_delay 0 -clock clk $ins
 set_output_delay 0 -clock clk [all_outputs]
+source [file join [file dirname [info script]] tag_guard.tcl]
+tag_guard $::env(RP_TOP) $p $ins
 set_dont_use $::env(RP_DONT_USE)
 set_max_fanout 16 [current_design]
 # Wire resistance and capacitance per micron of each layer: OpenROAD-flow-scripts' nangate45 setRC.tcl (master,
@@ -74,6 +76,7 @@ proc areas {} {
 }
 puts "place.tcl: [llength $mck] macro clock pins, [llength $mdin] macro inputs"
 stage unplaced "unplaced (pin loads only)"
+tag_guard_check $::env(RP_TOP)
 if {$::env(PL_RETARGET) ne "0"} {
     # From here on the clock is PL_RETARGET (0.9) x the one the module's worst internal path needs as synthesised,
     # the port paths are out of the analysis, and the setup repair is run once more before placement. At the 1 ns
@@ -83,6 +86,7 @@ if {$::env(PL_RETARGET) ne "0"} {
     # placement and after it alike, so the two figures are the same effort with and without wires.
     set p [format %.3f [expr {$::env(PL_RETARGET) * ($p - [internal])}]]
     create_clock -name clk -period $p [get_ports clk]
+    tag_guard_period $p
     set_clock_transition $::env(RP_CLK_SLEW) [all_clocks]
     set_false_path -from $ins
     set_false_path -to [all_outputs]

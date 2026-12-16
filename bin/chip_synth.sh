@@ -23,7 +23,8 @@
 #               --no-repair-timing times that one). The longest repair_timing of the 90 runs under ~/chip on
 #               2026-12-16 was 14 min (recon_top); tile_syntax at fce633c ran for hours without ending, because
 #               OpenSTA's arrival search is about 19 times slower when a design has exactly 8192 timing tags
-#               (4 x 2046 input ports + 8), which that module then had (WF-65)
+#               (4 x 2046 input ports + 8), which that module then had (WF-65; synth/chip/tag_guard.tcl now keeps a
+#               design off such a count)
 #   --place     nangate45, one module: after STA, place the repaired netlist and repair again with wire parasitics
 #               from the placement (synth/chip/place.tcl -> place_summary.txt): how far the pre-layout clock moves
 #               (docs/chip-layout.md)
