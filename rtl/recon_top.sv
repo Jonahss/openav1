@@ -1,12 +1,13 @@
 // Intra reconstruction stage: consumes the syntax decoder's block records (blk_info / blk_rec), transform-block
-// records (tx_done / tx_rec + Quant through q_addr/q_data, acknowledged with tx_ack) and palette colour maps
+// records (tx_rec, with the block's non-zero coefficients popped from the engine's coefficient store: cq_pop /
+// cq_data) and palette colour maps
 // (pm_*), and produces the pre-loop-filter picture in the frame buffer (fb_*), following spec 7.11 / 7.12:
 //   per transform block, in order:  prediction  ->  dequant -> inverse transform -> add  ->  BlockDecoded update
 //     prediction = palette (7.11.4) | edge preparation (7.11.2.1, reads the frame buffer) + ipred (7.11.2)
 //                  [+ CfL (7.11.5): load the reconstructed luma region and the DC prediction, run cfl]
 // Slow-and-correct first version: one pixel (or one coefficient) per cycle or two, no overlap between stages.
 // Events arrive through rec_fifo in decode order (superblock start, block record, transform blocks); a
-// transform block is popped only once it is fully written, so its coefficient slot stays valid until then.
+// transform block's record is popped when it is taken, and its coefficients are popped as they are dequantised.
 //
 // State kept here: BlockDecoded flags per plane for the current superblock (cleared on sb_start, 5.11.3),
 // MaxLumaW/H, and a per-4x4 map of {uvmode, ymode} for the tile (get_filter_type needs the neighbours'
@@ -60,10 +61,9 @@ module recon_top
     input  logic [MIW-1:0] nb_sb_r, nb_sb_c,
     output logic        nb_sb_ack,            // the clear is done in this cycle; the take follows
     input  logic        ev_sb_early,          // the head superblock start had its clear done early
-    output logic        tx_rel,               // a transform block is fully written (R_MIW): its coefficient slot is free
-    output logic [2:0]  q_slot,
-    output logic [9:0]  q_addr,
-    input  logic signed [20:0] q_data,
+    // the current engine's coefficient store (coef_rd): a transform block's ev_tx.nnz entries, popped in R_DQ
+    output logic        cq_pop,               // take the oldest entry: on cq_data in the next clock
+    input  logic [30:0] cq_data,              // {position[9:0] = (row << log2 coefficient width) + column, value[20:0]}
     output logic        pm_plane,
     output logic [5:0]  pm_x, pm_y,
     input  logic [2:0]  pm_idx,
@@ -1736,10 +1736,7 @@ module recon_top
     assign nb_pop = blk_take && !nb_at_head;
     assign tx_take = ev_valid && (ev_kind == 2'd0) && (rs == R_IDLE) && blk_ready_q[ev_par] && !tx_ack && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
-    // the slot release stays at the end (rec_fifo's in-flight count); a block without coefficients took no slot there
-    assign tx_rel = (rs == R_MIW) && !mi_tx_busy && !mi_tx_we && !(t.skip || (t.eob == 11'd0));
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
-    assign q_slot = t.slot;
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
     logic        ep_valid, ep_const;                       // edge pipeline register
@@ -1766,30 +1763,19 @@ module recon_top
     // the same for the runs in the pipeline. Until 2026-12-01 it walked groups of 4 (cj), 4 samples a clock.
     logic signed [7:0] aro, aro0, p_ro, p2_ro;
     assign aro0 = 8'sd0 - $signed({4'b0000, t.x[3:0]});
-    // dequant walks the coded coefficients in scan order (k = 0 .. eob-1) instead of every position of the
-    // block: scan ROM (registered) -> position -> Quant read (registered) -> dequant -> itx coefficient write
-    logic [10:0] sk;                                       // next scan index to issue
-    logic        sd_valid;                                 // scan index issued last cycle (its position lands now)
-    logic [10:0] sd_k;
-    logic [2:0]  s_bwl, s_hlog;                            // adjusted transform size (spec Adjusted_Tx_Size)
-    logic [1:0]  s_cls;                                    // 0 2D (default scan), 1 Mrow (V_*), 2 Mcol (H_*)
-    logic [9:0]  s_pos;                                    // position of sd_k in the adjusted grid
+    // dequant visits the block's non-zero coefficients only (K60-201): its t.nnz entries of the engine's coefficient
+    // store, popped one a clock (registered read) -> position -> quantiser-matrix read -> dequant -> itx coefficient
+    // write at that position. The transform engine's array is cleared per block (itx_clr in R_RESID), so positions
+    // never written are zero. (Until then: the scan index 0 .. eob - 1 through a scan ROM here, each position read
+    // from coef_rd's positional slots, a clock for every zero.)
+    logic [10:0] dq_n;                                     // entries popped so far
+    logic        sd_valid;                                 // an entry was popped last cycle (it is on cq_data now)
     logic [6:0]  sc_ci, sc_cj;                             // its coefficient row / column
-    logic [11:0] scan_addr; logic [9:0] scan_data;
-    scan_rom u_scan (.clk(clk), .addr(scan_addr), .data(scan_data));
+    logic signed [20:0] pq;                                // its value, beside (pci, pcj)
+    assign cq_pop = (rs == R_DQ) && (dq_n < t.nnz);
     always_comb begin
-        s_bwl  = tx_w_log2(tx_adj(t.txsz));
-        s_hlog = tx_h_log2(tx_adj(t.txsz));
-        s_cls  = (t.txtype == 4'd10 || t.txtype == 4'd12 || t.txtype == 4'd14) ? 2'd1 :
-                 (t.txtype == 4'd11 || t.txtype == 4'd13 || t.txtype == 4'd15) ? 2'd2 : 2'd0;
-        scan_addr = scan_base(t.txsz) + 12'(sk);
-        case (t.lossless ? 2'd0 : s_cls)
-            2'd1:    s_pos = sd_k[9:0];                                                                      // Mrow: row-major
-            2'd2:    s_pos = ((sd_k[9:0] & ((10'd1 << s_hlog) - 10'd1)) << s_bwl) | (sd_k[9:0] >> s_hlog);   // Mcol
-            default: s_pos = scan_data;
-        endcase
-        sc_ci = 7'(s_pos >> s_bwl);
-        sc_cj = 7'(s_pos & ((10'd1 << s_bwl) - 10'd1));
+        sc_ci = 7'(cq_data[30:21] >> tw_cl2);
+        sc_cj = 7'(cq_data[30:21] & ((10'd1 << tw_cl2) - 10'd1));
     end
     logic [11:0] mid_m1, mid_p1, mid;
     assign mid = 12'(13'd1 << (hdr.bit_depth - 4'd1));
@@ -1828,9 +1814,10 @@ module recon_top
         end
     end
 
-    // dequant datapath, two stages behind the Quant/qm reads: q_data / qm_data are valid for the position issued
-    // the cycle before; stage 1 forms the effective quantiser (qm multiply) and registers it with the coefficient
-    // and position, stage 2 multiplies, shifts, clamps and writes the itx bank. (In one cycle the two chained
+    // dequant datapath, two stages behind the qm read: pq (the entry's value, registered beside its position) and
+    // qm_data are valid for the position issued the cycle before; stage 1 forms the effective quantiser (qm multiply)
+    // and registers it with the coefficient and position, stage 2 multiplies, shifts, clamps and writes the itx bank.
+    // (In one cycle the two chained
     // multiplies into the bank RAM were the decoder's worst path, -3.8 ns at 100 MHz.)
     // Stage 3 (2026-11-17): the product is registered (dq_full_r, the multiplier's own output register) and the
     // absolute value, shift, clamp and the bank write follow the clock after; q_eff_r -> the 40-bit multiply -> clamp ->
@@ -1882,7 +1869,7 @@ module recon_top
     end
     always_ff @(posedge clk) begin                            // dequant stage 1 -> 2
         dq_v2 <= p_valid && (rs == R_DQ || rs == R_DQ_LAST) && !rst;
-        dq_ci2 <= pci; dq_cj2 <= pcj; q_eff_r <= q_eff; q_data_r <= q_data;
+        dq_ci2 <= pci; dq_cj2 <= pcj; q_eff_r <= q_eff; q_data_r <= pq;
         dq_v3 <= dq_v2 && !rst; dq_ci3 <= dq_ci2; dq_cj3 <= dq_cj2; dq_full_r <= dq_full;
     end
     // recon add datapath: residual columns cj .. cj+3 of row ci map to the aligned picture group starting at
@@ -1982,7 +1969,6 @@ module recon_top
         cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
         res_addr = 12'({p2ci[5:0], 6'd0}); res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
-        q_addr = (10'(sc_ci) << tw_cl2) + 10'(sc_cj);    // registered read in coef_rd: data lands the next cycle
         qm_addr = qm_lvl_base(qm_lvl) + ((t.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(t.txsz)) + (17'(sc_ci) << tw_cl2) + 17'(sc_cj);
         itx_clr = (rs == R_RESID);
         case (rs)
@@ -2015,7 +2001,7 @@ module recon_top
             R_CFL_W: if (cl_ov) begin
                 fb16_we = 1'b1; fb16_x = FBX'({cl_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(cl_oy)); fb16_wdata = cl_pix16; fb16_be = cl_be16;
             end
-            // dequant: one coefficient per clock (address (ci, cj) out, the previous position's data in)
+            // dequant: one non-zero coefficient per clock
             R_DQ, R_DQ_LAST, R_DQ_LAST2, R_ITX_START: if (dq_v3) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
             R_ADD, R_ADD_LAST, R_ADD_LAST2, R_ADD_LAST3, R_ADD_LAST4: begin
@@ -2125,7 +2111,7 @@ module recon_top
                 end else if (ii_req) begin
                     tx_quiet <= 1'b0;
                     // inter-intra: the intra prediction of the plane block through the edge / ipred flow
-                    t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, eob: 11'd0, skip: 1'b1, lossless: 1'b0, slot: 3'd0};
+                    t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, eob: 11'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
                     ii_run <= 1'b1; rs <= R_SETUP;
                 end
                 R_SETUP: begin
@@ -2195,15 +2181,15 @@ module recon_top
                 // ---- residual
                 R_RESID: begin                           // itx coefficient array cleared this cycle (itx_clr)
                     ci <= 7'd0; cj <= 7'd0;
-                    p_valid <= 1'b0; sd_valid <= 1'b0; sk <= 11'd0;
-                    if (!t.skip && t.eob != 11'd0) rs <= R_DQ;
+                    p_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0;
+                    if (!t.skip && t.nnz != 11'd0) rs <= R_DQ;
                     else rs <= R_FIN;
                 end
-                R_DQ: begin                              // issue scan index sk; sd_k's position reads Quant; the previous Quant is dequantized
-                    sd_valid <= (sk < t.eob); sd_k <= sk;
-                    if (sk < t.eob) sk <= sk + 11'd1;
-                    p_valid <= sd_valid; pci <= sc_ci; pcj <= sc_cj;
-                    if (sk >= t.eob && !sd_valid) rs <= R_DQ_LAST;
+                R_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised
+                    sd_valid <= cq_pop;
+                    if (cq_pop) dq_n <= dq_n + 11'd1;
+                    p_valid <= sd_valid; pci <= sc_ci; pcj <= sc_cj; pq <= $signed(cq_data[20:0]);
+                    if (!cq_pop && !sd_valid) rs <= R_DQ_LAST;
                 end
                 R_DQ_LAST: begin p_valid <= 1'b0; ci <= 7'd0; cj <= 7'd0; rs <= R_DQ_LAST2; end
                 R_DQ_LAST2: rs <= R_ITX_START;

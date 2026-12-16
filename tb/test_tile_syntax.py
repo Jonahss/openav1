@@ -92,7 +92,7 @@ BLK_FIELDS = [
     ("skip_mode", 1), ("ref0", 4), ("ref1", 4), ("mv1_row", 18), ("mv1_col", 18), ("motion_mode", 2), ("compound_type", 3),
     ("interintra", 1), ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1),
     ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 408)]
-TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("eob", 11), ("skip", 1), ("lossless", 1), ("slot", 3)]
+TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("eob", 11), ("skip", 1), ("lossless", 1), ("nnz", 11)]
 LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2), ("wiener", 42), ("sgr_set", 4), ("xqd", 16)]
 
 
@@ -335,7 +335,7 @@ async def tile_vs_model(dut):
                 dut.phase.value = 0
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
-    for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "q_addr", "q_slot_w", "q_slot_r", "hdr", "ihdr", "blk_ack", "pm_plane", "pm_x", "pm_y",
+    for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_plane", "pm_x", "pm_y",
               "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
@@ -726,19 +726,25 @@ async def collect(dut, dec, tag0, stats):
                         bad["rtl_blk_rec"] = {k: br_[k] for k in ("r", "c", "bsize", "skip", "txsz", "is_inter", "seg", "lossless")}
                     assert not bad, f"{tag0} tx block {tx_i} (block {blk_i - 1}): mismatches (rtl, model) {bad}"
                     if not m["skip"] and m["eob"] > 0:
+                        # the block's entries of the coefficient store (K60-201), popped as reconstruction pops them
                         q = m["quant"]
+                        assert got["nnz"] >= sum(1 for v in q if v), f"{tag0} tx block {tx_i}: record's non-zero count {got['nnz']} vs {sum(1 for v in q if v)}"
                         await Timer(1, "ns")
-                        rtl = []
-                        for p in range(len(q)):
-                            dut.q_addr.value = p
+                        ent = []
+                        dut.cq_pop.value = 1
+                        for _ in range(got["nnz"]):
                             await RisingEdge(dut.clk)
                             await ReadOnly()
-                            rtl.append(to_signed(int(dut.q_data.value), 21))
+                            d = int(dut.cq_data.value)
+                            ent.append((d >> 21, to_signed(d & 0x1FFFFF, 21)))
                             await Timer(1, "ns")
-                        badq = [(p, rtl[p], q[p]) for p in range(len(q)) if rtl[p] != q[p]]
-                        assert not badq, f"{tag0} tx block {tx_i}: {len(badq)} Quant mismatches, first {badq[:6]}"
+                        dut.cq_pop.value = 0
+                        err = dec.coef_store_check(ent, q, m["txsz"], m["txtype"], m["eob"])
+                        assert err is None, f"{tag0} tx block {tx_i}: coefficient store: {err}"
+                        assert int(dut.cq_count.value) == 0, f"{tag0} tx block {tx_i}: {int(dut.cq_count.value)} entries left in the coefficient store"
                         stats["coefs"] += sum(1 for v in q if v)
                     else:
+                        assert got["nnz"] == 0, f"{tag0} tx block {tx_i}: a block without coefficients with {got['nnz']} entries"
                         await Timer(1, "ns")
                     if ACK_DELAY:
                         await ClockCycles(dut.clk, ACK_DELAY)

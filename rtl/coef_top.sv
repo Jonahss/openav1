@@ -4,7 +4,9 @@
 // at a time; the mux selects whichever sequencer is busy (or the one being started).
 module coef_top
   import cdf_map_pkg::*;
-(
+#(
+    parameter int CQ_DEPTH = 2048            // coef_rd's coefficient store, small here: the unit test wraps its pointers and fills it
+) (
     input  logic              clk,
     input  logic              rst,
     // tile byte stream -> msac
@@ -35,8 +37,10 @@ module coef_top
     output logic [5:0]        cul_level,
     output logic [1:0]        dc_category,
     output logic              nonconformant,
-    input  logic [9:0]        q_addr,
-    output logic signed [20:0] q_data,
+    output logic [10:0]       nnz_o,
+    output logic              cq_room,
+    input  logic              cq_pop,
+    output logic [30:0]       cq_data,
     // block-level symbol port
     input  logic              tb_go,
     input  logic [CDF_AW-1:0] tb_addr,
@@ -93,8 +97,8 @@ module coef_top
         req_cnt   = sel_t ? t_req_cnt   : c_req_cnt;
     end
 
-    coef_rd u_coef (.clk, .rst, .cfg_tx, .cfg_ptype, .start_a, .az_ctx, .done_a, .all_zero,
+    coef_rd #(.CQ_DEPTH(CQ_DEPTH)) u_coef (.clk, .rst, .cfg_tx, .cfg_ptype, .start_a, .az_ctx, .done_a, .all_zero,
                     .start_b, .tx_type, .dcs_ctx, .done_b, .eob_o, .cul_level, .dc_category, .nonconformant,
-                    .w_slot(3'd0), .q_slot(3'd0), .q_addr, .q_data,          // one slot in this unit test
+                    .nnz_o, .flush(1'b0), .cq_room, .cq_pop, .cq_data, .cq_count(),
                     .sq_go(c_go), .sq_addr(c_addr), .sq_n(c_n), .sq_kind(c_kind), .sq_done(c_done), .sq_sym(c_sym));
 endmodule

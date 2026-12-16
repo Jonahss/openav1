@@ -2638,6 +2638,24 @@ class TileDecoder:
         if txType in (H_DCT, H_ADST, H_FLIPADST): return TX_CLASS_HORIZ
         return TX_CLASS_2D
 
+    def coef_store_check(self, entries, quant, txSz, PlaneTxType, eob):
+        """A transform block's entries of the RTL's coefficient store (coef_rd, K60-201), [(position, value)] in the
+        order popped, against this model's Quant: the non-zero coefficients in scan order, positions and values.
+        An entry whose value is 0 is a level that was not zero whose Golomb value wrapped to 0 in the 20-bit mask
+        (spec 5.11.39): it must lie in the scan below eob, in order, where Quant holds 0. Returns None or what
+        differs."""
+        scan = self.get_scan(txSz, PlaneTxType)
+        idx = {scan[i]: i for i in range(eob)}
+        exp = [(scan[i], quant[scan[i]]) for i in range(eob) if quant[scan[i]]]
+        got = [(p, v) for p, v in entries if v]
+        if got != exp:
+            d = next((i for i, (a, b) in enumerate(zip(got, exp)) if a != b), min(len(got), len(exp)))
+            return f"{len(got)} non-zero entries vs {len(exp)} in the model; first difference at entry {d}: rtl {got[d:d + 4]} model {exp[d:d + 4]}"
+        order = [idx.get(p, -1) for p, _ in entries]
+        if any(o < 0 for o in order) or any(a >= b for a, b in zip(order, order[1:])):
+            return f"entries out of scan order or outside the scan below eob {eob}: scan indices {order[:16]}"
+        return None
+
     def get_scan(self, txSz, PlaneTxType):
         if txSz == TX_16X64: return T.Default_Scan_16x32
         if txSz == TX_64X16: return T.Default_Scan_32x16

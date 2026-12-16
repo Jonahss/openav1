@@ -1,8 +1,8 @@
 // Tile syntax decoder top (intra frames): decode_tile( ) = superblock raster loop + decode_partition( )
 // quadtree (explicit stack) + blk_syntax per block, over a shared msac / cdf_store / symbol sequencers,
 // blk_ctx neighbour storage and coef_rd. Software feeds hdr_t and the tile bytes; the block and
-// transform-block records stream out (Quant of the current transform block through q_addr/q_data while
-// tx_done is held, until tx_ack).
+// transform-block records stream out (tx_done held until tx_ack), and the non-zero coefficients of the transform
+// blocks wait in coef_rd's coefficient store, popped in record order through cq_pop / cq_data.
 //
 // Palette blocks are held after their record (pal_hold) until blk_ack, so the colour index map can be read
 // through pm_* (pm_plane/pm_x/pm_y -> pm_idx, 1-cycle latency) before the next block overwrites it.
@@ -17,7 +17,8 @@ module tile_syntax
     parameter int MFL2R = 8,                 // log2 rows / columns of the motion field band (8x8 units; dec_top sizes the board's)
     parameter int MFL2C = 9,
     parameter int SPL2R = 9,                 // log2 rows / 16-column words of the segmentation map band
-    parameter int SPL2W = 6
+    parameter int SPL2W = 6,
+    parameter int CQ_DEPTH = 8192            // entries of the coefficient store (coef_rd)
 ) (
     input  logic              clk,
     input  logic              rst,
@@ -63,10 +64,11 @@ module tile_syntax
     input  logic              tx_ack,
     output logic              lr_done,
     output lr_rec_t           lr_rec,
-    input  logic [2:0]        q_slot_w,        // coef_rd slot for the next transform block (rec_fifo w_slot; 0 without a queue)
-    input  logic [2:0]        q_slot_r,
-    input  logic [9:0]        q_addr,
-    output logic signed [20:0] q_data,
+    // the coefficient store (coef_rd): a transform block's tx_rec.nnz entries, the blocks in record order
+    input  logic              cq_pop,          // take the oldest entry: on cq_data in the next clock
+    output logic [30:0]       cq_data,         // {position[9:0], value[20:0]}
+    output logic [$clog2(CQ_DEPTH):0] cq_count,   // entries held
+    output logic              cq_wait,         // a transform block waits for room in the store
     // palette colour map of the block held on pal_hold
     output logic              pal_hold,
     input  logic              blk_ack,
@@ -132,10 +134,10 @@ module tile_syntax
     // ------------------------------------------------------------------ coef_rd
     logic [4:0] cf_tx; logic cf_ptype, cf_start_a, cf_done_a, cf_all_zero, cf_start_b, cf_done_b;
     logic [3:0] cf_az_ctx, cf_tx_type; logic [1:0] cf_dcs_ctx; logic [10:0] cf_eob; logic [5:0] cf_cul; logic [1:0] cf_dccat;
-    logic cf_nonconf;
-    coef_rd u_coef (.clk, .rst, .cfg_tx(cf_tx), .cfg_ptype(cf_ptype), .start_a(cf_start_a), .az_ctx(cf_az_ctx), .done_a(cf_done_a), .all_zero(cf_all_zero),
+    logic cf_nonconf, cf_room; logic [10:0] cf_nnz;
+    coef_rd #(.CQ_DEPTH(CQ_DEPTH)) u_coef (.clk, .rst, .cfg_tx(cf_tx), .cfg_ptype(cf_ptype), .start_a(cf_start_a), .az_ctx(cf_az_ctx), .done_a(cf_done_a), .all_zero(cf_all_zero),
                     .start_b(cf_start_b), .tx_type(cf_tx_type), .dcs_ctx(cf_dcs_ctx), .done_b(cf_done_b), .eob_o(cf_eob), .cul_level(cf_cul), .dc_category(cf_dccat),
-                    .nonconformant(cf_nonconf), .w_slot(q_slot_w), .q_slot(q_slot_r), .q_addr, .q_data,
+                    .nonconformant(cf_nonconf), .nnz_o(cf_nnz), .flush(tile_start), .cq_room(cf_room), .cq_pop, .cq_data, .cq_count,
                     .sq_go(c_go), .sq_addr(c_addr), .sq_n(c_n), .sq_kind(c_kind), .sq_done(c_done), .sq_sym(c_sym));
 
     // ------------------------------------------------------------------ blk_ctx
@@ -195,10 +197,8 @@ module tile_syntax
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
     logic a_is_inter, l_is_inter, w_is_inter, w_vartx; logic [16*24*2-1:0] a_recs, l_recs; logic [159:0] w_txsz_col, w_txsz_row;
-    tx_rec_t b_tx;
-    always_comb begin tx_rec = b_tx; tx_rec.slot = q_slot_w; end
     blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
-                      .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec(b_tx), .tx_ack, .blk_ack, .pal_hold,
+                      .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
                       .sq_go(bq_go), .sq_addr(bq_addr), .sq_n(bq_n), .sq_kind(bq_kind), .sq_done(k_done), .sq_sym(k_sym),
@@ -206,7 +206,7 @@ module tile_syntax
                       .a_misize, .l_misize, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                       .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row, .ctx_wbusy,
                       .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we, .ctx_tbusy,
-                      .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_eob, .cf_cul, .cf_dccat,
+                      .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_eob, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
                       .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
                       .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col, .sp_row, .sp_wc, .sp_data);
 

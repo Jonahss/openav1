@@ -255,7 +255,8 @@ package syn_pkg;
         logic        seg_pred;                 // seg_id_predicted of the block (Above / LeftSegPredContext)
     } mv_ent_t;
 
-    // Per-transform-block record; Quant is read through coef_rd's port while tx_done is held.
+    // Per-transform-block record. The block's non-zero coefficients are nnz entries of its engine's coefficient store
+    // (coef_rd), pushed before the record is offered and popped by reconstruction in record order.
     typedef struct packed {
         logic [1:0]  plane;
         logic [PXW-1:0] x;                        // start pixel (plane units)
@@ -265,6 +266,6 @@ package syn_pkg;
         logic [10:0] eob;
         logic        skip;                     // block skip: no coefficients
         logic        lossless;
-        logic [2:0]  slot;                     // coefficient slot in coef_rd (rec_fifo)
+        logic [10:0] nnz;                      // the block's entries in the coefficient store (0..1024)
     } tx_rec_t;
 endpackage

@@ -3,16 +3,20 @@
 // Phase A (start_a): decodes all_zero with the caller-supplied context (all_zero_ctx needs the above/left
 //   level contexts and the residual block size, which live at block level).
 // Phase B (start_b, after the caller has read/derived PlaneTxType): eob, levels (with the coefficient
-//   context engine), signs, Golomb escapes. Produces Quant (readable through q_addr/q_data until the next
-//   start), eob, culLevel and dcCategory for the caller's context-array update.
+//   context engine), signs, Golomb escapes. Produces the block's non-zero coefficients of Quant (pushed into the
+//   coefficient store below), their count, eob, culLevel and dcCategory for the caller's context-array update.
 //
 // Storage: lev[1024] 4-bit saturated levels for the context neighbourhood reads (distributed RAM behind a valid bit
-// per coefficient), quant_mem[1024] 21-bit signed final coefficients (write-once, RAM) with an nz bitmask
-// so untouched positions read 0 without a clear pass.
+// per coefficient), the stack of the block's non-zero levels, and the coefficient store (K60-201): a first-in
+// first-out memory of CQ_DEPTH entries {position, value}, one per non-zero coefficient, written by the sign pass
+// in scan order and popped by reconstruction, the blocks in decode order. The caller starts phase B only while
+// cq_room says the store can take the block's largest possible count, so a push never waits.
 module coef_rd
   import cdf_map_pkg::*;
   import tx_tables_pkg::*;
-(
+#(
+    parameter int CQ_DEPTH = 8192            // entries of the coefficient store: a power of two, at least 1024 (one block)
+) (
     input  logic              clk,
     input  logic              rst,
     // block configuration (stable from start_a to the end of phase B)
@@ -32,11 +36,13 @@ module coef_rd
     output logic [5:0]        cul_level,
     output logic [1:0]        dc_category,
     output logic              nonconformant, // Golomb length overflow (sticky until next start)
-    // coefficient read port (registered, 1 cycle)
-    input  logic [2:0]        w_slot,       // coefficient slot this block's Quant is written to
-    input  logic [2:0]        q_slot,       // slot read through q_addr
-    input  logic [9:0]        q_addr,
-    output logic signed [20:0] q_data,
+    output logic [10:0]       nnz_o,         // the block's non-zero coefficients = its entries in the store (valid with done_b, until the next start_b)
+    // the coefficient store
+    input  logic              flush,         // tile start: the store is emptied
+    output logic              cq_room,       // the store has room for a block of cfg_tx's size (valid after start_a; see below)
+    input  logic              cq_pop,        // reconstruction takes the oldest entry: on cq_data in the next clock
+    output logic [30:0]       cq_data,       // {position[9:0] (row << log2 width + column, adjusted size), value[20:0] signed}
+    output logic [$clog2(CQ_DEPTH):0] cq_count,   // entries held
     // symbol sequencer master port
     output logic              sq_go,
     output logic [CDF_AW-1:0] sq_addr,
@@ -114,29 +120,11 @@ module coef_rd
     (* ram_style = "distributed" *) logic [3:0] lev [0:1023];
     logic [1023:0] lev_ok;
     function automatic logic [3:0] levv(input logic [9:0] a); levv = lev_ok[a] ? lev[a] : 4'd0; endfunction
-    // nz bitmap: per slot 32 rows of 32 coefficient flags. Row-valid flops (cleared with the slot) plus the row
-    // words in memory; a set takes its row word (read the clock before), merges the bit and writes it back in
-    // P_STORE; a read ANDs the row-valid bit with the word bit. (As 8 x 1024 flops with per-bit writes and a
-    // random read: 8k flops and 15.6k LUTs.)
-    logic [31:0] nz_row_ok [0:7];
-    // The words ({slot, row}) are in two memories with registered reads, written alike (sram_1r1w, K60-184; until
-    // then one distributed RAM read twice without a register, 8,192 flip-flops as a chip):
-    //   u_nzl  the read side: the row word of q_addr, with the row-valid bit and q_addr[4:0] registered beside it
-    //          and the bit picked behind the memory; q_nz is what the register behind the unregistered read held.
-    //          A read of the word being written in that clock takes the OLD word (COLLIDE = 1).
-    //   u_nzm  the set's own row word, read in the clock before the store (P_STORE, or the clock the sign arrives:
-    //          fin): pos and w_slot stand for a whole visit, a visit is at least two clocks and stores in its last,
-    //          so no write falls between that read and the merge (no bypass), and with no read in the clock of a
-    //          store this copy never reads and writes one word in a clock (COLLIDE = 0).
-    logic [31:0] nzl_q;
-    logic        q_ok;
-    logic [4:0]  q_bit;
-    logic        nz_we;
-    logic [7:0]  nz_waddr;
-    logic [31:0] nz_wdata, nz_wcur, nzm_q;
-    // quant_mem: block RAM, registered read; the non-zero mask is applied after the read register
-    logic signed [20:0] quant_mem [0:8*1024-1];
-    logic signed [20:0] q_raw; logic q_nz;
+    // the coefficient store's write side (the memory and its pointers are at the end of the module)
+    localparam int CQ_AW = $clog2(CQ_DEPTH);
+    logic            cq_we;
+    logic [30:0]     cq_wd;
+    logic [CQ_AW:0]  cq_wp, cq_rp, cq_free;
 
     // scan ROM (default zig-zag scans); Mrow/Mcol are arithmetic
     logic [SCAN_ROM_AW-1:0] scan_addr;
@@ -430,7 +418,6 @@ module coef_rd
         done_a <= 1'b0; done_b <= 1'b0;
         if (rst) begin
             st <= S_IDLE; nonconformant <= 1'b0;
-            for (int s = 0; s < 8; s++) nz_row_ok[s] <= '0;
         end else begin
             case (st)
                 S_IDLE: begin
@@ -440,7 +427,7 @@ module coef_rd
                     end else if (start_b) begin
                         st <= B_EOBPT;
                         lev_ok <= '0;
-                        nz_row_ok[w_slot] <= '0; cul <= 6'd0; dccat <= 2'd0; eob <= 11'd0;
+                        cul <= 6'd0; dccat <= 2'd0; eob <= 11'd0;
                     end
                 end
                 A_W: if (sq_done) begin
@@ -525,10 +512,8 @@ module coef_rd
                 S_DONE: begin done_b <= 1'b1; st <= S_IDLE; end
                 default: st <= S_IDLE;
             endcase
-            // the coefficient's store: in P_STORE, or in the clock its sign arrives (fin)
+            // the coefficient's store (the push itself: cq_we below): in P_STORE, or in the clock the sign arrives (fin)
             if ((st == P_STORE || fin) && lv != 4'd0) begin
-                quant_mem[{w_slot, pos}] <= sign_w ? -21'(val20) : 21'(val20);
-                nz_row_ok[w_slot][pos[9:5]] <= 1'b1;        // the word itself is written through nz_we below
                 cul <= cul_sum > 7'd63 ? 6'd63 : cul_sum[5:0];
                 if (pos == 10'd0) dccat <= sign_w ? 2'd1 : 2'd2;      // from the level before the 20-bit mask (spec 5.11.39): a golomb value of 2^20 wraps to 0 but keeps its category
             end
@@ -548,28 +533,44 @@ module coef_rd
     assign cul_level = cul;
     assign dc_category = dccat;
 
-    // nz row-word write port: mirrors the store's condition above
+    // ---------------------------------------------------------------- the coefficient store
+    // One push per stored coefficient (the condition of the store above; a stack entry's level is never 0, so the
+    // block's pushes are sp, the entries its level pass put on the stack: nnz_o). A value may still be 0: a Golomb
+    // value of 2^20 wraps to 0 in the 20-bit mask and keeps its entry, as it kept its non-zero flag.
+    // Pointers of CQ_AW + 1 bits; the memory has a registered read (sram_1r1w), addressed by the read pointer in the
+    // clock of cq_pop. A read and a write never meet at one address: that would be a pop of an empty store or a push
+    // into a full one (COLLIDE = 0; both are fatal in simulation).
+    // Room: cq_free is the free entries a clock late (a register, so the block level's start does not hang off the
+    // pointers' subtraction); late only makes it smaller than it is, unless a push fell in the clock before, and the
+    // last push of a block lies several clocks before the next block's start_a. cq_room compares it with the block's
+    // largest count, which is the adjusted size's area (1024, 512 for 16x64 / 64x16, w * h below): registered at
+    // start_a, so cq_room is the answer for this block from the clock after start_a on.
     always_comb begin
-        nz_wcur  = nzm_q;
-        nz_we    = !rst && (st == P_STORE || fin) && (lv != 4'd0);
-        nz_waddr = {w_slot, pos[9:5]};
-        nz_wdata = (nz_row_ok[w_slot][pos[9:5]] ? nz_wcur : 32'd0) | (32'd1 << pos[4:0]);
+        cq_we = !rst && (st == P_STORE || fin) && (lv != 4'd0);
+        cq_wd = {pos, sign_w ? -21'(val20) : 21'(val20)};
     end
-    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b1)) u_nzl (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(1'b1), .ra({q_slot, q_addr[9:5]}), .rd(nzl_q));
-    sram_1r1w #(.DW(32), .AW(8), .COLLIDE(1'b0)) u_nzm (.clk, .we(nz_we), .wa(nz_waddr), .wd(nz_wdata), .re(!(st == P_STORE || fin)), .ra(nz_waddr), .rd(nzm_q));
-`ifndef SYNTHESIS
-    // the word merged at the store was read at this address a clock before: w_slot must not move in a block
-    logic [7:0] nzm_ra_q;
+    sram_1r1w #(.DW(31), .AW(CQ_AW), .BLOCK(1'b1), .COLLIDE(1'b0)) u_cq (.clk, .we(cq_we), .wa(cq_wp[CQ_AW-1:0]), .wd(cq_wd),
+                                                                       .re(cq_pop), .ra(cq_rp[CQ_AW-1:0]), .rd(cq_data));
+    assign cq_count = cq_wp - cq_rp;
     always_ff @(posedge clk) begin
-        nzm_ra_q <= nz_waddr;
-        if (nz_we && nzm_ra_q != nz_waddr) $error("coef_rd %m: the nz word's address moved in the clock before the store (%0d to %0d)", nzm_ra_q, nz_waddr);
+        if (rst || flush) begin cq_wp <= '0; cq_rp <= '0; end
+        else begin
+            if (cq_we) cq_wp <= cq_wp + 1'b1;
+            if (cq_pop) cq_rp <= cq_rp + 1'b1;
+        end
+        cq_free <= (CQ_AW + 1)'(CQ_DEPTH) - cq_count;
+    end
+    assign cq_room = cq_free >= (CQ_AW + 1)'(area);
+    assign nnz_o = sp;
+`ifndef SYNTHESIS
+    initial if (CQ_DEPTH < 1024 || (1 << CQ_AW) != CQ_DEPTH) $fatal(1, "coef_rd: CQ_DEPTH %0d is not a power of two of at least 1024", CQ_DEPTH);
+    logic [10:0] cq_blk;                     // pushes of the block being decoded
+    always_ff @(posedge clk) if (!rst) begin
+        if (cq_we && cq_count == (CQ_AW + 1)'(CQ_DEPTH)) $fatal(1, "coef_rd %m: push into a full coefficient store");
+        if (cq_pop && cq_count == '0) $fatal(1, "coef_rd %m: pop from an empty coefficient store");
+        if (st == S_IDLE && start_b && !cq_room) $fatal(1, "coef_rd %m: phase B started without room in the coefficient store (%0d held)", cq_count);
+        if (st == S_IDLE && start_b) cq_blk <= 11'd0; else if (cq_we) cq_blk <= cq_blk + 11'd1;
+        if (st == S_DONE && cq_blk != sp) $fatal(1, "coef_rd %m: %0d pushes for a block of %0d non-zero coefficients", cq_blk, sp);
     end
 `endif
-    always_ff @(posedge clk) begin
-        q_raw <= quant_mem[{q_slot, q_addr}];
-        q_ok <= nz_row_ok[q_slot][q_addr[9:5]];
-        q_bit <= q_addr[4:0];
-    end
-    assign q_nz = q_ok & nzl_q[q_bit];
-    assign q_data = q_nz ? q_raw : 21'sd0;
 endmodule

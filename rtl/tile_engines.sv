@@ -25,7 +25,8 @@ module tile_engines
     parameter int MFL2R = 8,
     parameter int MFL2C = 8,
     parameter int SPL2R = 9,
-    parameter int SPL2W = 5
+    parameter int SPL2W = 5,
+    parameter int CQ_DEPTH = 8192             // entries of each engine's coefficient store (coef_rd)
 ) (
     input  logic              clk,
     input  logic              rst,
@@ -85,14 +86,12 @@ module tile_engines
     output logic [MIW-1:0]    nb_sb_r, nb_sb_c,
     input  logic              nb_sb_ack,
     output logic              ev_sb_early,
-    input  logic              tx_rel,         // reconstruction finished a transform block (to the current engine's queue)
-    output logic [3:0]        tx_inflight,
     input  logic              rc_busy,        // reconstruction busy: engines are switched only between blocks
     output logic [MIW-1:0]    rc_col_start, rc_col_end,   // tile column bounds of the engine feeding reconstruction (its is_inside / superblock clip)
     // reconstruction's reads into the current engine
-    input  logic [2:0]        q_slot_r,
-    input  logic [9:0]        q_addr,
-    output logic signed [20:0] q_data,
+    input  logic              cq_pop,         // the oldest entry of the current engine's coefficient store: on cq_data in the next clock
+    output logic [30:0]       cq_data,
+    output logic              cq_wait,        // the current engine holds a transform block for room in its coefficient store
     input  logic              pm_plane,
     input  logic [5:0]        pm_x, pm_y,
     output logic [2:0]        pm_idx,
@@ -116,8 +115,9 @@ module tile_engines
     blk_rec_t    e_blk_rec [TE];
     tx_rec_t     e_tx_rec [TE];
     lr_rec_t     e_lr_rec [TE];
-    logic [2:0]  e_slot_w [TE];
-    logic signed [20:0] e_q_data [TE];
+    logic [30:0] e_cq_data [TE];
+    logic [$clog2(CQ_DEPTH):0] e_cq_count [TE];
+    logic [TE-1:0] e_cq_pop, e_cq_wait;
     logic [2:0]  e_pm_idx [TE];
     logic [245:0] e_rb_data [TE];
     logic        e_start [TE];
@@ -127,8 +127,6 @@ module tile_engines
     logic [MIW-1:0] h_sb_r [TE], h_sb_c [TE];
     blk_rec_t    h_blk [TE];
     tx_rec_t     h_tx [TE];
-    logic [3:0]  h_infl [TE];
-    logic [TE-1:0] h_rel;
     logic [TE-1:0] h_pop;
     logic [TE-1:0] h_par, h_taken, h_nb_valid, h_nb_par, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
     logic [MIW-1:0] h_nb_sb_r [TE], h_nb_sb_c [TE];
@@ -181,7 +179,7 @@ module tile_engines
             end
         end
         assign e_start[e] = tile_start && mask[e];
-        tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W)) u_ts (
+        tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
             .in_data(in_data[e * 8 +: 8]), .in_valid(in_valid[e]), .in_ready(e_in_ready[e]), .in_eos(in_eos[e]),
             .def_we, .def_addr, .def_data, .rb_en(rb_en && (EW'(e) == rb_sel)), .rb_addr, .rb_data(e_rb_data[e]),
@@ -189,16 +187,14 @@ module tile_engines
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .unsupported(e_unsup[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
-            .q_slot_w(e_slot_w[e]), .q_slot_r, .q_addr, .q_data(e_q_data[e]),
+            .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
         rec_fifo u_q (.clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
                       .blk_info(e_blk_info[e]), .blk_rec(e_blk_rec[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
-                      .w_slot(e_slot_w[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_par(h_par[e]), .ev_taken(h_taken[e]),
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_par(h_nb_par[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
-                      .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]),
-                      .tx_rel(h_rel[e]), .tx_inflight(h_infl[e]));
+                      .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
     assign in_ready = e_in_ready;
     assign rb_data  = e_rb_data[rb_sel];
@@ -231,8 +227,8 @@ module tile_engines
     end
     logic pop_q;                                              // a pop last cycle: reconstruction's busy may follow it a cycle later
     always_ff @(posedge clk) pop_q <= !rst && ev_valid && ev_pop;
-    // (rec_fifo's tx_inflight counts the transform records still queued, the next row's included, so it must not gate
-    // the switch: reconstruction idle, and no pop last cycle, is what protects the coefficient slots being read)
+    // (reconstruction idle, and no pop last cycle: no transform block is in progress, so no block's entries are half
+    // popped from the current engine's coefficient store when the read port moves to another engine)
     assign advance = (TE > 1) && (new_row || (exhausted[cur] && !all_done)) && !rc_busy && !pop_q && found;
     // cur's next value (also the column bounds' register below)
     logic [EW-1:0]  cur_nx;
@@ -277,9 +273,9 @@ module tile_engines
         te_hb <= (rst || tile_start) ? 0 : te_hb + 1;
         if (rst || tile_done) te_active <= 1'b0; else if (tile_start) te_active <= 1'b1;
         if (te_active && te_hb[17:0] == 18'd0) begin
-            $fdisplay(te_fd, "t=%0t hb: cur %0d mask %b h_valid %b head kind %0d sb_r %0d sb_c %0d | cur_row %0d row_valid %0d new_row %0d exhausted %b done_lvl %b | rc_busy %0d infl %0d pop_q %0d found %0d nxt %0d wrap %0d advance %0d | ev_valid %0d ev_pop %0d e_busy %b in_ready %b in_valid %b",
+            $fdisplay(te_fd, "t=%0t hb: cur %0d mask %b h_valid %b head kind %0d sb_r %0d sb_c %0d | cur_row %0d row_valid %0d new_row %0d exhausted %b done_lvl %b | rc_busy %0d cq %0d pop_q %0d found %0d nxt %0d wrap %0d advance %0d | ev_valid %0d ev_pop %0d e_busy %b in_ready %b in_valid %b",
                       $time, cur, mask, h_valid, h_kind[cur], h_sb_r[cur], h_sb_c[cur], cur_row, row_valid, new_row, exhausted, done_lvl,
-                      rc_busy, h_infl[cur], pop_q, found, nxt, wrap, advance, ev_valid, ev_pop, e_busy, in_ready, in_valid);
+                      rc_busy, e_cq_count[cur], pop_q, found, nxt, wrap, advance, ev_valid, ev_pop, e_busy, in_ready, in_valid);
             $fflush(te_fd);
         end
     end
@@ -312,12 +308,11 @@ module tile_engines
     assign nb_sb_r = h_nb_sb_r[cur];
     assign nb_sb_c = h_nb_sb_c[cur];
     assign ev_sb_early = h_sb_early[cur];
-    assign tx_inflight = h_infl[cur];
     always_comb begin
         h_pop = '0; h_pop[cur] = ev_pop && ev_valid;
         h_nb_pop = '0; h_nb_pop[cur] = nb_pop && nb_valid;
         h_nb_sb_ack = '0; h_nb_sb_ack[cur] = nb_sb_ack && nb_sb;
-        h_rel = '0; h_rel[cur] = tx_rel;
+        e_cq_pop = '0; e_cq_pop[cur] = cq_pop;
         // a held palette block (its colour map lives in the syntax stage) is released once ITS engine's queue has
         // drained and reconstruction is idle (the pop's busy may follow a cycle later). dec_top's old engine-blind
         // "queue drained" (!ev_valid) also held while the head was a next-row superblock start kept back from
@@ -325,7 +320,8 @@ module tile_engines
         // map before the held block was painted (test7218 frame 10 / test8334 frame 3, column 0, 2026-10-28)
         for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && !h_valid[e] && !rc_busy && !pop_q;
     end
-    assign q_data   = e_q_data[cur];
+    assign cq_data  = e_cq_data[cur];
+    assign cq_wait  = e_cq_wait[cur];
     // The column bounds of the engine feeding reconstruction, registered from cur's next value (timing, K60-163,
     // 2026-12-03): cur (fan-out 194) -> the 4:1 select of hdr_e -> recon_top's is_inside -> fb_x -> u_rs wx_r was
     // 13 to 14 levels with a 4.1 ns wire, -0.055 ns in u200-sfp100-a2b2789 and 0.090 in sfp90. Equal to

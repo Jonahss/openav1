@@ -92,6 +92,9 @@ module blk_syntax
     output logic [1:0]  cf_dcs_ctx,
     input  logic        cf_done_b,
     input  logic [10:0] cf_eob,
+    input  logic [10:0] cf_nnz,               // the block's entries in the coefficient store
+    input  logic        cf_room,              // the store has room for a block of cf_tx's size (valid from the clock after cf_start_a)
+    output logic        cf_wait,              // a transform block waits for that room (S_TX_B)
     input  logic [5:0]  cf_cul,
     input  logic [1:0]  cf_dccat,
     // motion info memory (mv_mem): this block's entry out, neighbours in (for mv_stack)
@@ -154,10 +157,11 @@ module blk_syntax
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
 `ifndef SYNTHESIS
-    // the block waits for reconstruction (a transform record not yet taken, a palette block held): simulation
+    // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
+    // next transform block, a palette block held): simulation
     // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
     logic prof_wait;
-    assign prof_wait = (st == S_TX_EMIT) || (st == S_HOLD);
+    assign prof_wait = (st == S_TX_EMIT) || (st == S_TX_B) || (st == S_HOLD);
 `endif
 
     // ---------------------------------------------------------------- block registers
@@ -211,7 +215,8 @@ module blk_syntax
     logic [PXW-1:0] base_x, base_y, start_x, start_y, max_x, max_y;
     logic        sub_x, sub_y;
     logic [3:0]  p_txtype;
-    logic [10:0] t_eob;
+    logic [10:0] t_eob, t_nnz;
+    assign cf_wait = (st == S_TX_B);
     logic        all_zero;
     logic [4:0]  chunk_bs;
     // intra block copy
@@ -1670,7 +1675,7 @@ module blk_syntax
                 end
                 // ---- one transform block
                 S_RES_TX: begin
-                    all_zero <= 1'b1; p_txtype <= 4'd0; t_eob <= 11'd0;
+                    all_zero <= 1'b1; p_txtype <= 4'd0; t_eob <= 11'd0; t_nnz <= 11'd0;
                     if (start_x >= max_x || start_y >= max_y) st <= S_RES_NEXT;
                     else if (skip) st <= S_TX_EMIT;
                     else begin tx_req <= 1'b1; st <= S_TX_CTX_W; end
@@ -1685,24 +1690,29 @@ module blk_syntax
                         // compute_tx_type without a read: luma -> DCT_DCT; chroma -> Mode_To_Txfm[UVMode] if in set
                         if (lossless || tx_sqr_up(p_txsz) > 3'd3 || plane == 2'd0) p_txtype <= 4'd0;
                         else p_txtype <= tx_type_in_set_intra(cur_set, mode_to_txfm(uvmode)) ? mode_to_txfm(uvmode) : 4'd0;
-                        cf_start_b <= 1'b1; st <= S_TX_B_W;
+                        if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end else st <= S_TX_B;
                     end
                 end
                 S_TXTYPE: st <= S_TXTYPE_W;
                 S_TXTYPE_W: if (sq_done) begin
                     if (inter_any) p_txtype <= (cur_set_i == 2'd1) ? tx_type_inter_inv_set1(sq_sym) : (cur_set_i == 2'd2) ? tx_type_inter_inv_set2(sq_sym) : tx_type_inter_inv_set3(sq_sym[0]);
                     else p_txtype <= (cur_set == 2'd1) ? tx_type_intra_inv_set1(sq_sym[2:0]) : tx_type_intra_inv_set2(sq_sym[2:0]);
-                    cf_start_b <= 1'b1; st <= S_TX_B_W;
+                    if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end else st <= S_TX_B;
                 end
                 // ---- chroma inter transform type: the co-located luma leaf's type, if in the set (compute_tx_type)
                 S_TX_UVT: begin
                     if (uvt_hit) begin
                         p_txtype <= tx_type_in_set_inter(cur_set_i, leaf_tt[uvt_k[5:0]]) ? leaf_tt[uvt_k[5:0]] : 4'd0;
-                        cf_start_b <= 1'b1; st <= S_TX_B_W;
+                        if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end else st <= S_TX_B;
                     end else if (uvt_k + 7'd1 < n_leaves) uvt_k <= uvt_k + 7'd1;
-                    else begin p_txtype <= 4'd0; cf_start_b <= 1'b1; st <= S_TX_B_W; end
+                    else begin p_txtype <= 4'd0; if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end else st <= S_TX_B; end
                 end
-                S_TX_B_W: if (cf_done_b) begin t_eob <= cf_eob; st <= S_TX_UPD; end
+                // Phase B starts only when the engine's coefficient store has room for the block's largest possible count
+                // (K60-201: a push then never waits in the middle of the sign pass). With room, the states above start it
+                // themselves; without, the block waits here for reconstruction to pop (the wait counted as waiting on
+                // reconstruction: prof_wait, cf_wait).
+                S_TX_B: if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end
+                S_TX_B_W: if (cf_done_b) begin t_eob <= cf_eob; t_nnz <= cf_nnz; st <= S_TX_UPD; end
                 S_TX_UPD: begin
                     tx_we <= 1'b1; st <= S_TX_EMIT;
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
@@ -1712,7 +1722,7 @@ module blk_syntax
                         tx_done <= 1'b1;
                         tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
                         tx_rec.txtype <= p_txtype; tx_rec.eob <= t_eob; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
-                        tx_rec.slot <= 3'd0;                                   // filled in by tile_syntax (rec_fifo slot)
+                        tx_rec.nnz <= t_nnz;
                     end else if (tx_ack) begin
                         tx_done <= 1'b0; st <= S_RES_NEXT;
                     end

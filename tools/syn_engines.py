@@ -9,8 +9,8 @@ Per engine, the tile FSM's states partition the row's clocks:
   done      = T_IDLE + T_DONE (the engine has finished its tile, or not started);
   sb        = T_SB (a superblock start, including sb_hold: its band of the motion field / segment map not in);
   blk       = T_BLK_W (the block FSM runs a block), split by the block FSM's states into
-      emit  = S_TX_EMIT (a transform block's record offered, waiting for reconstruction's tx_ack: the engine waiting
-              for reconstruction),
+      emit  = S_TX_EMIT (a transform block's record offered, waiting for reconstruction's tx_ack) + S_TX_B (a
+              transform block waiting for room in the coefficient store): the engine waiting for reconstruction,
       hold  = S_HOLD (a palette block waiting for blk_ack),
       work  = every other block state (symbol decoding through msac, contexts, neighbour reads; the byte FIFO running
               dry would also show here, inside the symbol waits);
@@ -60,11 +60,11 @@ def main():
         tot = sum(tile.values()) or 1
         done = tile.get("T_IDLE", 0) + tile.get("T_DONE", 0); sb = tile.get("T_SB", 0); bw = tile.get("T_BLK_W", 0)
         tree = tot - done - sb - bw
-        emit = blk.get("S_TX_EMIT", 0); hold = blk.get("S_HOLD", 0)
+        emit = blk.get("S_TX_EMIT", 0) + blk.get("S_TX_B", 0); hold = blk.get("S_HOLD", 0)
         work = max(0, bw - emit - hold)
         busy = sb + tree + work
         pc = lambda v: f"{100 * v / tot:5.1f}%"
-        top = sorted(((k, v) for k, v in blk.items() if k not in ("S_IDLE", "S_TX_EMIT", "S_HOLD")), key=lambda kv: -kv[1])[:5]
+        top = sorted(((k, v) for k, v in blk.items() if k not in ("S_IDLE", "S_TX_EMIT", "S_TX_B", "S_HOLD")), key=lambda kv: -kv[1])[:5]
         print(f"{tag[-40:]:>40} {e:>3} {tot:>11,} {pc(done)} {pc(sb)} {pc(tree)} {pc(work):>8} {pc(emit)} {pc(hold)} {pc(busy)} "
               f"{busy / args.clock / 1000:>8.1f} | " + ", ".join(f"{k} {100 * v / tot:.1f}%" for k, v in top))
 

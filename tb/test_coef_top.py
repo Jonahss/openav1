@@ -4,10 +4,14 @@ For each trial ("tile"): random frame header (tb/obu_writer -> tb/obu_parser, as
 TileDecoder driven by a RecordingDecoder with biased random picks, and a sequence of random transform
 blocks decoded by dec.coeffs(). The recorded symbols are arithmetic-encoded into tile bytes and replayed
 through the RTL block by block: phase A (all_zero), the intra_tx_type symbol through the block-level
-sequencer port when the model read one, phase B; then eob / culLevel / dcCategory / every Quant entry are
-compared. CDF adaptation is exercised end to end since all blocks of a tile share one store.
+sequencer port when the model read one, phase B (started once cq_room says the coefficient store can take the
+block); then eob / culLevel / dcCategory / the non-zero count are compared. CDF adaptation is exercised end to end
+since all blocks of a tile share one store.
 
-While a block is decoded, Quant is also read in every clock beside the writes (reads_beside_writes, K60-184).
+Quant is compared through the coefficient store (K60-201): a consumer of its own (store_consumer) pops entries
+in bursts and pauses, beside the pushes of the blocks decoded after, and each block's entries (its nnz_o of them,
+in pop order) must be the model's non-zero coefficients in scan order, positions and values. coef_top's store is
+2048 entries, so the run wraps its pointers and meets a store without room (both asserted at the end).
 
 Env: COEF_TRIALS (default 6), COEF_BLOCKS (default 40), COEF_SEED (default 1).
 """
@@ -140,7 +144,7 @@ def gen_tile(rng, nblocks):
         segEob = 512 if txSz in (tm.TX_16X64, tm.TX_64X16) else min(1024, T.Tx_Width[txSz] * T.Tx_Height[txSz])
         blocks.append(dict(plane=plane, txSz=txSz, az_ctx=cap["az"], dcs_ctx=cap.get("dcs", 0),
                            tx_type=dec.PlaneTxType, ev0=n0, ev1=len(rec.events), eob=eob,
-                           quant=list(dec.Quant[:segEob]),
+                           quant=list(dec.Quant[:segEob]), dec=dec,
                            cul=dec.AboveLevelContext[plane][x4], dccat=dec.AboveDcContext[plane][x4]))
     data = me.encode_events(rec.events)
     return th, rec, idmap, blocks, data
@@ -193,59 +197,35 @@ async def monitor_syms(dut, log):
             pend = None
 
 
-async def reads_beside_writes(dut, ctl, rng):
-    """While a block's coefficients are decoded (ctl["on"]), read Quant through q_addr in every clock and compare
-    q_data a clock later with what the non-zero flags and the stored values were BEFORE that clock's own write
-    (K60-184: the flag words are in memories with registered reads). The addresses favour the position being
-    stored and the one read the clock before, in changing order, so that a read in the clock of the write, in the
-    clock after it, and two reads in a row of different bits of one word all occur (counted in ctl)."""
+async def store_consumer(dut, ctl, rng):
+    """Reconstruction's side of the coefficient store: pops whenever it likes (never from an empty store), every
+    clock for a while, at random, or not at all (until a block has waited for room a few clocks, or 20000 clocks),
+    and keeps the entries in pop order (ctl["got"]).
+    Counts the pops that fall in the clock of a push and the pushes into the last free block's worth."""
     c = dut.u_coef
-    words = {}          # nz row word by row, as written through the write port (slot 0: the unit test has one)
-    quant = {}
-    exp = None
-    last = 0
+    popping = False
+    mode, left = 0, 0
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
-        due, exp = exp, None
-        we = int(c.nz_we.value)
-        pos = int(c.pos.value)
-        row_ok = int(c.nz_row_ok[0].value)
-        wa, wd, v, sg = int(c.nz_waddr.value) & 31, int(c.nz_wdata.value), int(c.val20.value), int(c.sign_w.value)   # sign_w: the sign of the coefficient stored in this clock
+        if popping:
+            d = int(dut.cq_data.value)
+            ctl["got"].append((d >> 21, to_signed(d & 0x1FFFFF, 21)))
+        cnt = int(c.cq_count.value)
+        we = int(c.cq_we.value)
+        ctl["max_count"] = max(ctl["max_count"], cnt)
+        ctl["pushes"] += we
         await Timer(1, "ns")
-        if ctl["on"]:
-            # the address the coming clock edge takes, with this clock's write (if any) not yet in the shadows
-            r = rng.random()
-            if r < 0.45:
-                a = pos
-            elif r < 0.7:
-                a = (pos & ~31) | rng.randrange(32)
-            elif r < 0.85:
-                a = last
-            else:
-                a = rng.randrange(1024)
-            dut.q_addr.value = a
-            ok = (row_ok >> (a >> 5)) & 1
-            bit = (words.get(a >> 5, 0) >> (a & 31)) & 1
-            exp = (a, quant.get(a, 0) if (ok and bit) else 0, "same clock as its write" if (we and a == pos) else "")
-            if we and a == pos:
-                ctl["same_clock"] += 1
-            if ctl.get("wrote") == a:
-                ctl["clock_after"] += 1
-            if a != last and (a >> 5) == (last >> 5):
-                ctl["same_word_other_bit"] += 1
-            last = a
-        ctl["wrote"] = pos if we else None
-        if we:
-            words[wa] = wd
-            quant[pos] = ((-v) & 0x1FFFFF) if sg else v
-        if due is not None:
-            # the read of the clock before, looked at once this clock's address is on q_addr (as a user's register
-            # behind q_data sees it: the answer must not depend on the address that follows)
-            await Timer(1, "ns")
-            got = int(dut.q_data.value)
-            assert got == due[1], f"reads beside writes: q_data {got:#x} a clock after q_addr {due[0]}, expected {due[1]:#x} ({due[2]})"
-            ctl["checked"] += 1
+        if left == 0:
+            mode = rng.choice([0, 0, 1, 2])
+            left = rng.randrange(1, 400) if mode != 2 else 20000
+        if mode == 2 and (ctl["waiting"] or ctl["drain"]):
+            left = min(left, 30)
+        left -= 1
+        popping = cnt > 0 and (mode == 0 or (mode == 1 and rng.random() < 0.5))
+        dut.cq_pop.value = 1 if popping else 0
+        if popping and we:
+            ctl["pop_beside_push"] += 1
 
 
 def model_syms(rec, idmap, lo, hi):
@@ -267,15 +247,27 @@ async def coef_vs_model(dut):
     nblocks = int(os.environ.get("COEF_BLOCKS", "40"))
     rng = random.Random(int(os.environ.get("COEF_SEED", "1")))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("in_valid", "in_eos", "init", "cdf_update_en", "def_we", "cdf_init", "start_a", "start_b", "tb_go", "q_addr"):
+    for s in ("in_valid", "in_eos", "init", "cdf_update_en", "def_we", "cdf_init", "start_a", "start_b", "tb_go", "cq_pop"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = dict(blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
-    rbw = dict(on=False, checked=0, same_clock=0, clock_after=0, same_word_other_bit=0)
-    cocotb.start_soon(reads_beside_writes(dut, rbw, random.Random(184)))   # its own generator: the blocks stay the ones they were
+    cq = dict(got=[], pushes=0, pop_beside_push=0, max_count=0, room_waits=0, checked=0, waiting=False, drain=False)
+    cocotb.start_soon(store_consumer(dut, cq, random.Random(201)))   # its own generator: the blocks stay the ones they were
+    owed = []                                              # blocks whose entries are not all popped yet: (tag, nnz, block)
+    taken = 0                                              # entries of cq["got"] already compared
+
+    def settle():
+        nonlocal taken
+        while owed and len(cq["got"]) - taken >= owed[0][1]:
+            tag_, n_, b_ = owed.pop(0)
+            ent = cq["got"][taken:taken + n_]
+            taken += n_
+            err = b_["dec"].coef_store_check(ent, b_["quant"], b_["txSz"], b_["tx_type"], b_["eob"])
+            assert err is None, f"{tag_}: coefficient store: {err}"
+            cq["checked"] += n_
     for t in range(trials):
         th, rec, idmap, blocks, data = gen_tile(rng, nblocks)
         stats["syms"] += len(rec.events)
@@ -338,13 +330,21 @@ async def coef_vs_model(dut):
             assert meta[k][0].startswith("eob_pt"), f"{tag}: unexpected symbol order {meta[k][0]}"
             dut.tx_type.value = b["tx_type"]
             dut.dcs_ctx.value = b["dcs_ctx"]
+            waited = 0
+            cq["waiting"] = True
+            while not int(dut.cq_room.value):              # as the block level does (blk_syntax S_TX_B)
+                await RisingEdge(dut.clk)
+                await Timer(1, "ns")
+                waited += 1
+                assert waited < 100000, f"{tag}: no room in the coefficient store after {waited} clocks"
+            cq["waiting"] = False
+            cq["room_waits"] += 1 if waited else 0
             dut.start_b.value = 1
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             dut.start_b.value = 0
-            rbw["on"] = True
             await wait_pulse(dut, dut.done_b, tag + " done_b")
-            rbw["on"] = False
+            nnz = int(dut.nnz_o.value)
             eob = int(dut.eob_o.value)
             cul = int(dut.cul_level.value)
             dcc = int(dut.dc_category.value)
@@ -357,17 +357,13 @@ async def coef_vs_model(dut):
                 hdr_msgs.append(f"culLevel {cul} vs {b['cul']}")
             if dcc != b["dccat"]:
                 hdr_msgs.append(f"dcCategory {dcc} vs {b['dccat']}")
-            # read Quant
             q = b["quant"]
-            got = []
-            for p in range(len(q)):
-                dut.q_addr.value = p
-                await RisingEdge(dut.clk)
-                await ReadOnly()
-                got.append(to_signed(int(dut.q_data.value), 21))
-                await Timer(1, "ns")
-            bad = [(p, got[p], q[p]) for p in range(len(q)) if got[p] != q[p]]
-            if bad or hdr_msgs:
+            n_model = sum(1 for v in q if v)
+            if nnz < n_model:                              # more only by a Golomb value that wrapped to 0 (coef_store_check)
+                hdr_msgs.append(f"non-zero count {nnz} vs {n_model}")
+            owed.append((tag, nnz, b))
+            settle()
+            if hdr_msgs:
                 names = [m[0] for m in meta[k:k + 40]]
                 if symlog:
                     ms = model_syms(rec, idmap, b["ev0"], b["ev1"])
@@ -377,12 +373,25 @@ async def coef_vs_model(dut):
                     dut._log.info("RTL symbols (addr, n=N-1, kind, sym):")
                     for i, x in enumerate(symlog[-len(ms) - 4:]):
                         dut._log.info(f"  r{i}: {x}")
-                raise AssertionError(f"{tag}: {'; '.join(hdr_msgs)}; {len(bad)} Quant mismatches (pos, rtl, model), first {bad[:8]}; "
+                raise AssertionError(f"{tag}: {'; '.join(hdr_msgs)}; "
                                      f"model nonzero {[(p, v) for p, v in enumerate(q) if v][:12]}; symbols {names}")
             stats["coefs"] += sum(1 for v in q if v)
         # let the byte feeder finish (eos)
         await ClockCycles(dut.clk, 4)
-    for k in ("same_clock", "clock_after", "same_word_other_bit"):
-        assert rbw[k] > 0, f"reads beside writes: no read of kind {k}"
-    dut._log.info(f"OK: {stats}; reads beside writes: {rbw['checked']} checked, {rbw['same_clock']} in the clock of the write, "
-                  f"{rbw['clock_after']} in the clock after, {rbw['same_word_other_bit']} of another bit of the word read before")
+    cq["drain"] = True
+    for _ in range(20000):                                 # the consumer drains what is left
+        settle()
+        if not owed:
+            break
+        await RisingEdge(dut.clk)
+    assert not owed, f"coefficient store: {len(owed)} blocks never popped whole (first {owed[0][0]}, {len(cq['got']) - taken} entries waiting)"
+    await ClockCycles(dut.clk, 4)
+    assert len(cq["got"]) == taken and int(dut.u_coef.cq_count.value) == 0, \
+        f"coefficient store: {len(cq['got']) - taken} entries beyond the blocks' counts, {int(dut.u_coef.cq_count.value)} left"
+    depth = 1 << (len(dut.u_coef.cq_count) - 1)
+    assert cq["pop_beside_push"] > 0, "coefficient store: no pop in the clock of a push"
+    if trials * nblocks >= 240:                            # the default run and longer ones
+        assert cq["pushes"] > depth, f"coefficient store: {cq['pushes']} pushes do not wrap its {depth} entries"
+        assert cq["room_waits"] > 0, "coefficient store: no block waited for room"
+    dut._log.info(f"OK: {stats}; coefficient store ({depth} entries): {cq['pushes']} pushes, {cq['checked']} entries compared, "
+                  f"{cq['pop_beside_push']} pops in the clock of a push, most held {cq['max_count']}, {cq['room_waits']} blocks waited for room")

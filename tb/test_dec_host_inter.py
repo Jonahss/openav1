@@ -149,14 +149,14 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
 # The ILA probe set of the ila-u200 debug build (fpga/u200/pre_opt_ila.tcl): hierarchical name under dec_host -> how to read it.
 # Struct columns (ev_tx / t) are the tx_rec_t fields (TT.TX_FIELDS); the ILA exports them as <bus>[<field>].
 ILA_PROBES = [
-    "start", "u_dec/ev_kind", "u_dec/ev_pop", "u_dec/ev_sb_c", "u_dec/ev_sb_r", "u_dec/ev_tx", "u_dec/ev_blk", "u_dec/ev_valid", "u_dec/tx_inflight",
+    "start", "u_dec/ev_kind", "u_dec/ev_pop", "u_dec/ev_sb_c", "u_dec/ev_sb_r", "u_dec/ev_tx", "u_dec/ev_blk", "u_dec/ev_valid",
     "u_dec/u_rc/a_valid", "u_dec/u_rc/aadd_x_r", "u_dec/u_rc/aadd_y_r", "u_dec/u_rc/add_r", "u_dec/u_rc/ci", "u_dec/u_rc/cj",
     "u_dec/u_rc/dq_ci2", "u_dec/u_rc/dq_cj2", "u_dec/u_rc/dq_out", "u_dec/u_rc/dq_v2", "u_dec/u_rc/fb4_q", "u_dec/u_rc/itx_addr",
     "u_dec/u_rc/itx_clr", "u_dec/u_rc/itx_data", "u_dec/u_rc/itx_done", "u_dec/u_rc/itx_start", "u_dec/u_rc/itx_we", "u_dec/u_rc/p_valid",
     "u_dec/u_rc/pci", "u_dec/u_rc/pcj", "u_dec/u_rc/q_valid", "u_dec/u_rc/res_addr", "u_dec/u_rc/res_data4", "u_dec/u_rc/rs",
-    "u_dec/u_rc/sd_k", "u_dec/u_rc/sd_valid", "u_dec/u_rc/sk", "u_dec/u_rc/t",
+    "u_dec/u_rc/dq_n", "u_dec/u_rc/sd_valid", "u_dec/u_rc/t",
     "u_dec/u_ts/u_coef/c", "u_dec/u_ts/u_coef/cul", "u_dec/u_ts/u_coef/eob", "u_dec/u_ts/u_coef/glen", "u_dec/u_ts/u_coef/gx",
-    "u_dec/u_ts/u_coef/level", "u_dec/u_ts/u_coef/nz_we", "u_dec/u_ts/u_coef/pos", "u_dec/u_ts/u_coef/q_nz", "u_dec/u_ts/u_coef/q_raw",
+    "u_dec/u_ts/u_coef/level", "u_dec/u_ts/u_coef/cq_we", "u_dec/u_ts/u_coef/pos", "u_dec/u_ts/u_coef/cq_count",
     "u_dec/u_ts/u_coef/sign", "u_dec/u_ts/u_coef/st",
 ]
 ILA_STRUCTS = {"u_dec/ev_tx": TT.TX_FIELDS, "u_dec/u_rc/t": TT.TX_FIELDS, "u_dec/ev_blk": TT.BLK_FIELDS}   # struct -> fields (twin-only columns are fine: the diff skips them)

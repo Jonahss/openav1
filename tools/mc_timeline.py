@@ -198,7 +198,7 @@ def waits(cols, cyc, v):
 def show(cols, cyc, v, lo, hi, names):
     X = per_clock(cols, cyc, v)
     t0 = first_accept(X)
-    names = names or [n for n in ("bst", "rs", "pq_n", "hst", "vst", "ev_valid", "ev_kind", "nb_valid", "ready0", "ready1", "q_count", "tx_inflight") if n in X]
+    names = names or [n for n in ("bst", "rs", "pq_n", "hst", "vst", "ev_valid", "ev_kind", "nb_valid", "ready0", "ready1", "q_count", "cq_count") if n in X]
     pulses = [n for n in ("blk_take", "mc_start", "mc_done", "rf_done", "blk_info", "tx_ack") if n in X]
     last = None
     for t in range(max(0, t0 + lo), min(len(X["bst"]), t0 + hi + 1)):
