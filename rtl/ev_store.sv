@@ -100,5 +100,20 @@ module ev_store
         if (push && ev_count == (EAW + 1)'(EVQ_DEPTH)) $fatal(1, "ev_store %m: push into a full event memory");
         if (blk_info && br_count == (BAW + 1)'(BRQ_DEPTH)) $fatal(1, "ev_store %m: block record into a full block memory");
     end
+    // What tx_ack's reservation rests on, checked in every clock whatever the fill (the three checks above see a
+    // violation only when a memory is nearly full): between two transform records, and before the first after a
+    // flush, an engine pushes at most one superblock start and one block record. blk_syntax gives every block at
+    // least one transform record (the luma transform block at the block's origin, which is inside the frame; a
+    // skipped block's records carry nnz 0), and tile_syntax starts a block in every superblock it starts.
+    logic seen_sb, seen_blk;
+    always_ff @(posedge clk) begin
+        if (rst || flush || tx_ack) begin seen_sb <= 1'b0; seen_blk <= 1'b0; end
+        else begin
+            if (sb_start) seen_sb <= 1'b1;
+            if (blk_info) seen_blk <= 1'b1;
+            if (sb_start && seen_sb) $fatal(1, "ev_store %m: two superblock starts with no transform record between");
+            if (blk_info && seen_blk) $fatal(1, "ev_store %m: two block records with no transform record between");
+        end
+    end
 `endif
 endmodule
