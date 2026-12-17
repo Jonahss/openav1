@@ -19,24 +19,25 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main b75c15e, image u200-bcc90-b75c15e, Nangate45; read 2026-12-15)
+## Where it stands (next 13cd8b1, image u200-bdc90-13cd8b1, Nangate45; read 2026-12-17)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 803 | 402 | 282 | 234 | 3.58 M clocks | 12.89 M |
-| taras-YGehldC-PA needs, MHz | 428 | 258 | 224 | 218 | 3.53 M | 7.16 M |
+| 4thTTlsnjFo needs, MHz | 619 | 260 | 184 | 179 | 2.88 M clocks | 9.67 M |
+| taras-YGehldC-PA needs, MHz | 412 | 238 | 197 | 193 | 3.17 M | 6.57 M |
 
-(`docs/checkpoints/chip.csv`, row b75c15e; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, 7654384, read 919 / 460 / 323 / 259 and 433 / 267 / 239 / 233, mean frames 3.95 M and 3.73 M, worst
-15.10 M and 7.44 M: between the two are the sign pass over non-zero coefficients (K60-195) and transform blocks
-without coefficients taking no coefficient slot (K60-198), measured together.)
+(`docs/checkpoints/chip.csv`, row 13cd8b1; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, b75c15e, read 803 / 402 / 282 / 234 and 428 / 258 / 224 / 218, mean frames 3.58 M and 3.53 M, worst
+12.89 M and 7.16 M: between the two are the coefficient store as a FIFO of non-zeros with dequant over non-zeros only
+(K60-201) and the deep event and block-record store that lets a tile engine run ahead of reconstruction (K60-202),
+measured together. taras is now the clip that sets the need at k = 4.)
 
-- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, 2.703 ns, unchanged
-  from 7654384); 244 endpoints miss 400 MHz. Margin at k = 4: **1.313** (1.147 on 7654384).
+- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, unchanged
+  from b75c15e); 251 endpoints miss 400 MHz. Margin at k = 4: **1.874** (1.313 on b75c15e).
 - After layout: not measured for the whole decoder. Blocks placed with timing in mind keep 0.95 to 1.09 of their
   period (K60-185, `docs/chip-layout.md`); its estimate for the decoder is 270 to 370 MHz. With 30 % to spare that
-  asks for a need of **208 to 285 MHz**: 4thTT's 282 and taras's 224 are inside only towards the upper end.
-- Size: 10.71 M NAND2 equivalents of logic, 533 thousand flip-flops, 270.4 Mbit of SRAM. By block
+  asks for a need of **208 to 285 MHz**: taras's 197 and 4thTT's 184 are now below the whole range.
+- Size: 10.69 M NAND2 equivalents of logic, 532 thousand flip-flops, 273.9 Mbit of SRAM. By block, on b75c15e
   (`tools/chip_figures.py ~/chip/decoder-nangate45-b75c15e --depth 3`): reconstruction 4.06 M (the inverse
   transform alone 1.81 M), the filter chain 3.71 M, four tile engines 1.93 M and 48 Mbit, frame memories 0.58 M
   and 113 Mbit.
