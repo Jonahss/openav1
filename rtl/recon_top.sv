@@ -243,7 +243,7 @@ module recon_top
     // it (K60-107; before, three such blocks waited up to 530 clocks for a gap and held the filter ~300 more).
     logic        tx_nowr;                                    // the transform event at the head is one of those
     logic        tx_quiet;                                   // the transform FSM is on one
-    assign tx_nowr = (bq[ev_par].is_inter || bq[ev_par].intrabc) && (ev_tx.skip || (ev_tx.eob == 11'd0));
+    assign tx_nowr = (bq[ev_par].is_inter || bq[ev_par].intrabc) && (ev_tx.skip || (ev_tx.nnz == 11'd0));
     // Block-ahead MC step 2 (2026-11-08): the block FSM leaves a block once its last run has STARTED; the block is ready
     // for its transform events when every run of its parity has finished (mc_filt done, counted per parity through the
     // run record) and the blend pipelines have drained. An intra block (or a block copy / inter-intra, which read the
@@ -2111,7 +2111,7 @@ module recon_top
                 end else if (ii_req) begin
                     tx_quiet <= 1'b0;
                     // inter-intra: the intra prediction of the plane block through the edge / ipred flow
-                    t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, eob: 11'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
+                    t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
                     ii_run <= 1'b1; rs <= R_SETUP;
                 end
                 R_SETUP: begin

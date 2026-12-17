@@ -263,7 +263,6 @@ package syn_pkg;
         logic [PXW-1:0] y;
         logic [4:0]  txsz;
         logic [3:0]  txtype;
-        logic [10:0] eob;
         logic        skip;                     // block skip: no coefficients
         logic        lossless;
         logic [10:0] nnz;                      // the block's entries in the coefficient store (0..1024)

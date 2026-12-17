@@ -26,7 +26,9 @@ module tile_engines
     parameter int MFL2C = 8,
     parameter int SPL2R = 9,
     parameter int SPL2W = 5,
-    parameter int CQ_DEPTH = 8192             // entries of each engine's coefficient store (coef_rd)
+    parameter int CQ_DEPTH = 16384,           // entries of each engine's coefficient store (coef_rd)
+    parameter int EVQ_DEPTH = 4096,           // events of each engine's deep store (ev_store)
+    parameter int BRQ_DEPTH = 512             // block records of each engine's deep store
 ) (
     input  logic              clk,
     input  logic              rst,
@@ -121,6 +123,15 @@ module tile_engines
     logic [2:0]  e_pm_idx [TE];
     logic [245:0] e_rb_data [TE];
     logic        e_start [TE];
+    // each engine's deep store (ev_store) and what it offers its queue
+    logic [TE-1:0] s_valid, s_ready, s_any;
+    logic [1:0]  s_kind [TE];
+    logic [MIW-1:0] s_sb_r [TE], s_sb_c [TE];
+    blk_rec_t    s_blk [TE];
+    tx_rec_t     s_tx [TE];
+    logic [$clog2(EVQ_DEPTH):0] s_ev_count [TE];
+    logic [$clog2(BRQ_DEPTH):0] s_br_count [TE];
+    logic [TE-1:0] q_any;                                     // the engine has an event not yet consumed (store or queue)
     // queue heads
     logic [TE-1:0] h_valid;
     logic [1:0]  h_kind [TE];
@@ -189,8 +200,14 @@ module tile_engines
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
-        rec_fifo u_q (.clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
+        ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_es (
+                      .clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
                       .blk_info(e_blk_info[e]), .blk_rec(e_blk_rec[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
+                      .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk(s_blk[e]), .out_tx(s_tx[e]),
+                      .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]));
+        assign q_any[e] = h_valid[e] || s_any[e];
+        rec_fifo u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
+                      .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_par(h_par[e]), .ev_taken(h_taken[e]),
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_par(h_nb_par[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
@@ -202,7 +219,7 @@ module tile_engines
     // ---------------------------------------------------------------- the arbiter: raster order per superblock row
     logic [EW-1:0]  cur;                                      // the engine whose queue feeds reconstruction
     logic [TE-1:0]  done_lvl;                                 // engine finished its tile (its queue may still hold events)
-    logic [TE-1:0]  exhausted;                                // finished and drained
+    logic [TE-1:0]  exhausted;                                // finished and drained (its store and its queue)
     logic           row_valid;
     logic [MIW-1:0] cur_row;                                  // superblock row (in MI rows, superblock aligned) being reconstructed
     logic [4:0]     sb_shift;
@@ -210,7 +227,7 @@ module tile_engines
     logic [EW-1:0]  nxt;
     logic           wrap;
     assign sb_shift = hdr.sb128 ? 5'd5 : 5'd4;
-    assign exhausted = done_lvl & ~h_valid;
+    assign exhausted = done_lvl & ~q_any;
     assign all_done = &(exhausted | ~mask);
     // the head of the current queue: a superblock start for a later row ends this engine's share of the row
     assign new_row = h_valid[cur] && (h_kind[cur] == 2'd2) && row_valid && ((h_sb_r[cur] >> sb_shift) != (cur_row >> sb_shift));
@@ -259,12 +276,24 @@ module tile_engines
 `ifndef SYNTHESIS
     // the arbiter's trace, flushed line by line into te_trace.txt (stdout is lost when a run is killed)
     int te_fd;
+    int ph_clk [TE], ev_max [TE], br_max [TE], cq_max [TE];
     initial te_fd = $fopen("te_trace.txt", "w");
     always_ff @(posedge clk) begin
         if (tile_start) begin $fdisplay(te_fd, "t=%0t tile_start mask %b hdr rows %0d..%0d cols %0d..%0d | engine cols %0d..%0d / %0d..%0d", $time, mask, hdr.mi_row_start, hdr.mi_row_end, hdr.mi_col_start, hdr.mi_col_end, col_start[0 +: MIW], col_end[0 +: MIW], col_start[(TE > 1 ? MIW : 0) +: MIW], col_end[(TE > 1 ? MIW : 0) +: MIW]); $fflush(te_fd); end
         if (advance) begin $fdisplay(te_fd, "t=%0t advance cur %0d -> %0d wrap %0d (new_row %0d exhausted %b h_valid %b done_lvl %b)", $time, cur, nxt, wrap, new_row, exhausted, h_valid, done_lvl); $fflush(te_fd); end
         for (int e = 0; e < TE; e++) if (e_done[e]) begin $fdisplay(te_fd, "t=%0t engine %0d done (queue valid %0d)", $time, e, h_valid[e]); $fflush(te_fd); end
         if (tile_done) begin $fdisplay(te_fd, "t=%0t tile_done", $time); $fflush(te_fd); end
+        // clocks each engine stood on a palette block (pal_hold) in this tile row, and its stores' largest fill
+        for (int e = 0; e < TE; e++) begin
+            if (tile_start) begin ph_clk[e] <= 0; ev_max[e] <= 0; br_max[e] <= 0; cq_max[e] <= 0; end
+            else begin
+                if (e_pal_hold[e]) ph_clk[e] <= ph_clk[e] + 1;
+                if (int'(s_ev_count[e]) > ev_max[e]) ev_max[e] <= int'(s_ev_count[e]);
+                if (int'(s_br_count[e]) > br_max[e]) br_max[e] <= int'(s_br_count[e]);
+                if (int'(e_cq_count[e]) > cq_max[e]) cq_max[e] <= int'(e_cq_count[e]);
+            end
+            if (tile_done) begin $fdisplay(te_fd, "t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d block records %0d coefficients %0d", $time, e, ph_clk[e], ev_max[e], br_max[e], cq_max[e]); $fflush(te_fd); end
+        end
         if (ev_valid && ev_pop && ev_kind == 2'd2) begin $fdisplay(te_fd, "t=%0t pop SB row %0d col %0d from engine %0d", $time, ev_sb_r, ev_sb_c, cur); $fflush(te_fd); end
     end
     // heartbeat every 2^18 cycles while a tile row is in progress: the arbiter's view, for a twin that stalls silently
@@ -285,8 +314,8 @@ module tile_engines
     for (genvar e = 0; e < TE; e++) begin : g_ehb
         always_ff @(posedge clk)
             if (te_active && te_hb[17:0] == 18'd0) begin
-                $fdisplay(te_fd, "t=%0t e%0d: ts_st %0d blk_st %0d q_count %0d busy %0d in_ready %0d in_valid %0d in_eos %0d done %0d pal_hold %0d",
-                          $time, e, g_e[e].u_ts.st, g_e[e].u_ts.u_blk.st, g_e[e].u_q.count, e_busy[e], e_in_ready[e], in_valid[e], in_eos[e], e_done[e], e_pal_hold[e]);
+                $fdisplay(te_fd, "t=%0t e%0d: ts_st %0d blk_st %0d q_count %0d store %0d ev %0d blk busy %0d in_ready %0d in_valid %0d in_eos %0d done %0d pal_hold %0d",
+                          $time, e, g_e[e].u_ts.st, g_e[e].u_ts.u_blk.st, g_e[e].u_q.count, s_ev_count[e], s_br_count[e], e_busy[e], e_in_ready[e], in_valid[e], in_eos[e], e_done[e], e_pal_hold[e]);
                 $fflush(te_fd);
             end
     end
@@ -313,12 +342,12 @@ module tile_engines
         h_nb_pop = '0; h_nb_pop[cur] = nb_pop && nb_valid;
         h_nb_sb_ack = '0; h_nb_sb_ack[cur] = nb_sb_ack && nb_sb;
         e_cq_pop = '0; e_cq_pop[cur] = cq_pop;
-        // a held palette block (its colour map lives in the syntax stage) is released once ITS engine's queue has
-        // drained and reconstruction is idle (the pop's busy may follow a cycle later). dec_top's old engine-blind
+        // a held palette block (its colour map lives in the syntax stage) is released once ITS engine's store and
+        // queue have drained and reconstruction is idle (the pop's busy may follow a cycle later). dec_top's old engine-blind
         // "queue drained" (!ev_valid) also held while the head was a next-row superblock start kept back from
         // reconstruction (new_row): the ack then let the engine decode on, and its next palette block overwrote the
         // map before the held block was painted (test7218 frame 10 / test8334 frame 3, column 0, 2026-10-28)
-        for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && !h_valid[e] && !rc_busy && !pop_q;
+        for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && !q_any[e] && !rc_busy && !pop_q;
     end
     assign cq_data  = e_cq_data[cur];
     assign cq_wait  = e_cq_wait[cur];

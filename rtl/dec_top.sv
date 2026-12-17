@@ -25,7 +25,10 @@ module dec_top
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
     parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
     parameter int PK10 = 0,                  // 1: the reference fetches read packed 10-bit pictures too (recon_top PK10, docs/packed-ref.md, K60-164)
-    parameter int RCH2 = 0                   // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
+    parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
+    parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
+    parameter int EVQ_DEPTH = 4096,          // per tile engine: events of the deep store (ev_store, K60-202)
+    parameter int BRQ_DEPTH = 512            // per tile engine: block records of the deep store
 ) (
     input  logic              clk,
     input  logic              clk2x,             // 2x clk, phase-aligned (FRAME_URAM = 1 only; tie low otherwise)
@@ -297,7 +300,7 @@ module dec_top
     assign sp_wwc_i   = ld_sp_we ? ld_sp_wwc : sp_wwc;
     assign sp_wdata_i = ld_sp_we ? ld_sp_wdata : sp_wdata;
     tile_engines #(.TE(TE), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
-                   .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6)) u_ts (
+                   .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we != 7'd0 ? pj_wy8 : mf_wy8), .mf_wx8(pj_we != 7'd0 ? pj_wx8 : mf_wx8),
@@ -308,8 +311,8 @@ module dec_top
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
                    .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack);
-    // event queue (inside tile_engines, one per engine): the syntax decoder runs ahead of reconstruction; a palette
-    // block is released (blk_ack, per engine inside tile_engines) only once its engine's queue has drained and
+    // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
+    // reconstruction; a palette block is released (blk_ack, per engine inside tile_engines) only once its engine's store and queue have drained and
     // reconstruction is idle, because its colour map lives in the syntax stage
     logic ev_valid_rc;                              // ev_valid as the reconstruction stage sees it (held by the window)
     logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;

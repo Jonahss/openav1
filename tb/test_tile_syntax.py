@@ -92,7 +92,7 @@ BLK_FIELDS = [
     ("skip_mode", 1), ("ref0", 4), ("ref1", 4), ("mv1_row", 18), ("mv1_col", 18), ("motion_mode", 2), ("compound_type", 3),
     ("interintra", 1), ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1),
     ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 408)]
-TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("eob", 11), ("skip", 1), ("lossless", 1), ("nnz", 11)]
+TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("skip", 1), ("lossless", 1), ("nnz", 11)]
 LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2), ("wiener", 42), ("sgr_set", 4), ("xqd", 16)]
 
 
@@ -719,7 +719,7 @@ async def collect(dut, dec, tag0, stats):
                     got = unpack(TX_FIELDS, int(dut.tx_rec.value))
                     assert tx_i < len(dec.tx_recs), f"{tag0}: RTL produced extra tx block {got}"
                     m = dec.tx_recs[tx_i]
-                    exp = dict(plane=m["plane"], x=m["x"], y=m["y"], txsz=m["txsz"], txtype=m["txtype"], eob=m["eob"], skip=m["skip"], lossless=m["lossless"])
+                    exp = dict(plane=m["plane"], x=m["x"], y=m["y"], txsz=m["txsz"], txtype=m["txtype"], skip=m["skip"], lossless=m["lossless"])
                     bad = {k: (got[k], exp[k]) for k in exp if got[k] != exp[k]}
                     if bad:
                         br_ = unpack(BLK_FIELDS, int(dut.blk_rec.value))

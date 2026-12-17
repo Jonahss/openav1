@@ -231,7 +231,7 @@ async def win_trace(dut, rc, spec):
         q = dut.u_dec.u_ts.g_e[0].u_q                    # the event queue of engine 0 (rec_fifo)
     except Exception:
         q = None
-    qn = ["sb_start", "blk_info", "tx_ack", "ev_valid", "ev_kind", "ev_pop", "ev_par", "ev_taken", "nb_valid", "nb_par", "nb_at_head",
+    qn = ["in_valid", "in_kind", "in_ready", "ev_valid", "ev_kind", "ev_pop", "ev_par", "ev_taken", "nb_valid", "nb_par", "nb_at_head",
           "nb_pop", "count", "nb_idx", "nb_q_valid", "flush", "rst"]
     qs = [(n, getattr(q, n)) for n in qn] if q is not None else []
     def snap():

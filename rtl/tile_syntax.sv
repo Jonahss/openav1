@@ -18,7 +18,7 @@ module tile_syntax
     parameter int MFL2C = 9,
     parameter int SPL2R = 9,                 // log2 rows / 16-column words of the segmentation map band
     parameter int SPL2W = 6,
-    parameter int CQ_DEPTH = 8192            // entries of the coefficient store (coef_rd)
+    parameter int CQ_DEPTH = 16384           // entries of the coefficient store (coef_rd)
 ) (
     input  logic              clk,
     input  logic              rst,
@@ -206,7 +206,7 @@ module tile_syntax
                       .a_misize, .l_misize, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                       .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row, .ctx_wbusy,
                       .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we, .ctx_tbusy,
-                      .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_eob, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
+                      .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
                       .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
                       .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col, .sp_row, .sp_wc, .sp_data);
 
@@ -362,6 +362,13 @@ module tile_syntax
     assign tile_busy = (st != T_IDLE);
     assign unsupported = b_unsup | cf_nonconf;   // a Golomb prefix past the limit (coef_rd) is a malformed stream: say so, do not decode on (2026-10-30 audit)
     assign sb_start_o = sb_start; assign sb_r_o = sb_r; assign sb_c_o = sb_c;
+`ifndef SYNTHESIS
+    // The transform record carries the block's non-zero count and no eob (K60-202): reconstruction's "no coefficients"
+    // is nnz == 0 where it was eob == 0. The two are the same thing (the coefficient at eob - 1 is non-zero by its
+    // coding); checked on every block.
+    always_ff @(posedge clk)
+        if (!rst && cf_done_b && ((cf_eob == 11'd0) != (cf_nnz == 11'd0))) $fatal(1, "tile_syntax %m: eob %0d with %0d non-zero coefficients", cf_eob, cf_nnz);
+`endif
     assign p_r = top.r; assign p_c = top.c; assign p_bs = top.bs;
 
     always_ff @(posedge clk) begin

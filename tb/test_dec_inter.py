@@ -111,10 +111,10 @@ async def mc_timeline(dut, rc, path):
     (2026-11-21: totals said 'ring full half the frame', a four times deeper ring changed nothing)."""
     rf, mc = rc.g_inter.u_rf, rc.g_inter.u_mc
     e0 = (dut.u_dec if hasattr(dut, "u_dec") else dut).u_ts.g_e[0]        # dec_host (the card form) wraps dec_top
-    q = e0.u_q
+    q = e0.u_q; es = e0.u_es                                           # the event window (rec_fifo) and the deep store before it
     sig = [rc.bst, rc.rs, rc.pq_n, rc.rf_req_valid, rf.ast, rf.wr_busy, rf.rows_alloc, rf.rows_ready, rc.g_inter.mc_buf_busy, mc.hst, mc.vst, mc.pend,
            mc.alive, mc.f_stall, mc.f_empty, rc.run_v, rc.rec_held, rc.out_drained, rc.mc_start, rc.rf_done, rc.mc_done, rc.blk_take,
-           rc.ev_valid, rc.ev_kind, rc.nb_valid, rc.blk_ready_q[0], rc.blk_ready_q[1], q.count, e0.u_ts.u_coef.cq_count, q.tx_done, q.tx_ack, q.blk_info]
+           rc.ev_valid, rc.ev_kind, rc.nb_valid, rc.blk_ready_q[0], rc.blk_ready_q[1], q.count, e0.u_ts.u_coef.cq_count, es.tx_done, es.tx_ack, es.blk_info]
     cols = list(MC_TL)
     if hasattr(rc.g_inter, "u_lb"):
         lb = rc.g_inter.u_lb
@@ -233,7 +233,7 @@ async def dec_inter_vs_model(dut):
                 if int(dut.tx_done.value) and int(dut.tx_ack.value):
                     t = TT.unpack(TT.TX_FIELDS, int(dut.tx_rec.value))
                     if (pl_sel is None or t["plane"] == pl_sel) and (ymax is None or t["y"] < ymax):
-                        dut._log.info(f"TX pl{t['plane']} at ({t['x']},{t['y']}) txsz {t['txsz']} txtype {t['txtype']} eob {t['eob']} "
+                        dut._log.info(f"TX pl{t['plane']} at ({t['x']},{t['y']}) txsz {t['txsz']} txtype {t['txtype']} nnz {t['nnz']} "
                                       f"skip {t['skip']} lossless {t['lossless']} nnz {t['nnz']}")
         cocotb.start_soon(tx_trace())
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())

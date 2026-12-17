@@ -1,9 +1,8 @@
-// Event queue between the tile syntax decoder and the reconstruction stage, so the syntax side runs ahead
-// instead of stalling on every transform block. Events, in decode order: superblock start (7.11 BlockDecoded
-// clear, cdef_idx clear), block record, transform block record. A transform block's non-zero coefficients are in
-// its engine's coefficient store (coef_rd, K60-201), pushed before the record is offered here and popped by
-// reconstruction when it takes the record; the room in that store is the block level's business (blk_syntax
-// S_TX_B), so a record is accepted whenever the queue has room.
+// The window of events reconstruction works in: the oldest DEPTH events of a tile engine, fed from the engine's
+// deep store (ev_store, K60-202) one a clock while there is room. Events, in decode order: superblock start (7.11
+// BlockDecoded clear, cdef_idx clear), block record, transform block record. A transform block's non-zero
+// coefficients are in its engine's coefficient store (coef_rd, K60-201), pushed before the record was offered to
+// the store and popped by reconstruction when it takes the record.
 //
 // Early block take (2026-11-09): reconstruction's block FSM may take the next block record before the transform
 // events ahead of it are consumed (they wait for that block's prediction to land, which kept the next block behind
@@ -19,14 +18,13 @@ module rec_fifo
     input  logic        clk,
     input  logic        rst,
     input  logic        flush,                // tile start
-    // producers (tile_syntax): at most one push per cycle
-    input  logic        sb_start,
-    input  logic [MIW-1:0] sb_r, sb_c,
-    input  logic        blk_info,
-    input  blk_rec_t    blk_rec,
-    input  logic        tx_done,
-    input  tx_rec_t     tx_rec,
-    output logic        tx_ack,
+    // producer (ev_store): its oldest event, taken when in_valid && in_ready
+    input  logic        in_valid,
+    input  logic [1:0]  in_kind,              // 0 transform block, 1 block record, 2 superblock start
+    input  logic [MIW-1:0] in_sb_r, in_sb_c,
+    input  blk_rec_t    in_blk,
+    input  tx_rec_t     in_tx,
+    output logic        in_ready,
     // consumer (recon_top): head of the queue
     output logic        ev_valid,
     output logic [1:0]  ev_kind,              // 0 transform block, 1 block record, 2 superblock start
@@ -74,9 +72,9 @@ module rec_fifo
     logic [AW:0]   count;
     logic          push;
     logic [1:0]    push_kind;
-    assign tx_ack = tx_done && (count < (AW + 1)'(DEPTH - 2));
-    assign push = sb_start || blk_info || tx_ack;
-    assign push_kind = sb_start ? 2'd2 : blk_info ? 2'd1 : 2'd0;
+    assign in_ready = (count != (AW + 1)'(DEPTH));
+    assign push = in_valid && in_ready;
+    assign push_kind = in_kind;
     assign ev_valid = (count != '0);
     assign ev_kind = kind_q[rd];
     assign ev_blk = blk_rec_t'(blk_q[rd]);
@@ -154,8 +152,8 @@ module rec_fifo
     assign nb_par = par_q[nb_idx];
     assign nb_at_head = nb_valid && (nb_idx == rd);
     // the queue memories in their own processes (one write port each, no reset: the RAM template)
-    always_ff @(posedge clk) if (push && push_kind == 2'd1 && !(rst || flush)) blk_q[wr] <= BW'(blk_rec);
-    always_ff @(posedge clk) if (push && push_kind == 2'd0 && !(rst || flush)) tx_q[wr] <= TXW'(tx_rec);
+    always_ff @(posedge clk) if (push && push_kind == 2'd1 && !(rst || flush)) blk_q[wr] <= BW'(in_blk);
+    always_ff @(posedge clk) if (push && push_kind == 2'd0 && !(rst || flush)) tx_q[wr] <= TXW'(in_tx);
     assign ev_sb_r = sbr_q[rd];
     assign ev_sb_c = sbc_q[rd];
     always_ff @(posedge clk) begin
@@ -165,8 +163,8 @@ module rec_fifo
             if (push) begin
                 kind_q[wr] <= push_kind;
                 if (push_kind == 2'd2) begin
-                    sbr_q[wr] <= sb_r; sbc_q[wr] <= sb_c; sbdone_q[wr] <= 1'b0;
-                    srow_q[wr] <= last_sbv && (sb_r == last_sbr); last_sbr <= sb_r; last_sbv <= 1'b1;
+                    sbr_q[wr] <= in_sb_r; sbc_q[wr] <= in_sb_c; sbdone_q[wr] <= 1'b0;
+                    srow_q[wr] <= last_sbv && (in_sb_r == last_sbr); last_sbr <= in_sb_r; last_sbv <= 1'b1;
                 end
                 if (push_kind == 2'd1) begin ppar <= !ppar; par_q[wr] <= !ppar; taken_q[wr] <= 1'b0; end
                 else par_q[wr] <= ppar;

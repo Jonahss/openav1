@@ -180,13 +180,13 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
                 rtl_pal[(got["r"], got["c"])] = ([(got["col_y"] >> (12 * k)) & 0xFFF for k in range(got["pal_y"])],
                                                  [(got["col_u"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])],
                                                  [(got["col_v"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])])
-        if int(dut.tx_done.value) and int(dut.u_ts.g_e[0].u_q.tx_ack.value):   # engine 0's event queue (tile_engines since the tiles merge)
+        if int(dut.tx_done.value) and int(dut.u_ts.g_e[0].u_es.tx_ack.value):   # engine 0's deep store (tile_engines since the tiles merge)
             txb += 1
             idle = 0
             if os.environ.get("TS_PERF"):                  # transform size x type histogram (what the profile's ITX_W state ran)
                 tr = TT.unpack(TT.TX_FIELDS, int(dut.tx_rec.value))
                 h = stats.setdefault("tx_hist", {})
-                k = (tr["plane"] != 0, tr["txsz"], tr["txtype"], bool(tr["skip"]) or tr["eob"] == 0)
+                k = (tr["plane"] != 0, tr["txsz"], tr["txtype"], bool(tr["skip"]) or tr["nnz"] == 0)
                 h[k] = h.get(k, 0) + 1
             if debug:
                 bb = TT.unpack(TT.BLK_FIELDS, int(dut.u_rc.b.value))

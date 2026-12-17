@@ -91,7 +91,6 @@ module blk_syntax
     output logic [3:0]  cf_tx_type,
     output logic [1:0]  cf_dcs_ctx,
     input  logic        cf_done_b,
-    input  logic [10:0] cf_eob,
     input  logic [10:0] cf_nnz,               // the block's entries in the coefficient store
     input  logic        cf_room,              // the store has room for a block of cf_tx's size (valid from the clock after cf_start_a)
     output logic        cf_wait,              // a transform block waits for that room (S_TX_B)
@@ -215,7 +214,7 @@ module blk_syntax
     logic [PXW-1:0] base_x, base_y, start_x, start_y, max_x, max_y;
     logic        sub_x, sub_y;
     logic [3:0]  p_txtype;
-    logic [10:0] t_eob, t_nnz;
+    logic [10:0] t_nnz;
     assign cf_wait = (st == S_TX_B);
     logic        all_zero;
     logic [4:0]  chunk_bs;
@@ -1675,7 +1674,7 @@ module blk_syntax
                 end
                 // ---- one transform block
                 S_RES_TX: begin
-                    all_zero <= 1'b1; p_txtype <= 4'd0; t_eob <= 11'd0; t_nnz <= 11'd0;
+                    all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
                     if (start_x >= max_x || start_y >= max_y) st <= S_RES_NEXT;
                     else if (skip) st <= S_TX_EMIT;
                     else begin tx_req <= 1'b1; st <= S_TX_CTX_W; end
@@ -1712,7 +1711,7 @@ module blk_syntax
                 // themselves; without, the block waits here for reconstruction to pop (the wait counted as waiting on
                 // reconstruction: prof_wait, cf_wait).
                 S_TX_B: if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end
-                S_TX_B_W: if (cf_done_b) begin t_eob <= cf_eob; t_nnz <= cf_nnz; st <= S_TX_UPD; end
+                S_TX_B_W: if (cf_done_b) begin t_nnz <= cf_nnz; st <= S_TX_UPD; end
                 S_TX_UPD: begin
                     tx_we <= 1'b1; st <= S_TX_EMIT;
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
@@ -1721,7 +1720,7 @@ module blk_syntax
                     if (!tx_done) begin
                         tx_done <= 1'b1;
                         tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
-                        tx_rec.txtype <= p_txtype; tx_rec.eob <= t_eob; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
+                        tx_rec.txtype <= p_txtype; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
                         tx_rec.nnz <= t_nnz;
                     end else if (tx_ack) begin
                         tx_done <= 1'b0; st <= S_RES_NEXT;

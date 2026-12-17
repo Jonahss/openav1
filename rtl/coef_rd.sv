@@ -15,7 +15,7 @@ module coef_rd
   import cdf_map_pkg::*;
   import tx_tables_pkg::*;
 #(
-    parameter int CQ_DEPTH = 8192            // entries of the coefficient store: a power of two, at least 1024 (one block)
+    parameter int CQ_DEPTH = 16384           // entries of the coefficient store: a power of two, at least 1024 (one block)
 ) (
     input  logic              clk,
     input  logic              rst,
