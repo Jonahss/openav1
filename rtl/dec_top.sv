@@ -186,6 +186,7 @@ module dec_top
     output logic              h_ok                 // the host read sampled at the last edge was served (the UltraRAM shares a slot)
 );
     logic ts_done, tx_ack, pm_plane;
+    logic tile_row;     // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     logic cq_pop, cq_wait; logic [30:0] cq_data; logic [5:0] pm_x, pm_y; logic [2:0] pm_idx;
     logic ts_unsup;                                 // tile_syntax's; the window build adds its own limits below
     // Window builds narrow the per-4x4 stores to the rows in play: motion info 32 rows (the MV stack looks one
@@ -531,7 +532,8 @@ module dec_top
                     (m_rf_axi_arvalid && !m_rf_axi_arready) || (m_rf2_axi_arvalid && !m_rf2_axi_arready),   // 62: reference fetch's read address waits for the memory (RCH2: on either channel)
                     m_axi_rvalid && m_axi_rready,                    // 61: the loaders' read beats (8 bytes each; reference fetch's 64-byte beats: PERF_SEL 64 + .., M_rf_beats)
                     m_axi_arvalid && !m_axi_arready,                 // 60: the loaders' read address waits for the memory
-                    tile_busy,                                       // 59: clocks of the tile rows
+                    tile_row,                                        // 59: clocks of the tile rows, to tile_done (the engines' tile_busy ends
+                                                                     //     while reconstruction still takes events from their stores: BUG-57)
                     hold_fc,                                         // 58: the chain held by fb2's ring (the flush behind)
                     ev_valid && fs_hold,                             // 57: held by the frame-state sideband writer
                     hold_rs,                                         // 56: held by the chain's row store
@@ -697,15 +699,15 @@ module dec_top
     logic done_pend;
     always_ff @(posedge clk) begin
         tile_done <= 1'b0;
-        if (rst) begin done_pend <= 1'b0; tile_done_lvl <= 1'b0; perf_syn_stall <= 32'd0; perf_rec_idle <= 32'd0; end
+        if (rst) begin done_pend <= 1'b0; tile_done_lvl <= 1'b0; tile_row <= 1'b0; perf_syn_stall <= 32'd0; perf_rec_idle <= 32'd0; end
         else begin
-            if (tile_start) begin tile_done_lvl <= 1'b0; perf_syn_stall <= 32'd0; perf_rec_idle <= 32'd0; end
+            if (tile_start) begin tile_done_lvl <= 1'b0; tile_row <= 1'b1; perf_syn_stall <= 32'd0; perf_rec_idle <= 32'd0; end
             else begin
                 if ((tx_done && !tx_ack) || cq_wait) perf_syn_stall <= perf_syn_stall + 32'd1;   // queue full, or no room in the coefficient store
                 if (tile_busy && !ev_valid && !rc_busy) perf_rec_idle <= perf_rec_idle + 32'd1;   // nothing queued
             end
             if (ts_done) done_pend <= 1'b1;
-            if ((done_pend || ts_done) && !rc_busy && !ev_valid) begin done_pend <= 1'b0; tile_done <= 1'b1; tile_done_lvl <= 1'b1; end
+            if ((done_pend || ts_done) && !rc_busy && !ev_valid) begin done_pend <= 1'b0; tile_done <= 1'b1; tile_done_lvl <= 1'b1; tile_row <= 1'b0; end
         end
     end
     // ---- decode-progress trace for tools/vis_render.py: +vis=<file> (docs/vis-trace.md). Simulation only. ----
