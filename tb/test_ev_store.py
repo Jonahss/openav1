@@ -133,3 +133,4 @@ async def ev_store_fill_wrap(dut):
         miss.append("neither memory was full with a transform record waiting")
     if miss:
         raise AssertionError("the stimulus did not reach: " + "; ".join(miss))
+    dut._log.info(f"OK: {{'evq': {EVQ}, 'brq': {BRQ}, 'seed': {seed}, 'pushes': {ev['pushes']}, 'takes': {ev['takes']}, 'ev_full': {ev['ev_full']}, 'br_full': {ev['br_full']}}}")   # the nightly counts a bench by its OK line
