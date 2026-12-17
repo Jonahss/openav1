@@ -276,23 +276,35 @@ module tile_engines
 `ifndef SYNTHESIS
     // the arbiter's trace, flushed line by line into te_trace.txt (stdout is lost when a run is killed)
     int te_fd;
-    int ph_clk [TE], ev_max [TE], br_max [TE], cq_max [TE];
+    int ph_clk [TE], ev_max [TE], br_max [TE], cq_max [TE], ev_full [TE], br_full [TE], tx_wait [TE];
+    logic te_stats;                                           // +te_stats: the tile-row lines on stdout too
+    initial te_stats = $test$plusargs("te_stats") != 0;
     initial te_fd = $fopen("te_trace.txt", "w");
     always_ff @(posedge clk) begin
         if (tile_start) begin $fdisplay(te_fd, "t=%0t tile_start mask %b hdr rows %0d..%0d cols %0d..%0d | engine cols %0d..%0d / %0d..%0d", $time, mask, hdr.mi_row_start, hdr.mi_row_end, hdr.mi_col_start, hdr.mi_col_end, col_start[0 +: MIW], col_end[0 +: MIW], col_start[(TE > 1 ? MIW : 0) +: MIW], col_end[(TE > 1 ? MIW : 0) +: MIW]); $fflush(te_fd); end
         if (advance) begin $fdisplay(te_fd, "t=%0t advance cur %0d -> %0d wrap %0d (new_row %0d exhausted %b h_valid %b done_lvl %b)", $time, cur, nxt, wrap, new_row, exhausted, h_valid, done_lvl); $fflush(te_fd); end
         for (int e = 0; e < TE; e++) if (e_done[e]) begin $fdisplay(te_fd, "t=%0t engine %0d done (queue valid %0d)", $time, e, h_valid[e]); $fflush(te_fd); end
         if (tile_done) begin $fdisplay(te_fd, "t=%0t tile_done", $time); $fflush(te_fd); end
-        // clocks each engine stood on a palette block (pal_hold) in this tile row, and its stores' largest fill
+        // per engine and tile row: clocks on a palette block (pal_hold), each store's largest fill and depth, clocks
+        // the event / block-record memory was full, clocks a transform record waited for the deep store
         for (int e = 0; e < TE; e++) begin
-            if (tile_start) begin ph_clk[e] <= 0; ev_max[e] <= 0; br_max[e] <= 0; cq_max[e] <= 0; end
+            if (tile_start) begin ph_clk[e] <= 0; ev_max[e] <= 0; br_max[e] <= 0; cq_max[e] <= 0; ev_full[e] <= 0; br_full[e] <= 0; tx_wait[e] <= 0; end
             else begin
                 if (e_pal_hold[e]) ph_clk[e] <= ph_clk[e] + 1;
                 if (int'(s_ev_count[e]) > ev_max[e]) ev_max[e] <= int'(s_ev_count[e]);
                 if (int'(s_br_count[e]) > br_max[e]) br_max[e] <= int'(s_br_count[e]);
                 if (int'(e_cq_count[e]) > cq_max[e]) cq_max[e] <= int'(e_cq_count[e]);
+                if (int'(s_ev_count[e]) == EVQ_DEPTH) ev_full[e] <= ev_full[e] + 1;
+                if (int'(s_br_count[e]) == BRQ_DEPTH) br_full[e] <= br_full[e] + 1;
+                if (e_tx_done[e] && !e_tx_ack[e]) tx_wait[e] <= tx_wait[e] + 1;
             end
-            if (tile_done) begin $fdisplay(te_fd, "t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d block records %0d coefficients %0d", $time, e, ph_clk[e], ev_max[e], br_max[e], cq_max[e]); $fflush(te_fd); end
+            if (tile_done) begin
+                string l;
+                l = $sformatf("t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d of %0d, block records %0d of %0d, coefficients %0d of %0d; clocks full: events %0d, block records %0d; transform record waiting for the store %0d clocks",
+                              $time, e, ph_clk[e], ev_max[e], EVQ_DEPTH, br_max[e], BRQ_DEPTH, cq_max[e], CQ_DEPTH, ev_full[e], br_full[e], tx_wait[e]);
+                $fdisplay(te_fd, "%s", l); $fflush(te_fd);
+                if (te_stats && mask[e]) $display("[te] %s", l);
+            end
         end
         if (ev_valid && ev_pop && ev_kind == 2'd2) begin $fdisplay(te_fd, "t=%0t pop SB row %0d col %0d from engine %0d", $time, ev_sb_r, ev_sb_c, cur); $fflush(te_fd); end
     end
