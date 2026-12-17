@@ -51,13 +51,14 @@ Per engine, three first-in first-out memories written by the syntax side and rea
 
 | memory | entry | depth | bits |
 |---|---|---:|---:|
-| events: kind + transform record (with the block's non-zero count in place of the slot number) | about 67 bit | 4,096 | 274 k |
-| block records (`blk_rec_t`) | 1,454 bit | 512 | 744 k |
+| events: kind + transform record (with the block's non-zero count in place of the slot number) | 56 bit | 4,096 | 229 k |
+| block records (`blk_rec_t`) | 638 bit | 512 | 327 k |
 | non-zero coefficients: position in the block, value | 10 + 21 bit | 16,384 | 508 k |
 
-About 1.5 Mbit an engine, 6 Mbit for four, against 48 Mbit of engine memory today (K60-39); the 8 positional slots
-(172 kbit an engine) and their non-zero bitmap go. The block records are half of it: docs/block-record.md's union of
-the exclusive fields is the way to shrink that memory, as its own step.
+As built (K60-202, the chip flow's memory list at e1969c6): 1,063,936 bits an engine, 4.3 Mbit for four, against
+48 Mbit of engine memory today (K60-39); the 8 positional slots (172 kbit an engine) and their non-zero bitmap go.
+An earlier version of this table gave the block record as 1,454 bits: that was its width before the union of the
+exclusive fields (docs/block-record.md, commit 5e4978b, K60-146), which had already made it 638.
 
 What makes this fit the RTL as it is:
 
