@@ -50,9 +50,9 @@ for kv in $FEAT; do
   GSYN="$GSYN -g $kv"; GPAR="$GPAR --param $kv"
 done
 echo "standing options: $GOPTS -> decoder parameters: ${FEAT:-none}" >> $L
-# SB128 and the part of the image (fpga/u200/build.tcl sets both for every image; read, not copied)
-GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); GPART=$(sed -nE "s/^set part ([a-z0-9-]+)$/\1/p" fpga/u200/build.tcl | head -1)
-[ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 / part from fpga/u200/build.tcl" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
+# SB128 and the part of the image (fpga/u200/build.tcl sets sb128 for every image, cards.txt names the U200's part; read, not copied)
+GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); GPART=$(fpga/u200/card.sh u200 field part)   # the card's line of fpga/u200/cards.txt (build.tcl has had no 'set part' since 2baaac9, AV1-9)
+[ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 from fpga/u200/build.tcl or the part from fpga/u200/cards.txt" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
 BLD=$($BIN/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
