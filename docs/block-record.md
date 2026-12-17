@@ -1,14 +1,21 @@
 # The block record `blk_rec_t`: where its bits go, and a union of the exclusive fields (design note, K60-146)
 
-Status: a note only (Ossipago run 18, worker A, 2026-12-01). Nothing here is built: `syn_pkg.sv` and its readers in
-`recon_top.sv` are not changed, because recon_top is being reworked (K60-139). Line numbers are of branch `sf-swA`
-(base `5237f04`).
+Status: **built** (5e4978b, 2026-12-02, "syn_pkg: the block record's four exclusive field groups in one 408-bit
+shared space, 1,454 -> 638 bits"). `$bits(blk_rec_t)` is **638** at `MIW` = 13: the palette colours, the chroma unit
+motion, the OBMC neighbours and the warp sums are the views of one packed union `rec_sh_t` (`blk_rec_t.sh`,
+`syn_pkg.sv`). Read on 2026-12-17 in the chip flow's memory lists: the event window's `blk_q` is 32 x 638
+(`rec_fifo`), the deep store's block memory 512 x 638 = 326,656 bits an engine (`ev_store` `u_br`, K60-202).
+
+The rest of this note is the design note as written on 2026-12-01 (Ossipago run 18, worker A), before the union:
+its counts, its 1,454 and its line numbers (branch `sf-swA`, base `5237f04`) describe the record as it was then
+and are the reasoning for the change, not the present state.
 
 ## What the record is and what it costs
 
 One record per block, written by the syntax engine (`blk_syntax`) when the block's syntax is complete, carried through
 the engine's event queue (`rec_fifo`) and the engine arbiter (`tile_engines`) to reconstruction (`recon_top`) and to the
-frame-state writer (`frame_state_w`). `$bits(blk_rec_t)` = 1,454 at `MIW` = 13 (`syn_pkg.sv:146-208`).
+frame-state writer (`frame_state_w`). Before the union `$bits(blk_rec_t)` was 1,454 at `MIW` = 13 (`syn_pkg.sv:146-208`
+of that base); it is 638 now.
 
 Copies of it on the standing image `u200-k4bx80-3a22c6e` (TE 4), as read on 2026-12-01:
 
