@@ -218,6 +218,10 @@ module recon_top
         R_FIN, R_MIW
     } rst_t;
     rst_t rs;
+    // the residual FSM (K60-206): the block's dequantisation and inverse transform, beside the prediction states of rs
+    typedef enum logic [2:0] {X_IDLE, X_CLR, X_DQ, X_DQ_LAST, X_DQ_LAST2, X_START, X_W, X_RDY} xst_t;
+    xst_t xs;
+    logic xs_pal;                                          // a palette block: its colour map read comes first (R_PAL)
     logic sb_start, blk_take;
     logic ii_run;                                            // the transform FSM runs an inter-intra intra prediction
     // ================================================================ block state (latched on blk_info)
@@ -1548,6 +1552,7 @@ module recon_top
         max_y = PXW'(((PXW'(hdr.mi_rows) << 2) >> sub_y) - PXW'(1));
         base_x = PXW'((PXW'(bt.c) >> sub_x) << 2); base_y = PXW'((PXW'(bt.r) >> sub_y) << 2);
         is_pal = !ii_run && ((t.plane == 2'd0) ? (bt.pal_y != 4'd0) : (bt.pal_uv != 4'd0));
+        xs_pal = !(bt.intrabc || bt.is_inter) && is_pal;
         is_cfl = !ii_run && (t.plane != 2'd0) && (bt.uvmode == UV_CFL_PRED);
         mode = ii_run ? ii_mode : (t.plane == 2'd0) ? bt.ymode[3:0] : (is_cfl ? DC_PRED : bt.uvmode);
         begin
@@ -1757,6 +1762,8 @@ module recon_top
     logic [6:0]  px_i, px_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
     logic [6:0]  pci, pcj;
+    logic        d_valid;                                  // dequant pipeline of the residual FSM: previous position issued
+    logic [6:0]  dci, dcj;
     logic        p2_valid; logic [6:0] p2ci;               // the add pipeline's extra stage (two-cycle read)
     // The residual add walks a transform block's rows in aligned runs of 16 picture samples (K60-139): aro is the
     // run's first sample minus the block's (a multiple of 4 from -12; aro0 for the row's first run), p_ro / p2_ro
@@ -1772,7 +1779,7 @@ module recon_top
     logic        sd_valid;                                 // an entry was popped last cycle (it is on cq_data now)
     logic [6:0]  sc_ci, sc_cj;                             // its coefficient row / column
     logic signed [20:0] pq;                                // its value, beside (pci, pcj)
-    assign cq_pop = (rs == R_DQ) && (dq_n < t.nnz);
+    assign cq_pop = (xs == X_DQ) && (dq_n < t.nnz);
     always_comb begin
         sc_ci = 7'(cq_data[30:21] >> tw_cl2);
         sc_cj = 7'(cq_data[30:21] & ((10'd1 << tw_cl2) - 10'd1));
@@ -1839,7 +1846,7 @@ module recon_top
         begin
             logic [14:0] qv;
             logic [22:0] prod;
-            qv = (pci == 7'd0 && pcj == 7'd0) ? dc_q_r : ac_q_r;  // dequant of the position issued last cycle
+            qv = (dci == 7'd0 && dcj == 7'd0) ? dc_q_r : ac_q_r;  // dequant of the position issued last cycle
             prod = 23'(qv) * 23'(qm_data);
             q_eff = use_qm_r ? 18'((prod + 23'd16) >> 5) : 18'(qv);
         end
@@ -1863,13 +1870,13 @@ module recon_top
     always_ff @(posedge clk) begin
         dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
 `ifndef SYNTHESIS
-        if (!rst && p_valid && (rs == R_DQ || rs == R_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
+        if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
             $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
 `endif
     end
     always_ff @(posedge clk) begin                            // dequant stage 1 -> 2
-        dq_v2 <= p_valid && (rs == R_DQ || rs == R_DQ_LAST) && !rst;
-        dq_ci2 <= pci; dq_cj2 <= pcj; q_eff_r <= q_eff; q_data_r <= pq;
+        dq_v2 <= d_valid && (xs == X_DQ || xs == X_DQ_LAST) && !rst;
+        dq_ci2 <= dci; dq_cj2 <= dcj; q_eff_r <= q_eff; q_data_r <= pq;
         dq_v3 <= dq_v2 && !rst; dq_ci3 <= dq_ci2; dq_cj3 <= dq_cj2; dq_full_r <= dq_full;
     end
     // recon add datapath: residual columns cj .. cj+3 of row ci map to the aligned picture group starting at
@@ -1970,7 +1977,9 @@ module recon_top
         res_addr = 12'({p2ci[5:0], 6'd0}); res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
         qm_addr = qm_lvl_base(qm_lvl) + ((t.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(t.txsz)) + (17'(sc_ci) << tw_cl2) + 17'(sc_cj);
-        itx_clr = (rs == R_RESID);
+        itx_clr = (xs == X_CLR);
+        // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
+        if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2 || xs == X_START)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
         case (rs)
             R_PAL, R_PAL_LAST: begin
                 // pm_idx holds the index for (px_i, px_j) issued last cycle
@@ -2002,7 +2011,6 @@ module recon_top
                 fb16_we = 1'b1; fb16_x = FBX'({cl_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(cl_oy)); fb16_wdata = cl_pix16; fb16_be = cl_be16;
             end
             // dequant: one non-zero coefficient per clock
-            R_DQ, R_DQ_LAST, R_DQ_LAST2, R_ITX_START: if (dq_v3) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
             R_ADD, R_ADD_LAST, R_ADD_LAST2, R_ADD_LAST3, R_ADD_LAST4: begin
                 if (rs == R_ADD) begin fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
@@ -2100,7 +2108,7 @@ module recon_top
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
-            rs <= R_IDLE; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0;
+            rs <= R_IDLE; xs <= X_IDLE; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0;
             bdf_wr <= '0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2178,23 +2186,14 @@ module recon_top
                     end
                 end
                 R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= R_RESID; end
-                // ---- residual
-                R_RESID: begin                           // itx coefficient array cleared this cycle (itx_clr)
-                    ci <= 7'd0; cj <= 7'd0;
-                    p_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0;
-                    if (!t.skip && t.nnz != 11'd0) rs <= R_DQ;
-                    else rs <= R_FIN;
+                // ---- residual: dequantised and transformed by the residual FSM xs beside the prediction states (K60-206);
+                // here the block waits for it (R_DQ .. R_ITX_W are no longer entered: the names stay because the host
+                // reads the state counters by index)
+                R_RESID: begin
+                    ci <= 7'd0; cj <= 7'd0; p_valid <= 1'b0;
+                    if (t.skip || t.nnz == 11'd0) rs <= R_FIN;
+                    else if (xs == X_RDY) begin aro <= aro0; rs <= R_ADD; end
                 end
-                R_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised
-                    sd_valid <= cq_pop;
-                    if (cq_pop) dq_n <= dq_n + 11'd1;
-                    p_valid <= sd_valid; pci <= sc_ci; pcj <= sc_cj; pq <= $signed(cq_data[20:0]);
-                    if (!cq_pop && !sd_valid) rs <= R_DQ_LAST;
-                end
-                R_DQ_LAST: begin p_valid <= 1'b0; ci <= 7'd0; cj <= 7'd0; rs <= R_DQ_LAST2; end
-                R_DQ_LAST2: rs <= R_ITX_START;
-                R_ITX_START: begin itx_start <= 1'b1; rs <= R_ITX_W; end   // the last coefficient lands this cycle
-                R_ITX_W: if (itx_done) begin p_valid <= 1'b0; aro <= aro0; rs <= R_ADD; end
                 R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
                     p_valid <= 1'b1; pci <= ci; p_ro <= aro;
                     padd_x_r <= FBX'(t.x + PXW'(aro));
@@ -2220,6 +2219,25 @@ module recon_top
                     mi_tx_we <= 1'b1; tx_ack <= 1'b1; rs <= R_IDLE;
                 end
                 default: rs <= R_IDLE;
+            endcase
+            // ---- the residual path of the transform block in t, beside the block FSM's prediction states (K60-206):
+            // clear the transform's array, pop and dequantise the block's non-zero coefficients, run the transform,
+            // hold the result until the add has read it (R_FIN). It reads nothing of the picture or the prediction.
+            case (xs)
+                X_IDLE: if (!t.skip && t.nnz != 11'd0 && ((rs == R_SETUP && !ii_run && !xs_pal) || rs == R_PAL_LAST)) xs <= X_CLR;
+                X_CLR: begin d_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0; xs <= X_DQ; end   // itx coefficient array cleared this cycle (itx_clr)
+                X_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised
+                    sd_valid <= cq_pop;
+                    if (cq_pop) dq_n <= dq_n + 11'd1;
+                    d_valid <= sd_valid; dci <= sc_ci; dcj <= sc_cj; pq <= $signed(cq_data[20:0]);
+                    if (!cq_pop && !sd_valid) xs <= X_DQ_LAST;
+                end
+                X_DQ_LAST: begin d_valid <= 1'b0; xs <= X_DQ_LAST2; end
+                X_DQ_LAST2: xs <= X_START;
+                X_START: begin itx_start <= 1'b1; xs <= X_W; end   // the last coefficient lands this cycle
+                X_W: if (itx_done) xs <= X_RDY;
+                X_RDY: if (rs == R_FIN) xs <= X_IDLE;
+                default: xs <= X_IDLE;
             endcase
         end
     end
