@@ -120,7 +120,12 @@ if [ "$target" = decoder ]; then
 else
   top=$target; params=()
 fi
-params+=("${gparams[@]}")
+# a -G of a standing option's name replaces it. Until 2026-12-18 both were passed and the standing one won: a run asked
+# for TE=8 built four engines (config.txt "params ... TE=4 ... TE=8", 168 engine memories of g_e[0..3]; K60-179)
+for g in "${gparams[@]}"; do
+  kept=(); for p in "${params[@]}"; do [ "${p%%=*}" = "${g%%=*}" ] || kept+=("$p"); done
+  params=("${kept[@]}" "$g")
+done
 gargs=; for p in "${params[@]}"; do gargs="$gargs -G $p"; done
 # liberty files uncompressed into the output (yosys, OpenROAD and OpenSTA read them from there)
 mkdir -p "$out/lib"; ulibs=; clibs=
