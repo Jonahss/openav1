@@ -19,28 +19,32 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (next 13cd8b1, image u200-bdc90-13cd8b1, Nangate45; read 2026-12-17)
+## Where it stands (main a9ccca1, image u200-bfa90-a9ccca1, Nangate45; read 2026-12-18)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 619 | 260 | 184 | 179 | 2.88 M clocks | 9.67 M |
-| taras-YGehldC-PA needs, MHz | 412 | 238 | 197 | 193 | 3.17 M | 6.57 M |
+| 4thTTlsnjFo needs, MHz | 475 | 216 | 175 | 171 | 2.73 M clocks | 7.42 M |
+| taras-YGehldC-PA needs, MHz | 321 | 195 | 181 | 177 | 2.91 M | 5.13 M |
 
-(`docs/checkpoints/chip.csv`, row 13cd8b1; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, b75c15e, read 803 / 402 / 282 / 234 and 428 / 258 / 224 / 218, mean frames 3.58 M and 3.53 M, worst
-12.89 M and 7.16 M: between the two are the coefficient store as a FIFO of non-zeros with dequant over non-zeros only
-(K60-201) and the deep event and block-record store that lets a tile engine run ahead of reconstruction (K60-202),
-measured together. taras is now the clip that sets the need at k = 4.)
+(`docs/checkpoints/chip.csv`, row a9ccca1; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, 13cd8b1, read 619 / 260 / 184 / 179 and 412 / 238 / 197 / 193, mean frames 2.88 M and 3.17 M, worst
+9.67 M and 6.57 M: between the two is the residual path of a transform block (dequantisation and inverse transform)
+run beside its prediction instead of after it, K60-206, `docs/recon-two-paths.md`; the tile-row counter fix BUG-57
+changes no clocks.)
 
-- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, unchanged
-  from b75c15e); 251 endpoints miss 400 MHz. Margin at k = 4: **1.874** (1.313 on b75c15e).
-- After layout: not measured for the whole decoder. Blocks placed with timing in mind keep 0.95 to 1.09 of their
-  period (K60-185, `docs/chip-layout.md`); its estimate for the decoder is 270 to 370 MHz. With 30 % to spare that
-  asks for a need of **208 to 285 MHz**: taras's 197 and 4thTT's 184 are now below the whole range.
-- Size: 10.69 M NAND2 equivalents of logic, 532 thousand flip-flops, 273.9 Mbit of SRAM. By block, on b75c15e
-  (`tools/chip_figures.py ~/chip/decoder-nangate45-b75c15e --depth 3`): reconstruction 4.06 M (the inverse
-  transform alone 1.81 M), the filter chain 3.71 M, four tile engines 1.93 M and 48 Mbit, frame memories 0.58 M
-  and 113 Mbit.
+- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, unchanged);
+  247 endpoints miss 400 MHz; clk2x worst path 2.672 ns. Margin at k = 4 on these two clips: **2.049** (1.874 on
+  13cd8b1).
+- Size: 10.702 M NAND2-eq, 531,956 flip-flops, SRAM 273.9 Mbit.
+- **The two YouTube clips no longer set the need.** The AOM test set's 4K class (AV1-17: eight A1 sources encoded
+  here with libaom 3.15.3 and SVT-AV1 4.3.0, 48 streams of 130 frames, each identical to dav1d on the card) needs
+  more: worst at k = 4 **294 MHz** (NocturneDance at 45 Mbit/s with 64x64 superblocks, and FoodMarket2 at libaom's
+  low-delay setting, 12 Mbit/s), 331 MHz on the image before (FoodMarket2 at 39 Mbit/s, now 267). 17 of the 48 need
+  more than 197 MHz. Margin on that worst stream: **1.26** (1.12 before). Tables: atium `~/ctc/need-130-bfa90.txt`,
+  `~/ctc/grid-130-bfa90.txt`; on those counters the prediction wait halved leaves 252 MHz, gone 234, the
+  reconstruction work halved 266, both halved 184.
+- Not in any figure: the 16 test-set streams with 8 x 4 tiles (refused by four tile engines; K60-179,
+  `docs/eight-columns.md`), intra block copy, and layout.
 
 ## What sets the need
 

@@ -1,7 +1,12 @@
 # Reconstruction: prediction and residual side by side (K60-206)
 
-Status 2026-12-18: a design note. Nothing is built; the figures are measurements of today's design and bounds
-taken from them.
+Status 2026-12-18: built and on main as a9ccca1 (the same-block part: sections "The change" items 2 to 4, with the
+residual FSM started at R_SETUP; an inter block's residual under its prediction wait is not built, K60-94). Measured:
+FoodMarket2-aom-hi-sb64 frame 0 in simulation 14,381,375 -> 9,897,445 block-FSM clocks (0.688), pictures identical;
+on the card (image u200-bfa90-a9ccca1) the six 4K clips and 197 of 197 accepted AV1-17 streams identical to dav1d,
+the test set's worst need at k = 4 331 -> 294 MHz, the two YouTube clips 184 -> 175 and 197 -> 181. On the chip
+recon_top needs 2.585 ns before and after, 20 more flip-flops. The sections below are the note as written before
+the build.
 
 ## Why
 
