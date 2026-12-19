@@ -230,7 +230,6 @@ module ref_fetch #(
                          ast == A_IDLE};
 
     assign accept  = (ast == A_IDLE) && req_valid && req_ready;
-    assign alloc   = (ast == A_ROW) && (rows_alloc < CW'(RING));                   // the row takes its line buffer
     assign rx_beat = m_axi_rvalid && m_axi_rready;
     assign rx_last = rx_beat && (beats_rx == row_beats[slot_rx] - 16'd1);           // the row's last beat
     assign wr_take = (!wr_busy || wr_last) && (rows_ready != CW'(0)) && !head_busy;                  // the head row's buffer is free to write (or read by its own run)
@@ -265,6 +264,9 @@ module ref_fetch #(
         if (to4k < 10'(burst_len)) burst_len = 5'(to4k);
     end
     assign m_axi_arlen = 8'(burst_len - 5'd1);
+    // the row takes its line buffer: from A_ROW, or in the clock the row before it has its last burst accepted, so
+    // that a patch's rows are asked for one a clock (K60-94; until then A_ROW and A_AR alternated: a row every 2 clocks)
+    assign alloc   = ((ast == A_ROW) || ((ast == A_AR) && m_axi_arready && (beats_left == 16'(burst_len)) && (r_ar != q_nrow))) && (rows_alloc < CW'(RING));
 
     // patch word lanes: column of lane l clamped into the region's range, read from the row's line buffer
     logic [4*NWC*PW-1:0] word_d;                          // words w4 (lanes 0 .. 3) .. w4 + 3 (lanes 12 .. 15); HW8: .. w4 + 7 (lanes 28 .. 31)
@@ -427,29 +429,31 @@ module ref_fetch #(
                 row_a <= a_lo;
                 ast <= A_ROW;
             end
-            A_ROW: if (rows_alloc < CW'(RING)) begin                          // a line buffer is free for this row: it takes the slot
-                cur_addr <= {row_a[39:6], 6'b000000};
-                beats_left <= beats_c;
-                row_lead[slot_ar] <= lead_c;
-                row_beats[slot_ar] <= beats_c;
-                s_fmt16[slot_ar] <= q_fmt16; s_pk[slot_ar] <= q_pk;
-                s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
-                s_row[slot_ar] <= r_ar; s_last[slot_ar] <= (r_ar == q_nrow - 7'd1);
-                ast <= A_AR;
-            end
+            A_ROW: if (alloc) ast <= A_AR;                                    // (the row's registers: the alloc block below)
             A_AR: if (m_axi_arready) begin
-                cur_addr <= cur_addr + 40'(burst_len) * 40'd64;
-                beats_left <= beats_left - 16'(burst_len);
-                if (beats_left == 16'(burst_len)) begin                       // the row's last burst: on to the next row
-                    slot_ar <= slot_next(slot_ar);
-                    r_ar <= r_ar + 7'd1; yy_cur <= yy_cur + 18'sd1;
-                    // the next row's clamped source row is one further down unless this one or the next clamps
-                    if (yy_cur >= 18'sd0 && yy_cur < 18'(signed'({2'b0, q_lasty}))) row_a <= row_a + 40'(q_stride);
-                    ast <= (r_ar == q_nrow - 7'd1) ? A_IDLE : A_ROW;          // all rows issued: the writer finishes the patch
+                if (beats_left == 16'(burst_len)) begin                       // the row's last burst
+                    if (r_ar == q_nrow) ast <= A_IDLE;                        // all rows issued: the writer finishes the patch
+                    else if (!alloc) ast <= A_ROW;                            // no line buffer free for the next row
+                end else begin
+                    cur_addr <= cur_addr + 40'(burst_len) * 40'd64;
+                    beats_left <= beats_left - 16'(burst_len);
                 end
             end
             default: ast <= A_IDLE;
         endcase
+        if (!rst && alloc) begin                                              // row r_ar takes line buffer slot_ar; r_ar is then the next row
+            cur_addr <= {row_a[39:6], 6'b000000};
+            beats_left <= beats_c;
+            row_lead[slot_ar] <= lead_c;
+            row_beats[slot_ar] <= beats_c;
+            s_fmt16[slot_ar] <= q_fmt16; s_pk[slot_ar] <= q_pk;
+            s_nw[slot_ar] <= q_nw; s_lst[slot_ar] <= q_lst; s_buf[slot_ar] <= q_buf; s_seq[slot_ar] <= q_seq;
+            s_row[slot_ar] <= r_ar; s_last[slot_ar] <= (r_ar == q_nrow - 7'd1);
+            slot_ar <= slot_next(slot_ar);
+            r_ar <= r_ar + 7'd1; yy_cur <= yy_cur + 18'sd1;
+            // the next row's clamped source row is one further down unless this one or the next clamps
+            if (yy_cur >= 18'sd0 && yy_cur < 18'(signed'({2'b0, q_lasty}))) row_a <= row_a + 40'(q_stride);
+        end
     end
 
     // ---- data side: responses in order into the line buffer of the row they belong to ----
